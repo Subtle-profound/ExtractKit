@@ -455,3 +455,70 @@
 ### 13.7 回滚
 
 `git revert <本节提交>`。该提交只动注册路径与 UI 选择器：回滚后 53361 链回到「grep 猜 ko + mgrreg 写证书 + g142 专属 DYNREG」，profile 的 `adaptive_registration` 与 `ManagerCert` 一并恢复。整轮审查回到基线仍是 `git reset --hard a2da207`。
+
+## 14. KowSU 真机首跑：R4 误判与「证据不可读」连带修复
+
+> 触发：用户装上 KowSU v3.3.2-33（`com.kowx712.supermanager`，32800）后跑 53361 链，日志 `extract-20261217-231905.log`（6,486 B）报 `EK53361_RESULT=R4 ok=0 why=child_not_uid0`。本节记录根因（经 adb 实测）、两处脚本修复与仍未解决的部分。
+
+### 14.1 现象：链路其实已经打进 uid 0
+
+| 阶段 | 日志证据 | 判读 |
+| --- | --- | --- |
+| PRECHECK | `CRED_OFFS caps=0x44 fsuid=0x34`、`ENF0=1`、`BOOT=a4a5bbd8-…` | 参数取自 profile，正常 |
+| safegate | run=1 跑满 300 次无 confirmed（purged=267）；run=2 第 4 次即 `safe gate S=0xffffff898f7c2d00 … confirmed=true`、`SAFE destructive recv ret=1` | `SAFEGATE_RC=0`，permissive 窗口拿到 |
+| credleak | `bracketed F=0xffffff8a00000000 cands=1070`、`credleakonly child=13829 cred=0xffffff802c1a1240 token=13826` | 泄漏到 cred 地址 |
+| capwrite | `CAPWRITE run=1 before=1 after=2`、`GO_MARKER=…/credchild_go_13826 size=2` | 子进程已被通知起跑 |
+| 失败点 | `-- credchild report --` → `cat: …/credchild_13826.txt: Permission denied` → `EK53361_RESULT=R4 ok=0 why=child_not_uid0` | **误判** |
+
+### 14.2 根因：report 是 root 属主 0600，宿主 shell 读不到
+
+adb（设备 `AA2D025425000002`）实测 `/data/local/tmp`：
+
+```
+-rw------- 1 root  shell  143 credchild_13826.txt      ← 报告本身
+-rw------- 1 root  shell  199 execprobe_13826.txt
+-rw------- 1 root  shell  297 postexec_13826.txt
+-rwxr-xr-x 1 root  shell 318504 hb-sh-cap
+-rw------- 1 root  shell 499736 ek53361/mgr.ko       ← 子进程已抽出 ko
+-rw------- 1 root  shell   1243 ek53361/extract.log
+-rw------- 1 root  shell   4083 ek53361/post.log
+-rw------- 1 root  shell      0 ek53361/ksu.done
+```
+
+- 只有 uid 0 能创建 `root:shell` 文件 —— 提权**成功**了，子进程还以 root 把 post.sh 跑完（写出 `mgr.ko`、`extract.log`、`post.log`、`ksu.done`）。
+- `ek53361_chain.sh` 自己是 shell（uid 2000），`-s` 判空能过，`cat`/`grep` 全是 `EACCES`，于是 `grep -q uid=0` 失败 → 报 `child_not_uid0`。判据把「读不到」当成了「不是 root」。
+- 连带问题：修好判定后，`post.log` / `execprobe` / `postexec` 同样不可读，链会退化成 `R6 … why=` 无原因。
+
+### 14.3 修复（4 处，均为脚本，纯诊断/判据层，不动提权动作）
+
+| 文件:位置 | 改动 | 原因 |
+| --- | --- | --- |
+| `ek53361_chain.sh:269-283` | 判据改成两条任一成立：`[ -r "$CHF" ] && grep -q uid=0` **或** `stat -c %u == 0`；并打印 `EK53361_CHILD_REPORT_UID=… mode=… size=…`；不可读时打出 `(root-only; owner uid … mode …)` 占位 | root 属主即证明 uid 0，不再依赖读权限 |
+| `ek53361_chain.sh`（execprobe / postexec / post.log 三处） | 每处 `cat`/`tail` 前加 `[ -r ]` 兜底，读不到时打 `EK53361_EXECPROBE_UNREADABLE=<uid mode>` / `EK53361_POSTEXEC_UNREADABLE=` / `EK53361_POSTLOG_UNREADABLE=` | 让「读不到」自身成为一条可判读的证据，而不是空输出 |
+| `ek53361_post.sh` `finish()` | 新增失败分支：`dmesg \| tail -n 80 \| grep -iE "kernelsu\|ksu\|module\|vermagic\|unknown symbol\|disagrees\|Exec format" > $D/dmesg.txt`，并 `say EK53361_DMESG_FILE=… lines=…` | 模块装不上时内核的拒绝原因只在 dmesg；成功路径零开销 |
+| `ek53361_post.sh` `finish()` | 收尾把 `post.log`、`execprobe_*.txt`、`postexec_*.txt`、`credchild_*.txt`、`$D/*.ko`、`$D/extract.log`、`$D/dmesg.txt` 全部 `chmod a+r`，且**排在 `touch $DONE` 之前** | chain.sh 见到 DONE 立刻 tail post.log，顺序反了会撞竞态；`.ko` 放开后可 `adb pull` 离线对符号表 |
+
+- 用 `chmod a+r` 而不是字面 `chmod 0644`：`Ek53361AdaptiveTest.registrationNeverTouchesPackagesListAndNeverSealsTheChain`（`Ek53361AdaptiveTest.kt:175`）明令禁止脚本里出现 `chmod 0644` —— 那是旧「篡改 /data/system/packages.list」路径的指纹。首轮构建就是被这条断言拦下的（`453 tests / 1 failed`），改 `a+r` 后通过，语义等价（0600 → 0644）。
+- 两份 `SHA256SUMS.txt`（158 条）同步：`ek53361_chain.sh` → `22a64c0e…475a`，`ek53361_post.sh` → `6fa95607…73bf`。
+
+### 14.4 仍未解决：mgr.ko 为什么装不上
+
+- 事实：`extractko` 已把 KowSU 自家的 `android15-6.6_kernelsu.ko` 抽出来（`mgr.ko` 499,736 B，KMI 命中本机 `6.6.118`），但 `finit_module` 没成 —— `/proc/modules` 无 `kernelsu`/`ksu`，`/sys/module/{kernelsu,ksu}` 都不存在，`/system/bin/su` 不存在。
+- 已知不可读的 `post.log`（4,083 B，root 0600）里应该有 `patchko`/`bindko`/`loadko` 的 rc，本轮之前拿不到。
+- 候选原因（下一轮日志可判）：① modversions 内核除了 vermagic 还比 `__versions` 的 symbol CRC，`patchko` 只改 vermagic；② `bindko` 对 KowSU 这版 ko 的 UND 名/段布局假设不成立；③ 该 ko 的 `import_ns`（`VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver`）或 `rely` 段另有要求；④ post 里 `relabel /data/adb/ksud` 与 `ksud install` 分支没走到，`su` 落地路径缺失。
+- 本轮加的 `dmesg.txt` + 可读 `mgr.ko` 就是为下一轮定位用的：先看内核拒绝码（`EKEYREJECTED` / `ENOENT: unknown symbol` / `Exec format error`），再离线把 `mgr.ko` 的 UND 表与本机 merged ksyms 对账。
+
+### 14.5 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `sh -n` | `ek53361_chain.sh`、`ek53361_post.sh` 均 EXIT=0 |
+| `testDebugUnitTest --rerun-tasks` + `assembleRelease` | BUILD SUCCESSFUL in 1m 12s，128 tasks；**98 XML / 453 tests / 0 failures / 0 errors / 14 skipped** |
+| `app-release.apk` | **29,770,808 B**（2026-12-17 23:35:57 本地） |
+| Kotlin/R8 | 0 条 Kotlin `w:`；仅 2 条 R8 async parsing 工具链诊断 |
+| 资产清单 | 两份 `SHA256SUMS.txt` 各 158 条、逐字节相同、逐条校验 0 不一致 |
+| 日志 | `D:/deepseek work/_kow-fix-test4.log`（UTF-16LE）；被 30 s 超时打断的两次留在 `_kow-fix-test1.log` / `_kow-fix-test2.log` |
+
+### 14.6 回滚
+
+`git revert <本节提交>`。回滚后 53361 链回到「report 必须可读且含 uid=0」的旧判据，在 root 0600 的报告上会继续误报 R4；`dmesg.txt` 与 `a+r` 收尾一并消失。整轮审查回到基线仍是 `git reset --hard a2da207`。

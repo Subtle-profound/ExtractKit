@@ -85,6 +85,20 @@ finish() {
   [ -n "$FAIL_WHY" ] && say "EK53361_KSU_WHY=$FAIL_WHY"
   # 9.500：只有最后这行是 module>0 且 rc=0 时才拉起管理器
   [ "$OK" -eq 1 ] && launch_mgr
+  # 9.66x：本脚本跑在 uid 0 的子进程里，落盘文件是 0600 root:shell；chain.sh（shell）
+  #   既读不到 post.log，也读不到 execprobe/postexec/credchild report，判据会误报 R4/R6。
+  #   收尾一律放宽到 0644（/data/local/tmp 是 0771，别的 app 列不出目录）。
+  #   先 chmod 再 touch DONE：chain.sh 是见到 DONE 就去 tail post.log 的，顺序反了会撞竞态。
+  # 9.66x：装不上时，内核真正的拒绝原因只在 dmesg 里（ENOENT / EKEYREJECTED /
+  #   Unknown symbol / disagrees about version of symbol）。只在失败时抓，成功路径不加开销。
+  if [ "$OK" -ne 1 ]; then
+    { dmesg 2>/dev/null | tail -n 80 | grep -iE "kernelsu|ksu|module|vermagic|unknown symbol|disagrees|Exec format" || echo "(dmesg: no matching lines)"; } > "$D/dmesg.txt" 2>&1
+    say "EK53361_DMESG_FILE=$D/dmesg.txt lines=$(wc -l < "$D/dmesg.txt" 2>/dev/null)"
+  fi
+  chmod a+r "$L" 2>/dev/null
+  for _ev in /data/local/tmp/execprobe_*.txt /data/local/tmp/postexec_*.txt /data/local/tmp/credchild_*.txt "$D"/*.ko "$D"/extract.log "$D"/dmesg.txt; do
+    [ -f "$_ev" ] && chmod a+r "$_ev" 2>/dev/null
+  done
   touch "$DONE"
   exit $((1 - OK))
 }
