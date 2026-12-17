@@ -265,6 +265,19 @@ if [ -x "$ENGINE" ] && [ -f "$BEST" ]; then
     say "EK53361_KO_MGR=extract_failed"
   fi
 fi
+# 9.72x：管理器 so 里那颗 ko 的 vermagic 补丁级可能与本机不同（GKI 同 KMI 才视为兼容）。
+#   这里只打一行证据，用来事后判断「模块装上了、内核随后崩了」是否由跨补丁级 ko 引起；不拦链路。
+if [ -n "$KO" ] && [ -s "$KO" ]; then
+  KO_VM=$(grep -a -o 'vermagic=[0-9A-Za-z._-]*' "$KO" 2>/dev/null | head -n 1 | cut -d= -f2)
+  KO_TOK=$(printf '%s' "$KO_VM" | sed -n 's/.*-g\([0-9a-f]\{12\}\).*/\1/p')
+  REL_TOK=$(printf '%s' "$REL" | sed -n 's/.*-g\([0-9a-f]\{12\}\).*/\1/p')
+  say "EK53361_KO_VERMAGIC=${KO_VM:-unknown}"
+  if [ -n "$KO_TOK" ] && [ "$KO_TOK" = "$REL_TOK" ]; then
+    say "EK53361_KO_PATCHLEVEL=exact token=$KO_TOK"
+  else
+    say "EK53361_KO_PATCHLEVEL=mismatch ko=${KO_TOK:-unknown} device=${REL_TOK:-unknown}"
+  fi
+fi
 # 9.512（用户 m18886）：旧的 manager.ko 复用分支整段删除。
 #   引擎写的是 mgr.ko；manager.ko 只有 9.510 及以前会留下 —— 那个分支等于"抽取失败就装上一次的旧模块"，
 #   且它不做 KMI 自检。$D 每轮开跑前都被 rm -rf，不存在合法的复用场景。
@@ -5396,6 +5409,15 @@ case "$MGR" in
       elif [ "$DYN_SETUID_RC" != "0" ]; then
         DYNREG=setuid_rc_nonzero
         DYN_EVIDENCE=setuid_rc_nonzero
+        # 9.72x：KowSU 等 3.3.x 的 ksud 没有 `dynamic set-uid` 子命令，rc=2 且只打 usage。
+        #   要和「子命令存在、被内核拒绝」分开记，否则日志会把「没有这个子命令」读成「注册被拒」。
+        case "$DYN_OUT" in
+          *Usage:*|*"unexpected argument"*|*"unrecognized subcommand"*)
+            DYNREG=setuid_unsupported
+            DYN_EVIDENCE=setuid_unsupported
+            say "EK53361_DYNREG_NOTE=ksud_has_no_dynamic_setuid rc=$DYN_SETUID_RC"
+            ;;
+        esac
         printf '%s\n' "$DYN_OUT" | tail -n 5 | sed 's/^/[dynsetuid] /' >> "$L" 2>/dev/null
       else
         DYNREG=setuid_accepted

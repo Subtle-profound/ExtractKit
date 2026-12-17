@@ -7,6 +7,27 @@ E=$D/EK-53361
 P=$D/EK-53361.profile
 PROG=/data/local/tmp/uaf_progress
 CHILD=/data/local/tmp/credchild
+# 9.731: 单实例锁 —— 两路同时打同一条 UAF 链会互踩 uaf_progress / credchild_* 这些全局固定名。
+#   2026-12-17 真机正是在「App 点一次 + 手工再跑一次」之后掉线的形态，先互斥再谈成功率。
+#   锁放 $D 之外（App 每轮 rm -rf $D 会把锁一起删掉），holder pid 已死（含重启残留）才就地接管。
+LOCK=/data/local/tmp/ek53361-run.lock
+if ! mkdir "$LOCK" 2>/dev/null; then
+  LPID=$(cat "$LOCK/pid" 2>/dev/null)
+  case "$LPID" in ''|*[!0-9]*) LPID=0 ;; esac
+  if [ "$LPID" -gt 0 ] 2>/dev/null && kill -0 "$LPID" 2>/dev/null; then
+    echo "EK53361_BUSY=1 holder=$LPID"
+    echo "EK53361_RESULT=R12 ok=0 why=busy_another_run"
+    exit 12
+  fi
+  rm -rf "$LOCK" 2>/dev/null
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    echo "EK53361_RESULT=R12 ok=0 why=lock_unavailable"
+    exit 12
+  fi
+fi
+echo $$ > "$LOCK/pid" 2>/dev/null
+trap 'rm -rf "$LOCK" 2>/dev/null' EXIT
+trap 'rm -rf "$LOCK" 2>/dev/null; exit 130' INT TERM HUP
 chmod 755 "$E" 2>/dev/null
 echo "EK53361_START engine=$E kernel=$(uname -r)"
 if [ ! -f "$E" ]; then echo "EK53361_RESULT=R9 ok=0 why=engine_missing"; exit 9; fi

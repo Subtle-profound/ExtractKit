@@ -121,4 +121,21 @@ class Ek53361ProfileSafetyTest {
         // post 在 EK-53361-SIG 命令替换之前拦截。
         assertTrue(post.indexOf("EK53361_SIG_PRIM=blocked_unverified_profile") < post.indexOf("EK-53361-SIG\" --profile"))
     }
+
+    @Test fun chainRefusesToRunTwiceAtOnceOnTheSharedUafSurface() {
+        val chain = asset("payload/ek53361/ek53361_chain.sh").readText()
+        // 两路并发打同一条 UAF 链会互踩 uaf_progress / credchild_*，2026-12-17 真机掉线即此形态。
+        assertTrue(chain.contains("/data/local/tmp/ek53361-run.lock"))
+        assertTrue(chain.contains("EK53361_RESULT=R12 ok=0 why=busy_another_run"))
+        assertTrue(chain.contains("EK53361_RESULT=R12 ok=0 why=lock_unavailable"))
+        // holder pid 还活着才拒跑（kill -0）；已死（含重启残留）才就地把锁接管。
+        assertTrue(chain.contains("kill -0 "))
+        assertTrue(chain.contains("/pid"))
+        // 锁必须在拿管理器包名、动引擎之前就生效。
+        assertTrue(chain.indexOf("ek53361-run.lock") < chain.indexOf("MGR="))
+        assertTrue(chain.indexOf("ek53361-run.lock") < chain.indexOf("--wtarg credleak"))
+        // 正常退出 / 被打断都要释放，否则下一次永远 busy。
+        assertTrue(chain.contains("EXIT"))
+        assertTrue(chain.contains("INT TERM HUP"))
+    }
 }

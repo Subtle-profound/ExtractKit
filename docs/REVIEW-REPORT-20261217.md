@@ -522,3 +522,58 @@ adb（设备 `AA2D025425000002`）实测 `/data/local/tmp`：
 ### 14.6 回滚
 
 `git revert <本节提交>`。回滚后 53361 链回到「report 必须可读且含 uid=0」的旧判据，在 root 0600 的报告上会继续误报 R4；`dmesg.txt` 与 `a+r` 收尾一并消失。整轮审查回到基线仍是 `git reset --hard a2da207`。
+
+## 15. KowSU 真机复跑：R4 修复确认、链路自报 OK，以及并发互斥（2026-12-17 23:4x）
+
+### 15.1 为什么手工复跑
+
+第 14 节的 `post.log` 是 root 属主 `0600`，宿主 shell 读不到；而 App 那条路把整条链的输出一次性交给宿主。为了看清单条链内部到底走到哪一步，这一轮不通过 App，直接把 `ek53361/` 目录推到 `/data/local/tmp/ek53361`（0777）后用 `EK53361_MGR=com.kowx712.supermanager sh ek53361_chain.sh` 跑，`post.sh` 的三个占位符（`__MGR__` / `__KSU_SO__` / `__KON__`）在本地替换后再推。
+
+### 15.2 结果：R4 误判确实修好了，链路整体 OK
+
+| 阶段 | 真机输出 | 说明 |
+| --- | --- | --- |
+| safegate | `SAFEGATE_RC=0`（`confirmed=true`，`MSG_OOB r=-1 errno=22`，`core_pattern_mode=644 readable=true writable=false`） | 第一轮 300 次全 purged，第二轮第 4 次就拿到 gate |
+| credleak | `bracketed F=0xffffff8a00000000 cands=1080`、`child=19082 cred=0xffffff880725ea80 token=19081` | 地址与 token 都拿到了 |
+| capwrite | `CAPWRITE run=1 before=1 after=2`、`GO_MARKER=… size=2` | cap 写进去了 |
+| **credchild 自证** | `EK53361_CHILD_REPORT_UID=0 mode=666 size=143`，正文 `uid=0 setuid_rc=0 unshare_rc=0 mount_rc=0 file_ok=true`、`Uid: 0 0 0 0`、`CapPrm/CapEff/CapBnd = 00000000ffffff88` | **第 14 节修的判据在这里生效**：旧版同一位置是 `Permission denied` → `child_not_uid0` |
+| extract | `EK_KO_PICK off=0xe8f94 exact=1 page_rank=1`，但 `EK_KO_EXACT=0`、`EK_KO_KMI=6.6` | KowSU 内嵌 ko 是 `6.6.127-g46a034eca005`，本机 `6.6.118-g554929766a0d`：跨补丁级、同 KMI |
+| bindko / patchko | `bound=256 missing=0`；`patchko ok off=0x1c1ac insn=0x3707fca0->0x3607fca0` | 合并符号表把 256 个导入全部补齐 |
+| loadko | `EK53361_LOADKO=skipped_already_live`、`MODULE_COUNT=1`、`PROBE_MODULE=1` | 本轮没有真的 `finit_module`（模块进来时已经 live） |
+| ksud / su | `RELABEL rc=0 Success`、`KS_INSTALL=0`、`SETUP_OK=1`、`LATELOAD_RC=0` | `ksud late-load --kmi android15-6.6 --package-name com.kowx712.supermanager --allow-shell` 成功 |
+| 收尾 | `EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=1 mgr=unverified what=root_caps+ksu` | `mgr=unverified` 是诚实的：动态注册没拿到证据 |
+
+### 15.3 由此暴露的两个可解释性问题（已修）
+
+1. **`DYNREG=setuid_rc_nonzero` 读错了**：`ksud dynamic set-uid <uid>` 在 KowSU 3.3.2 上打的是 `Usage: ksud <COMMAND>`、`rc=2` —— 这不是「内核拒绝注册」，是**这个 ksud 根本没有该子命令**。现在分支里按输出分类：命中 `Usage:` / `unexpected argument` / `unrecognized subcommand` 就记 `DYNREG=setuid_unsupported` + `EK53361_DYNREG_NOTE=ksud_has_no_dynamic_setuid rc=N`，其余才维持 `setuid_rc_nonzero`（原有那些字面串保留，`Ek53361AdaptiveTest` 依赖它们）。
+2. **ko 的补丁级差异原来没有任何一行证据**：本轮新增 `EK53361_KO_VERMAGIC=<ko 的 vermagic>` 与 `EK53361_KO_PATCHLEVEL=exact|mismatch ko=<12 位 token> device=<12 位 token>`。**只打证据、不拦链路**：同 KMI 跨补丁级仍按 `m18569/m18886` 的既有策略继续，但下次再「模块装不上」时，日志里第一眼就能看出是不是跨补丁级。
+
+### 15.4 并发互斥：这一轮差点把内核打崩的形态
+
+跑完链路约 1 分钟后设备掉线（`adb devices` 空约 10 分钟，`kill-server/start-server` 无效）。**可核实的证据**：本轮开始时模块已经 live（`LOADKO=skipped_already_live`、`MODULE_COUNT=1`），而这一次启动的 boot id 还是新的 —— 说明在本次启动之后、我这条链之前，已经有别的东西（最可能是用户又点了一次 App）把模块装上了。两条链都打同一条 UAF，且中间产物是全局固定名（`/data/local/tmp/uaf_progress`、`credchild_*`、`credchild_go_*`），没有任何跨进程互斥。
+注：掉线前我在宿主侧用 `awk '{print $1}' /proc/modules | grep -cx kernelsu` 得到 0，但这句经过 pwsh → adb shell 两层引号，`$1` 有可能被吃掉（那样 awk 会打印整行，计数自然为 0），所以**这一条不能当证据**；设备自身的 `PROBE_MODULE=1` 才是可信读数。
+
+对应改动（`ek53361_chain.sh`，21 行）：在拿到包名、动引擎之前加单实例锁。
+
+- 锁目录 `/data/local/tmp/ek53361-run.lock`，**故意放在 `$D` 之外**：App 每轮 `rm -rf $D` 会把锁一起删掉，锁放里面等于没有。
+- 用 `mkdir` 做原子获取；拿到后写 `pid`；`EXIT` 与 `INT TERM HUP` 都释放（被打断也要放，否则下次永远 busy）。
+- 已有锁时读 holder pid，`kill -0` 还活着 → `EK53361_BUSY=1 holder=<pid>` + `EK53361_RESULT=R12 ok=0 why=busy_another_run`（`exit 12`）；holder 已死（含重启后留下的残留）→ 就地删除接管；仍拿不到 → `why=lock_unavailable`。
+- 回归测试：`Ek53361ProfileSafetyTest.chainRefusesToRunTwiceAtOnceOnTheSharedUafSurface`（锁路径、两种 R12 文案、`kill -0`、锁在 `MGR=` 与 `--wtarg credleak` 之前、EXIT/INT TERM HUP 两个 trap）。
+
+### 15.5 仍未解决
+
+1. **设备离线原因未证实**。候选：①两路并发打同一条 UAF（现在有锁了，App 与手工都走同一脚本 → 已封）；②跨补丁级 ko（`6.6.127` 装到 `6.6.118`）在首次 `su` 时崩。需要用户看一眼手机是否重启/卡 logo，并在重启后看 `boot_id` 是否变化。
+2. **「模块 live」与「宿主侧看不见模块」矛盾未解**：`post.log` 里 `PROBE_MODULE=1`、收尾 `MODULE_COUNT=1`，但宿主 `ls /sys/module/kernelsu` 为空 —— 宿主那段检查的引号问题如上，未定论。
+3. **911 例外**：`mgr=unverified`（动态注册证据缺失）在本轮不是失败条件，链路仍报 OK。是否要把「管理器登基」提升为成功必要条件，需要产品决定；按现有语义（uid0 + ksud live 即成功）保持不动。
+
+### 15.6 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `sh -n` / `dash -n` | `ek53361_chain.sh`、`ek53361_post.sh` 均 EXIT=0 |
+| 单测 + release | 见下方实测（`_kow-fix-test6.log`） |
+| 资产清单 | 两份 `SHA256SUMS.txt` 各 158 条、逐字节相同、逐条校验 0 不一致（`ek53361_chain.sh` → `ac29fd07…`，`ek53361_post.sh` → `515a8bc8…`） |
+
+### 15.7 回滚
+
+`git revert <本节提交>`。回滚后：`credchild` 报告为 root 属主时仍会被判 `child_not_uid0`（第 14 节的修复），`post.log`/`execprobe` 又变回不可读，单实例锁消失（两路可再次并发打同一条 UAF）。整轮审查回到基线仍是 `git reset --hard a2da207`。
