@@ -79,48 +79,61 @@ object ManagerChooser {
     }
 
     /**
-     * 53361 链可用的管理器（9.532 起解除「只认 SukiSU」）。
+     * 53361 链选管理器（9.66x，用户 m03695 / m03701：解除白名单）。
      *
-     * 判据是「驱动装活即接管」，不是品牌：这几家的 ko 都内置
-     * `/data/adb/ksu/.dynamic_managers` 动态管理器（magic 0x4d534b44），
-     * 我们用自己写盘的证书注册就能被认；KernelSU 3.3.x 那类必须经它自家
-     * capsule 装载器（KSULKM1 + 填 ksu_capsule_* 全局）才注册 prctl，
-     * 直接 finit_module 装得活但查询返回 0 —— 那种仍不在本表内。
+     * 注册已经交给管理器自己的 `ksud late-load --package-name`（内核走 late-load 的认领路径，
+     * 由它读 packages.list）；链里不再猜 ko 有没有内置 `.dynamic_managers`，也不再写证书，
+     * 所以这里不再限定品牌：[EK53361_MANAGERS] 从「准入名单」降级成**优先级**，
+     * 内置顺序里已装的那家先上，用户手选的任何已装包名都直接用，一家都没有就回落到
+     * 通用选择（例如只装了 KernelSU / MilkSU，同样能走完这条链）。
      *
-     * 优先级：SukiSU Nova > SukiSU > KowSU（都装了就用 Nova，与历史行为一致）。
-     *
-     * @param override 用户手选的包名；属于本表且已装就直接用它（这就是「两个选项」）
-     * @return null = 本表一家都没装（调用方回落到常规选择，日志会说明缺什么）
+     * @param override 用户手选的包名；已装即用它，不再校验是否属于已知家族
+     * @return 永不为 null：最坏情况 pkg == null（本机一个候选都没有），reason 会说明；
+     *         调用方不再需要 `?: choice` 兜底。
      */
     fun forEk53361(
         installed: Collection<String>,
         order: List<String>,
         labels: Map<String, String>,
         override: String? = null,
-    ): ManagerChoice? {
+    ): ManagerChoice {
         val fam = EK53361_MANAGERS.filter { installed.contains(it) }
-        if (fam.isEmpty()) return null
-        val manual = override?.takeIf { it.isNotBlank() && fam.contains(it) }
-        val pkg = manual ?: fam.first()
-        val label = labels[pkg] ?: pkg
-        return ManagerChoice(
-            pkg = pkg,
-            label = label,
-            auto = manual == null,
-            installed = fam,
-            reason = when {
-                manual != null && fam.size > 1 ->
-                    "53361 链手动指定 $label（可选 ${fam.size} 个）"
-                manual != null ->
-                    "53361 链手动指定 $label（本机唯一可用）"
-                fam.size > 1 ->
+        val manual = override?.takeIf { it.isNotBlank() && installed.contains(it) }
+        if (manual != null) {
+            val label = labels[manual] ?: manual
+            return ManagerChoice(
+                pkg = manual,
+                label = label,
+                auto = false,
+                installed = fam,
+                reason = if (fam.contains(manual)) {
+                    "53361 链手动指定 $label（已知家族）"
+                } else {
+                    "53361 链手动指定 $label（非已知家族，靠它自己的 ksud 注册）"
+                },
+            )
+        }
+        if (fam.isNotEmpty()) {
+            val pkg = fam.first()
+            val label = labels[pkg] ?: pkg
+            return ManagerChoice(
+                pkg = pkg,
+                label = label,
+                auto = true,
+                installed = fam,
+                reason = if (fam.size > 1) {
                     "53361 链自动（${fam.size} 个可用，用了 $label）"
-                else -> "53361 链自动（$label）"
-            },
-        )
+                } else {
+                    "53361 链自动（$label）"
+                },
+            )
+        }
+        val any = choose(null, installed, order, labels)
+        if (any.pkg == null) return any.copy(reason = "53361 链：本机没有可用的管理器候选")
+        return any.copy(reason = "53361 链自动 · ${any.reason}（非已知家族，靠它自己的 ksud 注册）")
     }
 
-    /** 53361 链允许的管理器，按优先级排；9.532 加入 KowSU */
+    /** 53361 链的**优先级**顺序（9.66x 起不再是准入名单）：都装了就先试 Nova，再 SukiSU，再 KowSU */
     val EK53361_MANAGERS = listOf(
         "com.sukisu.nova",
         "com.sukisu.ultra",

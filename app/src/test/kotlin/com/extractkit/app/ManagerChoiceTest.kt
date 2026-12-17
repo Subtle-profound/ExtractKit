@@ -132,7 +132,7 @@ class ManagerChoiceTest {
             installed = setOf("com.sukisu.nova", "com.sukisu.ultra", "com.kowx712.supermanager"),
             order = ekLabels.keys.toList(),
             labels = ekLabels,
-        )!!
+        )
         assertEquals("com.sukisu.nova", c.pkg)
         assertTrue(c.auto)
         assertEquals(3, c.installed.size)
@@ -146,7 +146,7 @@ class ManagerChoiceTest {
             order = ekLabels.keys.toList(),
             labels = ekLabels,
             override = "com.kowx712.supermanager",
-        )!!
+        )
         assertEquals("com.kowx712.supermanager", c.pkg)
         assertEquals("KowSU", c.label)
         assertFalse(c.auto)
@@ -155,17 +155,31 @@ class ManagerChoiceTest {
     }
 
     @Test
-    fun ek53361ManualOutsideFamilyFallsBackToAuto() {
-        // 手选了 MilkSU 也不算数：它装活也接管不了，仍按家族里第一个跑
+    fun ek53361ManualOutsideFamilyIsHonoured() {
+        // 9.66x：手选的 MilkSU 也算数（不再回落家族第一个），reason 标明它靠自己的 ksud 注册
         val c = ManagerChooser.forEk53361(
             installed = setOf("com.sukisu.ultra", "io.milksu.manager"),
             order = ekLabels.keys.toList(),
             labels = ekLabels,
             override = "io.milksu.manager",
-        )!!
-        assertEquals("com.sukisu.ultra", c.pkg)
-        assertTrue(c.auto)
+        )
+        assertEquals("io.milksu.manager", c.pkg)
+        assertEquals("MilkSU", c.label)
+        assertFalse(c.auto)
+        assertTrue(c.reason.contains("非已知家族"))
         assertEquals(listOf("com.sukisu.ultra"), c.installed)
+    }
+
+    @Test
+    fun ek53361ManualPackageThatIsNotInstalledFallsBackToFamily() {
+        val c = ManagerChooser.forEk53361(
+            installed = setOf("com.kowx712.supermanager"),
+            order = ekLabels.keys.toList(),
+            labels = ekLabels,
+            override = "io.milksu.manager",
+        )
+        assertEquals("com.kowx712.supermanager", c.pkg)
+        assertTrue(c.auto)
     }
 
     @Test
@@ -174,20 +188,22 @@ class ManagerChoiceTest {
             installed = setOf("com.kowx712.supermanager"),
             order = ekLabels.keys.toList(),
             labels = ekLabels,
-        )!!
+        )
         assertEquals("com.kowx712.supermanager", c.pkg)
         assertEquals("KowSU", c.summary)
     }
 
     @Test
-    fun ek53361NoneInstalled() {
-        assertNull(
-            ManagerChooser.forEk53361(
-                installed = setOf("io.milksu.manager"),
-                order = ekLabels.keys.toList(),
-                labels = ekLabels,
-            ),
+    fun ek53361SingleForeignManagerIsUsedNotDropped() {
+        // 9.66x: 只装了非家族管理器也不再判「没有候选」——注册交给它自己的 ksud
+        val c = ManagerChooser.forEk53361(
+            installed = setOf("io.milksu.manager"),
+            order = ekLabels.keys.toList(),
+            labels = ekLabels,
         )
+        assertEquals("io.milksu.manager", c.pkg)
+        assertTrue(c.auto)
+        assertTrue(c.reason.contains("非已知家族"))
     }
 
     /* ---------------- 99491 tracefs raw 链：只允许官方 KernelSU 管理器 ---------------- */

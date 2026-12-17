@@ -402,3 +402,56 @@
 ### 12.7 回滚
 
 `git revert <本节提交>`；整轮审查回到基线用 `git reset --hard a2da207`，完整备份在 `D:/deepseek work/_review-backup-extract-kit-20261217`。删除 g142 `.ksg` 与对账测试不影响任何现有链路（资产只是多一份可被 KoBind 选中的表；测试只读资产）。
+
+## 13. 53361 管理器注册改为单一 late-load 通路 + 解除管理器白名单（2026-12-17 23:0x）
+
+### 13.1 起因
+
+用户在 m03695 要求「按他的方式注册管理器，不要三态自适应」，m03701 追问「这样是不是也不用限制管理器了」。
+「他的方式」指 `CVE-2026-53361-g142-root-kit-ksu332/cve53361-post.sh:282-311` 的做法：模块已 live 后，用管理器自己的 `ksud late-load --kmi … --package-name <pkg>` 跑用户态阶段完成注册；同一脚本 `:277-280` 明确写了「No dynamic-manager step here」「ksud dynamic set-uid 在该内核上成功登基后仍返回 E0005，所以绝不能用它 gate 链路」，并在 `:399-465` 只做 best-effort 的 `dynamic set-uid` + dmesg Crowning 证据，且从不 chmod `/data/system/packages.list`。
+
+### 13.2 旧做法的问题
+
+| 旧环节 | 位置（改前） | 问题 |
+| --- | --- | --- |
+| 三态判定 | `ek53361_post.sh:373-402` | `grep -c dynamic_manager $KO` 猜这颗 ko 走哪条注册路，换管理器/换 ko 即失效 |
+| 引擎写证书 | 同上（`EK-53361 mgrreg`） | 需要先把管理器 APK 的 v2 证书算成 `cert_size/hash`，再写 `.dynamic_managers`；只有内置该节的 ko 认 |
+| `ksud manager add` 兜底 | `:5272-5304` | 依赖上一步的 `REG_CS/REG_HASH`，g142 内核上 `dynamic set-uid` 仍回 E0005 |
+| g142 专属 DYNREG 块 | `:5383-5504`（`ADAPTIVE_REG=1` 才跑） | 按包名分支（kernelsu→skipped / fina / nova / unknown），**chmod 0644 packages.list 再靠 trap 还原**，并把注册结果当链路门禁 |
+| 品牌白名单 | `ManagerChoice.forEk53361` | 只认 Nova / SukiSU / KowSU，手选别家被强制回落到家族第一家；UI 还会为每家管理器官网证书解析打分（`ManagerCert`）并拒绝保存 |
+
+### 13.3 新做法（单一通路，不 gate 链路）
+
+- 保留的唯一注册动作是 `# ---- 3.6`（`ek53361_post.sh:5312-5327`）：`su -c "LD_LIBRARY_PATH=$LDP $KSUD late-load --kmi $KSU_KMI --package-name $MGR $LL_ALLOW"`，`timeout 60`，末行 `EK53361_LATELOAD=`。与套件同构。
+- 新增 `# ---- 3.7`（`:5328-5408`）替代原来的 g142 专属块：先按环境而非品牌给出 `EK53361_DYNREG_SKIP_REASON=bad_pkg / setup_not_ok / not_permissive_window / no_ksud / no_su / uid_unavailable`，然后用**一次 su 往返**同时取包 uid 与发 `dynamic set-uid`，最后用 `dmesg` 里 `Crowning manager: <pkg>(uid=…)` 行数增长作为 `DYNREG=registered` 的证据并 `am force-stop` 让管理器重读状态；`set-uid` 非 0 只记 `DYNREG=setuid_rc_nonzero`。
+- 该块不调用 `finish`、不改 `enforce`、不 chmod / 替换 `packages.list`（测试 `registrationNeverTouchesPackagesListAndNeverSealsTheChain` 断言），链路成败仍由 `/proc/modules` 与 post 自身的判活决定。
+- 删掉 `:373-402` 的三态与 `mgrreg` 调用（以及 `:5272-5304` 的 `ksud manager add` 兜底、`:488` 的「after patchko + mgrreg」措辞、`EK53361_ADAPT` 里的 `reg=`），`ADAPTIVE_REG` 与 profile 的 `adaptive_registration` 一并消失：`grep -c dynamic_manager`、`ADAPTIVE_REG`、`adaptive_registration` 在 post.sh 与全部 profile 中计数均为 0。
+
+### 13.4 白名单解除（回答 m03701）
+
+- `ManagerChooser.forEk53361` 现在返回**非空**结果：已装且被手选任意包 → 直接用（reason 标注「非已知家族，靠它自己的 ksud 注册」）；否则仍在 `EK53361_MANAGERS` 里取第一家用（优先级，不再是准入）；一家人也没有时退回通用 `choose()`，仍允许任意已装包。`GlassMainActivity` 因此去掉 `?: choice`。
+- `GlassSheets.ManagerSheet`：删掉 ek 品牌白名单与「53361 链只支持 SukiSU Nova / SukiSU / KowSU」toast、删掉每家的证书解析与「包路径读不出 · 内核不会认」文案（`9.492` 的 `certs` 状态与 `LaunchedEffect` 整块移除），`RowItem` 副标题改回纯包名；提示语改为「任何已装管理器都能选：注册交给它自己的 ksud late-load，不再看品牌」。
+- `ManagerCert.kt`（134 行，APK v2 证书解析）与 `ManagerCertTest.kt`（4 tests）删除：唯一消费者是 `mgrreg` 写 `.dynamic_managers`，新通路不再需要证书。`grep ManagerCert` 全仓 0 命中。
+
+### 13.5 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `ek53361_post.sh` 语法 | `sh -n` / `dash -n` 均 EXIT=0（5420 行 / 391,823 B / UTF-8 / LF） |
+| `testDebugUnitTest --rerun-tasks` | BUILD SUCCESSFUL in 1m 9s，**98 XML / 453 tests / 0 failures / 0 errors / 14 skipped**（少掉的是删除的 4 个 `ManagerCertTest`，新增 1 个管理器选择用例） |
+| Kotlin 警告 | 0 条 `w:` |
+| `assembleRelease` | BUILD SUCCESSFUL，`app-release.apk` **29,769,848 B**，R8 仅 2 条 async parsing 工具链诊断 |
+| 资产清单 | 两份 `SHA256SUMS.txt` 各 158 条、逐字节相同；本轮只有 `payload/ek53361/ek53361_post.sh` 与 `payload/ek53361/profiles/ek53361-g142ddad31e60.profile` 摘要变化 |
+| 空白检查 | `git diff --check` 无输出 |
+| 日志 | `D:/deepseek work/_mgr-reg-test5.log` |
+
+### 13.6 未验证 / 保留说明
+
+- **真机未验证**：late-load `--package-name` 与 `dynamic set-uid` 的登基证据只在 g142 套件的记录里成立，本机是 `6.6.118-android15-8-g554929766a0d`，无法实测；3.7 是 best-effort（拿不到证据只记 `DYNREG=…`，不影响链路判定）。
+- `EK53361_MGR_APPID`（`ek53361_post.sh:95-100`）已无消费者，仍保留一行诊断（内核 `manager_identity` 判据要看它），不属于热路径往返。
+- `ek99491tracefsraw` / `tek99491` 链仍只认 `me.weishu.kernelsu`（`TRACEFSRAW_MANAGERS`）——那是该链自己的驱动诉求，与 53361 无关，本轮不动。
+- `:5237-5245` 的 `EK53361_PROBE_*` 探针保留：都是 post 内本地命令，无额外往返。
+
+### 13.7 回滚
+
+`git revert <本节提交>`。该提交只动注册路径与 UI 选择器：回滚后 53361 链回到「grep 猜 ko + mgrreg 写证书 + g142 专属 DYNREG」，profile 的 `adaptive_registration` 与 `ManagerCert` 一并恢复。整轮审查回到基线仍是 `git reset --hard a2da207`。

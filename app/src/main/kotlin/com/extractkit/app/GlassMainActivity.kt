@@ -197,14 +197,13 @@ class GlassMainActivity : ComponentActivity() {
                 } else MANAGERS
                 ManagerChooser.choose(ov, installedPkgs(), MANAGERS.keys.toList(), labels)
             }
-            // 53361 链的驱动只能由「装活即接管」的管理器提供（Nova / SukiSU / KowSU）。
-            // 9.532: 不再强制成 SukiSU —— 用户手选了本表里的另一家就按他的跑，
-            // 否则驱动注册到别的包名下，管理器一打开还是「未安装」。
+            // 9.66x（用户 m03701）：53361 链不再限制管理器品牌 —— 注册交给管理器自己的
+            // ksud late-load，谁装了都能用；forEk53361 现在永不返回 null，所以不再需要 ?: choice。
             val runChoice = remember(backendEk, sheet, model.rooted) {
                 when {
                     backendEk -> ManagerChooser.forEk53361(
                         installedPkgs(), MANAGERS.keys.toList(), MANAGERS, managerOverride(),
-                    ) ?: choice
+                    )
                     else -> choice
                 }
             }

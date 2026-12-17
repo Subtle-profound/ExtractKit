@@ -44,7 +44,7 @@ class Ek53361AdaptiveTest {
 
     // ---------------------------------------------------------------- static gates
     @Test
-    fun onlyG142EnablesAdaptation_oldProfilesHaveNoAdaptiveKeys() {
+    fun onlyG142EnablesLlmPatch_oldProfilesHaveNoAdaptiveKeys() {
         val dir = assetDir("payload/ek53361/profiles")
         val profiles = dir.listFiles { f -> f.name.endsWith(".profile") }!!.sortedBy { it.name }
         assertTrue("expected >= 21 profiles, got ${profiles.size}", profiles.size >= 21)
@@ -55,29 +55,36 @@ class Ek53361AdaptiveTest {
                 g142++
                 val k = keys(t)
                 assertEquals("1", k["llpatch_enabled"])
-                assertEquals("1", k["adaptive_registration"])
+                // 9.66x: registration is delegated to the manager's own ksud late-load, so the
+                // old adaptive_registration switch is gone from every profile, g142 included.
+                assertEquals(null, k["adaptive_registration"])
             } else {
                 assertFalse("old profile must not enable llpatch: ${f.name}", t.contains("llpatch_enabled"))
-                assertFalse("old profile must not enable adaptive_registration: ${f.name}", t.contains("adaptive_registration"))
+                assertFalse("old profile must not carry adaptive keys: ${f.name}", t.contains("adaptive_registration"))
             }
         }
         assertEquals(1, g142)
-        // post.sh: the effective gate must compare the profile's token against the g142 token literal
+        // post.sh keeps the llpatch gate on the audited g142 token, and has no registration switch at all
         assertTrue(post.contains("if [ \"\$_ad_tok\" = \"g142ddad31e60\" ]; then"))
         assertTrue(post.contains("LLPATCH_ENABLED=0"))
-        assertTrue(post.contains("ADAPTIVE_REG=0"))
         assertTrue(post.contains("[ \"\$_ad_llp\" = \"1\" ] && LLPATCH_ENABLED=1"))
-        assertTrue(post.contains("[ \"\$_ad_reg\" = \"1\" ] && ADAPTIVE_REG=1"))
+        assertEquals("adaptive registration switch must be gone", 0, post.split("ADAPTIVE_REG").size - 1)
+        assertEquals("adaptive_registration must not be read anywhere", 0, post.split("adaptive_registration").size - 1)
     }
 
     @Test
-    fun bothNewBlocksAreGatedOnAdaptFlag_oldPathRunsUnchangedWhenAdaptIsZero() {
+    fun llpatchBlockStaysGatedOnAdaptFlag_registrationBlockHasNoGate() {
         val gateB = "if [ \"\$ADAPT\" = 1 ] && [ \"\$LLPATCH_ENABLED\" = 1 ]; then"
-        val gateC = "if [ \"\$ADAPT\" = 1 ] && [ \"\$ADAPTIVE_REG\" = 1 ]; then"
         assertEquals("llpatch gate must appear exactly once", 1, post.split(gateB).size - 1)
-        assertEquals("dynreg gate must appear exactly once", 1, post.split(gateC).size - 1)
         assertTrue(post.contains("LLPATCH=absent\n" + gateB))
-        assertTrue(post.contains(gateC + "\n  DYNREG=not_applicable"))
+        // 9.66x: 3.6 / 3.7 must run for every manager, so neither may sit behind a gate of its own
+        val iLate = idx("# ---- 3.6)")
+        val iDyn = idx("# ---- 3.7)")
+        val reg = post.substring(iLate, idx("# ---- 4)", iDyn))
+        assertTrue(reg.contains("late-load --kmi"))
+        assertTrue(reg.contains("dynamic set-uid"))
+        assertFalse("registration must not be gated on the adapt token", reg.contains("\$ADAPT"))
+        assertFalse("registration must not be gated on a profile switch", reg.contains("ADAPTIVE_REG"))
     }
 
     @Test
@@ -128,61 +135,53 @@ class Ek53361AdaptiveTest {
     }
 
     @Test
-    fun registration_kindAndEvidenceThresholds() {
+    fun managerRegistrationIsSinglePath_lateLoadThenBestEffortSetUid() {
         val iLat = idx("say \"EK53361_LATELOAD=\$LATELOAD\"")
-        val iKind = idx("EK53361_DYNREG_KIND=", iLat)
-        val iEnd = idx("EK53361_DYNREG=\$DYNREG kind=\$DYN_KIND pkg=\$MGR", iKind)
-        assertTrue(iLat < iKind && iKind < iEnd)
-        // classification: standard KernelSU keeps ksud install; only Fina/Nova manager package names are dynamic-eligible
-        assertTrue(post.contains("me.weishu.kernelsu|me.weishu.kernelsu.*)"))
-        assertTrue(post.contains("me.yuki.fina|me.yuki.fina.*)"))
-        assertTrue(post.contains("com.sukisu.nova|com.sukisu.nova.*)"))
-        assertTrue(post.contains("DYN_SKIP_REASON=standard_ksud_install"))
-        assertTrue(post.contains("DYN_SKIP_REASON=unknown_manager"))
-        assertTrue(post.contains("DYN_SKIP_REASON=bad_pkg"))
-        assertTrue(post.contains("''|*[!A-Za-z0-9._]*) DYNREG=skipped; DYN_SKIP_REASON=bad_pkg"))
-        for (r in listOf("setup_not_ok", "not_permissive_window", "no_su", "uid_unavailable", "no_dynamic_help", "pl_mode_unreadable", "pl_chmod_failed")) {
-            assertTrue("missing skip reason $r", post.contains("DYN_SKIP_REASON=$r"))
+        val iDyn = idx("# ---- 3.7)", iLat)
+        val iEnd = idx("EK53361_DYNREG=\$DYNREG pkg=", iDyn)
+        assertTrue(iLat < iDyn && iDyn < iEnd)
+        // (a) exactly one registration path: the manager's own ksud late-load, told its package name
+        assertTrue(post.contains("late-load --kmi '\$KSU_KMI' --package-name '\$MGR'\$LL_ALLOW"))
+        assertEquals("ko must no longer be sniffed for a dynamic-manager section", 0, post.split("grep -c dynamic_manager").size - 1)
+        // (b) skip reasons describe the environment (setup / window / tools), never the manager brand
+        for (r in listOf("bad_pkg", "setup_not_ok", "not_permissive_window", "no_ksud", "no_su", "uid_unavailable")) {
+            assertTrue("missing skip reason $r", post.contains("EK53361_DYNREG_SKIP_REASON=$r"))
         }
-        assertTrue(post.contains("if [ \"\$SETUP_OK\" != \"1\" ]; then"))
-        assertTrue(post.contains("elif [ \"\$(cat /sys/fs/selinux/enforce 2>/dev/null)\" != \"0\" ]; then"))
-        assertTrue(post.contains("dynamic set-uid '\$DYN_UID'"))
-        assertTrue(post.contains("EK53361_DYNSETUID_RC=0"))
-        // rc=0 is only 'accepted'; 'registered' is assigned at exactly one place, guarded by a strictly larger dmesg hit count
-        assertEquals(1, post.split("DYNREG=accepted").size - 1)
-        assertEquals(1, post.split("DYNREG=registered").size - 1)
-        assertTrue(post.contains("DYNREG=accepted; DYN_EVIDENCE=none; DYN_AFTER=\$DM_BEFORE; DYN_I=0"))
-        assertTrue(post.contains("if [ \"\$DYN_AFTER\" -gt \"\$DM_BEFORE\" ]; then DYN_EVIDENCE=dmesg_new_line; DYNREG=registered; break; fi"))
+        for (gone in listOf("standard_ksud_install", "unknown_manager", "no_dynamic_help", "pl_mode_unreadable", "pl_chmod_failed")) {
+            assertFalse("brand / packages.list based gate must be gone: $gone", post.contains(gone))
+        }
+        // (c) one su round trip: resolve the package uid and fire set-uid together
+        val D = '$'.toString()   // 字面美元号，避免 Kotlin 字符串模板把它吃掉
+        // 远端 shell 展开：脚本里写的是 \$U / \$? ，到 su -c 的远端才变成 $U
+        assertTrue(post.contains("dynamic set-uid \\${D}U"))
+        assertTrue(post.contains("EK53361_DYN_UID=\\${D}U"))
+        assertTrue(post.contains("EK53361_DYNSETUID_RC=\\${D}?"))
+        // (d) a non-zero rc is evidence only, never a failure of the chain
+        assertTrue(post.contains("DYNREG=setuid_rc_nonzero"))
+        // (e) 'registered' needs a strictly larger dmesg hit count, then force-stop follows it
+        assertTrue(post.contains("if [ \"\$DYN_AFTER\" -gt \"\$DM_BEFORE\" ]; then DYN_EVIDENCE=dmesg_new_line; DYNREG=registered; break; fi") ||
+            post.contains("if [ \"\$DYN_AFTER\" -gt \"\$DYN_BEFORE\" ]; then DYN_EVIDENCE=dmesg_new_line; DYNREG=registered; break; fi"))
         assertTrue(post.contains("grep -cF \"Crowning manager: \$MGR(uid=\$DYN_UID)\""))
-        assertTrue(post.contains("DYNREG=not_registered"))
-        assertTrue(post.contains("DYNREG=failed; DYN_EVIDENCE=setuid_rc_nonzero"))
-        assertTrue(post.contains("while [ \"\$DYN_I\" -lt 10 ]; do"))
-        // crown side-effect (force-stop) only after the registered verdict
-        val iReg = idx("if [ \"\$DYNREG\" = \"registered\" ]; then")
+        assertEquals(1, post.split("DYNREG=registered").size - 1)
+        assertTrue(post.contains("while [ \"\$DYN_I\" -lt 6 ]; do"))
+        val iReg = idx("if [ \"\$DYNREG\" = \"registered\" ]; then", iDyn)
         val iStop = idx("/system/bin/am force-stop \"\$MGR\"", iReg)
         assertTrue(iStop > iReg)
     }
 
     @Test
-    fun temporaryPackagesListPermissionIsAlwaysRestoredViaTrap() {
-        val iFn = idx("adapt_restore_pl() {")
-        val iTrap = idx("trap 'adapt_restore_pl' EXIT", iFn)
-        assertTrue(iFn < iTrap && iTrap < post.indexOf("PL_TOUCHED=1", iTrap))
-        assertTrue(post.contains("trap 'adapt_restore_pl; exit 143' INT TERM HUP"))
-        val iTouch = idx("PL_TOUCHED=1")
-        val iChmod = idx("chmod 0644 \"\$PL\"", iTouch)
-        assertTrue(iTouch < iChmod)
-        assertTrue(post.contains("chmod \"\$PL_ORIG_MODE\" \"\$PL\""))
-        assertTrue(post.contains("if [ \"\$PL_READBACK\" = \"644\" ]; then"))
-        assertTrue(post.contains("EK53361_DYNREG_PL_RESTORE=ok mode=\$PL_NOW"))
-        // restore happened immediately after set-uid and before any dmesg polling loop
-        val iSetuid = idx("DYN_SETUID_OUT=", iChmod)
-        val iAfter = idx("EK53361_DYNREG_SETUID=\$DYN_SETUID", iSetuid)
-        val iRestore = idx("adapt_restore_pl\n", iAfter)
-        val iLoop = idx("while [ \"\$DYN_I\" -lt 10 ]", iSetuid)
-        assertTrue(iSetuid < iAfter && iAfter < iRestore && iRestore < iLoop)
-        assertTrue(post.contains("trap - EXIT 2>/dev/null"))
-        assertTrue(post.contains("trap - INT TERM HUP 2>/dev/null"))
+    fun registrationNeverTouchesPackagesListAndNeverSealsTheChain() {
+        // the old path chmod'ed /data/system/packages.list and restored it via trap; the new one never touches it
+        for (bad in listOf("chmod 0644", "PL_TOUCHED", "adapt_restore_pl", "trap 'adapt_restore_pl")) {
+            assertFalse("packages.list mutation must be gone: $bad", post.contains(bad))
+        }
+        assertTrue(post.contains("绝不 chmod / 替换 /data/system/packages.list"))
+        // 3.7 must be prose + evidence only: no finish, no gate variable, no chain verdict
+        val iDyn = idx("# ---- 3.7)")
+        val block = post.substring(iDyn, idx("# ---- 4)", iDyn))
+        assertFalse("registration block must not seal the chain", block.lines().any { it.trim() == "finish" })
+        assertFalse("registration block must not read the adapt switch", block.contains("ADAPT"))
+        assertTrue(block.contains("best-effort"))
     }
 
     @Test

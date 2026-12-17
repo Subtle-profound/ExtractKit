@@ -54,7 +54,7 @@ internal val GLASS_MANAGERS = linkedMapOf(
     "com.ghostlock.ksu" to "GhostLock KSU",
     "org.bakasu.bakasu" to "KernelSU Next",
     // KowSU：包名 com.kowx712.supermanager；ko 内含 /data/adb/ksu/.dynamic_managers
-    // 动态管理器（magic 0x4d534b44），53361 链的 mgrreg 注册路径与 Nova 同构。
+    // 动态管理器（magic 0x4d534b44）；53361 链 9.66x 起不再走 mgrreg 写证书，改由管理器自己的 ksud late-load 注册。
     "com.kowx712.supermanager" to "KowSU",
     "dev.maplesu.manager" to "MapleSU",
     "com.rifsxd.ksunext" to "KernelSU Next (ksunext)",
@@ -256,8 +256,8 @@ internal fun BackendSheet(onClose: () -> Unit) {
 /* ---------------- 根管理器 ---------------- */
 
 /**
- * @param ek true = 53361 链在用：只列「装活即接管」的那几家（Nova / SukiSU / KowSU），
- *           其余品牌即使装了也不列 —— 选了也认不了，等于给用户挖坑。
+ * @param ek true = 53361 链在用：9.66x 起不再限制品牌（注册交给管理器自己的 ksud late-load），
+ *           只是默认优先 Nova / SukiSU / KowSU 这几家。
  * @param raw true = 99491 tracefs raw 链在用：只认官方 KernelSU 管理器，
  *            自动选择、已安装列表和搜索都只看它，不沿用其它链的手动包名。
  */
@@ -283,17 +283,6 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
     var query by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<String?>(null) }
 
-    // 9.492: 每个已装管理器能不能被内核认 —— 只看它 APK 里有没有可注册的 v2 证书
-    var certs by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(installed) {
-        certs = withContext(Dispatchers.IO) {
-            GLASS_MANAGERS.keys.filter { it in installed }.associateWith { pkg ->
-                val ap = runCatching { pm.getApplicationInfo(pkg, 0).sourceDir }.getOrNull()
-                if (ap == null) "包路径读不出 · 内核不会认" else ManagerCert.describe(java.io.File(ap))
-            }
-        }
-    }
-
     // APP 页的返回键先回主列表，而不是直接关掉面板
     androidx.activity.compose.BackHandler(enabled = page == 1) {
         UiStore.setManagerPage(0); pending = null; query = ""
@@ -318,11 +307,6 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
             UiStore.toast("98937 链只支持官方 KernelSU 管理器")
             return
         }
-        // 53361 链只有内置动态管理器的那几家能被内核认下，选别的等于白装
-        if (ek && pkg !in ManagerChooser.EK53361_MANAGERS) {
-            UiStore.toast("53361 链只支持 SukiSU Nova / SukiSU / KowSU")
-            return
-        }
         val info = runCatching { ctx.packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
         val label = info?.let { runCatching { ctx.packageManager.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
         // 用户选谁就用谁，不再按「像不像管理器」替用户做决定
@@ -334,12 +318,8 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
         query = ""
     }
 
-    // raw 链只列官方 KernelSU；53361 链只列能被内核认下的那几家；其余链路保持全表
-    val allow = when {
-        raw || ksu -> setOf(ManagerChooser.TRACEFSRAW_MANAGER)
-        ek -> ManagerChooser.EK53361_MANAGERS.toSet()
-        else -> null
-    }
+    // raw / 98937 链只列官方 KernelSU；其余链路（含 53361）保持全表 —— 53361 不再限制管理器
+    val allow = if (raw || ksu) setOf(ManagerChooser.TRACEFSRAW_MANAGER) else null
     val present = GLASS_MANAGERS.filterKeys { it in installed && (allow == null || it in allow) }
 
     if (page == 0) {
@@ -359,7 +339,7 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
             } else if (ek) {
                 RowItem(
                     "当前链路可选 ${present.size} 个",
-                    "Nova / SukiSU / KowSU：ko 自带动态管理器，装活即接管；其余品牌认不了",
+                    "任何已装管理器都能选：注册交给它自己的 ksud late-load，不再看品牌",
                     SheetSub,
                 )
             }
@@ -367,14 +347,14 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
                 { override = null; prefs.edit().remove("pkg").remove("manual").apply(); onClose() }, null)
 
             present.forEach { (pkg, label) ->
-                RowItem(label, pkg + " · " + (certs[pkg] ?: "证书检查中…"), if (activeOverride == pkg) SheetOk else SheetSub,
+                RowItem(label, pkg, if (activeOverride == pkg) SheetOk else SheetSub,
                     { override = pkg; prefs.edit().putString("pkg", pkg).putBoolean("manual", true).apply(); onClose() },
                     null)
             }
 
             // 选了一个不在已知表里的包，也要能看见；受限链不展示范围外的旧选择
             activeOverride?.let { pkg ->
-                if (pkg !in present && pkg in installed && !ek && !raw && !ksu) {
+                if (pkg !in present && pkg in installed && !raw && !ksu) {
                     RowItem("手动 · ${displayName(pkg, runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull(), GLASS_MANAGERS)}",
                         pkg, SheetOk, null, null)
                 }

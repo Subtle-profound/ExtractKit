@@ -24,4 +24,3 @@ skb_data_off=0xe0
 skb_head_off=0xd8
 skb_users_off=0xec
 llpatch_enabled=1
-adaptive_registration=1

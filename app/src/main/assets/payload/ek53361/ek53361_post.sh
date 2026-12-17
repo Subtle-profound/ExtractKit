@@ -37,18 +37,15 @@ say() { echo "$@"; echo "$@" >> "$L" 2>/dev/null; }
 #   否则进度行会混进变量、把「返回值」污染成多行字符串。
 logf() { echo "$@" >&2; echo "$@" >> "$L" 2>/dev/null; }
 
-# ---- 9.654 EK-53361 adaptive gate: only the audited g142 profile token turns anything on below ----
+# ---- 9.654 EK-53361 adaptive gate: only the audited g142 profile token turns llpatch on below ----
 ADAPT=0
 LLPATCH_ENABLED=0
-ADAPTIVE_REG=0
 if [ -f "$D/EK-53361.profile" ]; then
   _ad_tok=$(sed -n 's/^token=//p' "$D/EK-53361.profile" 2>/dev/null | head -n 1 | tr -d "\r")
   _ad_llp=$(sed -n 's/^llpatch_enabled=//p' "$D/EK-53361.profile" 2>/dev/null | head -n 1 | tr -d "\r")
-  _ad_reg=$(sed -n 's/^adaptive_registration=//p' "$D/EK-53361.profile" 2>/dev/null | head -n 1 | tr -d "\r")
   if [ "$_ad_tok" = "g142ddad31e60" ]; then
     ADAPT=1
     [ "$_ad_llp" = "1" ] && LLPATCH_ENABLED=1
-    [ "$_ad_reg" = "1" ] && ADAPTIVE_REG=1
   fi
 fi
 # ---- 9.654 end of adaptive gate ----
@@ -370,36 +367,14 @@ case "$PATCHKO_OUT" in
 esac
 say "EK53361_PATCHKO_OK=$PATCHKO_OK"
 
-# ---- 1.6) 9.484：把管理器的 v2 签名证书写进 /data/adb/ksu/.dynamic_managers ----
-#   内核 manager_identity.h 的 is_manager() 只看 ksu_manager_appid；该值由 throne_tracker
-#   按「APK v2 证书 cert_size + sha256(证书)」比对后写入，而 kernel/core/init.c 在 late-load
-#   分支里先 ksu_dynamic_manager_load() 再 track_throne(false)。所以在 finit_module 之前把
-#   条目落盘，内核加载时自己就把管理器认下来：不需要 CAP_MAC_ADMIN，不需要 module_param。
-# 9.487: 管理器注册三态。内核里带不带 dynamic_manager 决定谁去认管理器：
-#   ① 带（Nova / KSUN 系）⇒ 写 /data/adb/ksu/.dynamic_managers，加载时内核自己读并验签
-#   ② 不带（上游 KernelSU）⇒ 内核在 ksu_late_loaded 分支自己扫 packages.list，我们不写
-#   ③ 老分支永不认（界面显示未安装），但 root / su 不受影响，不是失败
-REG_OK=0
-DYN=$(grep -c dynamic_manager "$KO" 2>/dev/null)
-[ -n "$DYN" ] || DYN=0
-if [ "$DYN" -gt 0 ]; then
-  say "EK53361_MGR_MODE=dynamic (ko has dynamic_manager)"
-  APK_BASE=$(pm path "$MGR" 2>/dev/null | head -n 1 | sed -e 's/^package://')
-  [ -n "$APK_BASE" ] || APK_BASE=$(dirname "$(dirname "$BEST")")/base.apk
-  say "EK53361_MGR_APK=$APK_BASE exist=$([ -f "$APK_BASE" ] && echo 1 || echo 0) appid=$MGR_APPID"
-  mkdir -p /data/adb/ksu 2>/dev/null
-  REG_OUT=$("$ENGINE" mgrreg "$APK_BASE" "$MGR" "$MGR_APPID" 2>&1)
-  printf '%s\n' "$REG_OUT" | sed 's/^/[mgrreg] /' >> "$L" 2>/dev/null
-  say "$(printf '%s\n' "$REG_OUT" | grep -h '^EK53361_MGRREG=' | tail -n 1)"
-  REG_CS=$(printf '%s\n' "$REG_OUT" | sed -n 's/.*cert_size=\([0-9]\{1,\}\).*/\1/p' | head -n 1)
-  REG_HASH=$(printf '%s\n' "$REG_OUT" | sed -n 's/.*hash=\([0-9a-f]\{64\}\).*/\1/p' | head -n 1)
-  say "EK53361_MGRREG_PARSED cert_size=$REG_CS hash=$REG_HASH"
-  case "$REG_OUT" in
-    *"EK53361_MGRREG=ok"*) REG_OK=1 ;;
-  esac
-else
-  say "EK53361_MGR_MODE=self (ko has no dynamic_manager; kernel registers the manager itself)"
-fi
+# ---- 1.6) 管理器注册（9.66x，用户 m03695）：不再在 finit_module 之前写证书，也不再分三态 ----
+#   旧做法要先用 grep 猜这颗 ko 里有没有 dynamic_manager 符号，再决定是「引擎 mgrreg 把
+#   APK v2 证书写进 /data/adb/ksu/.dynamic_managers」还是「让内核自己扫 packages.list」，
+#   第三条路是彻底认不了 —— 三态各自成立的条件都依赖具体管理器构建，换一家就失效。
+#   现在统一交给管理器自己的 ksud：模块 live 之后跑下面 3.6 的
+#   `late-load --package-name <pkg>`（内核走自己的 late-load 认领路径、由它读
+#   packages.list），3.7 再补一次 best-effort `dynamic set-uid`，只为拿 Crowning 证据。
+#   两条都不写 .dynamic_managers、不改 packages.list、也不 gate 链路成败。
 # ---- 2) 9.508（用户 m18095 批准）：装载前置判定 + 三级阶梯 ----
 #   先判这颗内核的模块签名策略属于哪一态，再决定要不要装、要不要先关：
 #     1 allow      sig_enforce=0/N/无该参数        -> 直接 finit_module 一次
@@ -485,10 +460,10 @@ say "EK53361_LOCKDOWN=$LOCKDOWN"
 say "EK53361_MODULES_DISABLED=$MODS_DIS"
 say "EK53361_MODULE_BLACKLIST=$MBL"
 # ---- 9.654 EK-53361-LLPATCH: repair the late-load getenforce branch in a CANDIDATE copy of $KO (g142 only) ----
-#   runs after patchko + mgrreg and before module_live/load; the original $KO is never modified in place.
+#   runs after patchko and before module_live/load; the original $KO is never modified in place.
 LLPATCH=absent
 if [ "$ADAPT" = 1 ] && [ "$LLPATCH_ENABLED" = 1 ]; then
-  say "EK53361_ADAPT=$ADAPT llpatch=$LLPATCH_ENABLED reg=$ADAPTIVE_REG token=g142ddad31e60"
+  say "EK53361_ADAPT=$ADAPT llpatch=$LLPATCH_ENABLED token=g142ddad31e60"
   LLPATCH_REASON=""
   if module_live; then
     LLPATCH_REASON=already_live
@@ -5269,39 +5244,9 @@ say "EK53361_PROBE_DYNFILE=$(ls -l /data/adb/ksu/.dynamic_managers 2>&1 | tr -s 
 say "EK53361_PROBE_KSQ=$(ls -ldZ /data/adb/ksud 2>&1 | tr -s ' ')"
 echo "EK53361_PROBE_SU=$(/data/adb/ksu/bin/su -c 'id -u' 2>&1 | head -n 1)" >> "$L" 2>/dev/null
 
-# ---- 2.1) 9.484：模块已在本 boot 常驻（前面的 load 走 skipped_already_live）时，
-#   内核不会再跑一遍 init，只能用 ksud 自己的 dynamic manager 接口触发一次 track_throne。
-if [ -n "$REG_CS" ] && [ -n "$REG_HASH" ] && [ -x "$KSUD" ]; then
-  # 9.496: 这条只是兜底。真正的注册是上面 mgrreg 直接写 /data/adb/ksu/.dynamic_managers（内核
-  #   late-load 时自己读）。所以 mgrreg 写成且文件非空时直接跳过，不再跑这条 CLI —— 它走驱动
-  #   ioctl、会校验调用者 cred，在我们这份改过 caps 的 cred 下会报 EACCES，日志看着像失败。
-  if [ "$REG_OK" = "1" ] && [ -s /data/adb/ksu/.dynamic_managers ]; then
-    say "EK53361_MGRADD=skipped(mgrreg_ok)"
-    say "EK53361_MGR_ENABLED=skipped(mgrreg_ok)"
-  else
-    # ksud 用法是位置参数 manager add <PACKAGE> <CERT_SIZE> <HASH>；带 --package 会报 unexpected argument
-    MADD=$("$KSUD" manager add "$MGR" "$REG_CS" "$REG_HASH" 2>&1)
-    say "EK53361_MGRADD=$(printf '%s' "$MADD" | tr '\n' '|')"
-    case "$MADD" in
-      *"Permission denied"*|*"error 13"*)
-        # 被拒是 cred 问题不是配置问题：改用管理器自己的 su（真实 root cred）再试一次
-        for S in /data/adb/ksu/bin/su /system/bin/su; do
-          [ -x "$S" ] || continue
-          MADD2=$(/system/bin/timeout 30 "$S" -c "$KSUD manager add '$MGR' '$REG_CS' '$REG_HASH'" 2>&1)
-          say "EK53361_MGRADD_SU=$(printf '%s' "$MADD2" | tr '\n' '|')"
-          case "$MADD2" in
-            *"Permission denied"*|*"error 13"*) ;;
-            *) break ;;
-          esac
-        done
-        ;;
-    esac
-    MEN=$("$KSUD" manager set-enabled 1 2>&1)
-    say "EK53361_MGR_ENABLED=$(printf '%s' "$MEN" | tr '\n' '|')"
-  fi
-  MLIST=$("$KSUD" manager list 2>&1 | head -n 3)
-  say "EK53361_MGR_LIST=$(printf '%s' "$MLIST" | tr '\n' '|')"
-fi
+# ---- 2.1) 9.66x：这里原本是 mgrreg 证书写盘之后的 ksud manager add 兜底 ----
+#   注册改成管理器自己的 late-load 之后，这段 CLI 已经没有前置数据（REG_CS/REG_HASH 不再产生），
+#   整段删除；模块是否被认由 3.6 的 late-load 与内核读 packages.list 决定。
 
 if [ "$MOD_OK" -ne 1 ]; then
   say "EK53361_LOADKO_FAILED=1"
@@ -5380,128 +5325,87 @@ if [ "$SETUP_OK" -eq 1 ] && [ -n "$MGR" ]; then
   done
 fi
 say "EK53361_LATELOAD=$LATELOAD"
-# ---- 9.654 EK-53361 dynamic registration probe: Fina/Nova manager only, evidence-gated (g142 only) ----
-if [ "$ADAPT" = 1 ] && [ "$ADAPTIVE_REG" = 1 ]; then
-  DYNREG=not_applicable
-  DYN_SKIP_REASON=""
-  DYN_EVIDENCE=none
-  DYN_KIND=unknown
-  case "$MGR" in
-    me.weishu.kernelsu|me.weishu.kernelsu.*) DYN_KIND=standard ;;
-    me.yuki.fina|me.yuki.fina.*) DYN_KIND=fina ;;
-    com.sukisu.nova|com.sukisu.nova.*) DYN_KIND=nova ;;
-    *) DYN_KIND=unknown ;;
-  esac
-  say "EK53361_DYNREG_KIND=$DYN_KIND pkg=$MGR"
-  case "$DYN_KIND" in
-    standard) DYNREG=skipped; DYN_SKIP_REASON=standard_ksud_install ;;
-    unknown) DYNREG=skipped; DYN_SKIP_REASON=unknown_manager ;;
-    *)
-      case "$MGR" in
-        ''|*[!A-Za-z0-9._]*) DYNREG=skipped; DYN_SKIP_REASON=bad_pkg ;;
-        *)
-          if [ "$SETUP_OK" != "1" ]; then
-            DYNREG=skipped; DYN_SKIP_REASON=setup_not_ok
-          elif [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" != "0" ]; then
-            DYNREG=skipped; DYN_SKIP_REASON=not_permissive_window
-          else
-            DYN_SU=""
-            for SU in /data/adb/ksu/bin/su /system/bin/su; do
-              [ -x "$SU" ] || continue
-              if [ "$(/system/bin/timeout 15 "$SU" -c 'id -u' 2>/dev/null | tr -d '[:space:]')" = "0" ]; then DYN_SU=$SU; break; fi
-            done
-            if [ -z "$DYN_SU" ]; then
-              DYNREG=skipped; DYN_SKIP_REASON=no_su
-            else
-              UID_OUT=$(/system/bin/timeout 20 "$DYN_SU" -c "/system/bin/cmd package list packages -U '$MGR'" 2>&1)
-              UID_LINE=$(printf '%s\n' "$UID_OUT" | grep -F "package:$MGR " | head -n 1)
-              DYN_UID=$(printf '%s\n' "$UID_LINE" | sed -n 's/.*uid:\([0-9][0-9]*\).*/\1/p' | head -n 1)
-              case "$DYN_UID" in ''|*[!0-9]*) DYN_UID="" ;; esac
-              UID_COUNT=$(printf '%s\n' "$UID_LINE" | grep -o 'uid:[0-9][0-9]*' | sort -u | wc -l | tr -d '[:space:]')
-              if [ -n "$DYN_UID" ] && [ "$UID_COUNT" = "1" ]; then
-                say "EK53361_DYNREG_UID=$DYN_UID"
-                DH_OUT=$(/system/bin/timeout 20 "$DYN_SU" -c "export LD_LIBRARY_PATH='$LDP'; '$KSUD' dynamic --help; echo EK53361_DYNHELP_RC=\$?" 2>&1)
-                if printf '%s\n' "$DH_OUT" | grep -q 'EK53361_DYNHELP_RC=0' && printf '%s\n' "$DH_OUT" | grep -q 'set-uid'; then
-                  PL=/data/system/packages.list
-                  PL_ORIG_MODE=$(stat -c %a "$PL" 2>/dev/null | tr -d '[:space:]')
-                  case "$PL_ORIG_MODE" in ''|*[!0-7]*) PL_ORIG_MODE="" ;; esac
-                  if [ -z "$PL_ORIG_MODE" ]; then
-                    DYNREG=skipped; DYN_SKIP_REASON=pl_mode_unreadable
-                  else
-                    PL_TOUCHED=0
-                    adapt_restore_pl() {
-                      [ "$PL_TOUCHED" = "1" ] || return 0
-                      chmod "$PL_ORIG_MODE" "$PL" 2>/dev/null
-                      PL_NOW=$(stat -c %a "$PL" 2>/dev/null | tr -d '[:space:]')
-                      if [ "$PL_NOW" != "$PL_ORIG_MODE" ]; then
-                        chmod "$PL_ORIG_MODE" "$PL" 2>/dev/null
-                        PL_NOW=$(stat -c %a "$PL" 2>/dev/null | tr -d '[:space:]')
-                      fi
-                      if [ "$PL_NOW" = "$PL_ORIG_MODE" ]; then
-                        PL_TOUCHED=0
-                        say "EK53361_DYNREG_PL_RESTORE=ok mode=$PL_NOW"
-                      else
-                        say "EK53361_DYNREG_PL_RESTORE=failed want=$PL_ORIG_MODE got=${PL_NOW:-unreadable}"
-                      fi
-                    }
-                    DM_BEFORE=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d '[:space:]')
-                    case "$DM_BEFORE" in ''|*[!0-9]*) DM_BEFORE=0 ;; esac
-                    trap 'adapt_restore_pl' EXIT
-                    trap 'adapt_restore_pl; exit 143' INT TERM HUP
-                    PL_TOUCHED=1
-                    chmod 0644 "$PL" 2>/dev/null
-                    PL_READBACK=$(stat -c %a "$PL" 2>/dev/null | tr -d '[:space:]')
-                    if [ "$PL_READBACK" = "644" ]; then
-                      DYN_SETUID_OUT=$(/system/bin/timeout 30 "$DYN_SU" -c "export LD_LIBRARY_PATH='$LDP'; '$KSUD' dynamic set-uid '$DYN_UID'; echo EK53361_DYNSETUID_RC=\$?" 2>&1)
-                      case "$DYN_SETUID_OUT" in
-                        *EK53361_DYNSETUID_RC=0*) DYN_SETUID=accepted ;;
-                        *) DYN_SETUID=failed ;;
-                      esac
-                      say "EK53361_DYNREG_SETUID=$DYN_SETUID"
-                      adapt_restore_pl
-                      trap - EXIT 2>/dev/null
-                      trap - INT TERM HUP 2>/dev/null
-                      if [ "$DYN_SETUID" != "accepted" ]; then
-                        DYNREG=failed; DYN_EVIDENCE=setuid_rc_nonzero
-                      else
-                        DYNREG=accepted; DYN_EVIDENCE=none; DYN_AFTER=$DM_BEFORE; DYN_I=0
-                        while [ "$DYN_I" -lt 10 ]; do
-                          DYN_AFTER=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d '[:space:]')
-                          case "$DYN_AFTER" in ''|*[!0-9]*) DYN_AFTER=0 ;; esac
-                          if [ "$DYN_AFTER" -gt "$DM_BEFORE" ]; then DYN_EVIDENCE=dmesg_new_line; DYNREG=registered; break; fi
-                          DYN_I=$((DYN_I+1))
-                          [ "$DYN_I" -lt 10 ] && sleep 1
-                        done
-                        if [ "$DYNREG" = "registered" ]; then
-                          say "EK53361_DYNREG_CROWNED=1 pkg=$MGR uid=$DYN_UID"
-                          /system/bin/am force-stop "$MGR" >/dev/null 2>&1
-                        else
-                          DYNREG=not_registered
-                        fi
-                      fi
-                    else
-                      DYNREG=skipped; DYN_SKIP_REASON=pl_chmod_failed
-                      adapt_restore_pl
-                      trap - EXIT 2>/dev/null
-                      trap - INT TERM HUP 2>/dev/null
-                    fi
-                    say "EK53361_DYNREG_EVIDENCE=$DYN_EVIDENCE dmesg_before=$DM_BEFORE dmesg_after=${DYN_AFTER:-$DM_BEFORE}"
-                  fi
-                else
-                  DYNREG=skipped; DYN_SKIP_REASON=no_dynamic_help
-                fi
-              else
-                DYNREG=skipped; DYN_SKIP_REASON=uid_unavailable
-              fi
-            fi
-          fi
-        ;;
-      esac
+# ---- 3.7) 管理器注册的用户态补刀（9.66x）：best-effort 证据，不是门禁 ----
+#   与 CVE-2026-53361-g142 套件 cve53361-post.sh 的 3.6/4.5 同构：真正的认领在 3.6 由管理器
+#   自己的 ksud late-load --package-name 完成（它自己去读 packages.list）。这里只额外跑一次
+#   ksud dynamic set-uid，让带 Crowning 逻辑的内核在同一个 permissive 窗口里打
+#   "Crowning manager: <pkg>(uid=<uid>)"。
+#   在已经被 late-load 认领过的设备上这条命令照样返回 E0005，所以：
+#     · rc 非 0 只是证据（setuid_rc_nonzero），不改 STATUS、不影响 su/root；
+#     · 唯一的成功证据是 dmesg 里那行计数增长（rc=0 本身可能是空转）；
+#     · 绝不 chmod / 替换 /data/system/packages.list（那是 late-load 自己的事）。
+DYNREG=not_applicable
+DYN_EVIDENCE=none
+DYN_UID=""
+DYN_SETUID_RC=""
+case "$MGR" in
+  ''|*[!A-Za-z0-9._]*)
+    DYNREG=skipped
+    say "EK53361_DYNREG_SKIP_REASON=bad_pkg pkg=${MGR:-none}"
     ;;
-  esac
-  [ -n "$DYN_SKIP_REASON" ] && say "EK53361_DYNREG_SKIP_REASON=$DYN_SKIP_REASON"
-  say "EK53361_DYNREG=$DYNREG kind=$DYN_KIND pkg=$MGR uid=${DYN_UID:-none}"
-fi
+  *)
+    if [ "$SETUP_OK" != "1" ]; then
+      DYNREG=skipped
+      say "EK53361_DYNREG_SKIP_REASON=setup_not_ok"
+    elif [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" != "0" ]; then
+      DYNREG=skipped
+      say "EK53361_DYNREG_SKIP_REASON=not_permissive_window"
+    elif [ ! -x "$KSUD" ]; then
+      DYNREG=skipped
+      say "EK53361_DYNREG_SKIP_REASON=no_ksud"
+    else
+      # 一次往返里取 uid + 发 set-uid；旧版是「探 su → 取 uid → dynamic --help → set-uid」四段
+      DYN_SU=""
+      DYN_OUT=""
+      for SU in /data/adb/ksu/bin/su /system/bin/su; do
+        [ -x "$SU" ] || continue
+        DYN_OUT=$(/system/bin/timeout 30 "$SU" -c "
+          U=\$(/system/bin/cmd package list packages -U "$MGR" 2>/dev/null | grep -F "package:$MGR " | sed -n 's/.*uid:\([0-9][0-9]*\).*/\1/p' | sort -u | head -n 1)
+          echo EK53361_DYN_UID=\$U
+          [ -n \"\$U\" ] || exit 0
+          export LD_LIBRARY_PATH="$LDP"
+          "$KSUD" dynamic set-uid \$U
+          echo EK53361_DYNSETUID_RC=\$?
+        " 2>&1)
+        case "$DYN_OUT" in
+          *"EK53361_DYN_UID="*) DYN_SU=$SU; break ;;
+        esac
+      done
+      DYN_UID=$(printf '%s\n' "$DYN_OUT" | sed -n 's/^EK53361_DYN_UID=\([0-9][0-9]*\)$/\1/p' | head -n 1)
+      DYN_SETUID_RC=$(printf '%s\n' "$DYN_OUT" | sed -n 's/^EK53361_DYNSETUID_RC=\(-\{0,1\}[0-9]\{1,\}\)$/\1/p' | head -n 1)
+      if [ -z "$DYN_SU" ]; then
+        DYNREG=skipped
+        say "EK53361_DYNREG_SKIP_REASON=no_su"
+      elif [ -z "$DYN_UID" ]; then
+        DYNREG=skipped
+        say "EK53361_DYNREG_SKIP_REASON=uid_unavailable"
+      elif [ "$DYN_SETUID_RC" != "0" ]; then
+        DYNREG=setuid_rc_nonzero
+        DYN_EVIDENCE=setuid_rc_nonzero
+        printf '%s\n' "$DYN_OUT" | tail -n 5 | sed 's/^/[dynsetuid] /' >> "$L" 2>/dev/null
+      else
+        DYNREG=setuid_accepted
+        DYN_BEFORE=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d '[:space:]')
+        case "$DYN_BEFORE" in ''|*[!0-9]*) DYN_BEFORE=0 ;; esac
+        DYN_AFTER=$DYN_BEFORE
+        DYN_I=0
+        while [ "$DYN_I" -lt 6 ]; do
+          DYN_AFTER=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d '[:space:]')
+          case "$DYN_AFTER" in ''|*[!0-9]*) DYN_AFTER=0 ;; esac
+          if [ "$DYN_AFTER" -gt "$DYN_BEFORE" ]; then DYN_EVIDENCE=dmesg_new_line; DYNREG=registered; break; fi
+          DYN_I=$((DYN_I+1))
+          [ "$DYN_I" -lt 6 ] && sleep 0.4
+        done
+        if [ "$DYNREG" = "registered" ]; then
+          say "EK53361_DYNREG_CROWNED=1 pkg=$MGR uid=$DYN_UID"
+          /system/bin/am force-stop "$MGR" >/dev/null 2>&1
+        fi
+        say "EK53361_DYNREG_EVIDENCE=$DYN_EVIDENCE dmesg_before=$DYN_BEFORE dmesg_after=$DYN_AFTER"
+      fi
+    fi
+    ;;
+esac
+say "EK53361_DYNREG=$DYNREG pkg=${MGR:-none} uid=${DYN_UID:-none}"
 
 # ---- 4) 上游 445-453：无论成败都把 enforcing 恢复（直接写优先，不行再走 su） ----
 printf '1' > /sys/fs/selinux/enforce 2>/dev/null

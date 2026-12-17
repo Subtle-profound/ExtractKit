@@ -74,7 +74,7 @@ class G142AdaptationTest {
             "uhid_waitq_off" to "0x1178", "uhid_input_data_off" to "0x56",
             "uhid_read_base_off" to "0x58", "uhid_worker_off" to "0x2400",
             "skb_data_off" to "0xe0", "skb_head_off" to "0xd8", "skb_users_off" to "0xec",
-            "llpatch_enabled" to "1", "adaptive_registration" to "1",
+            "llpatch_enabled" to "1",
         )
         assertEquals(expected, p533)
     }
