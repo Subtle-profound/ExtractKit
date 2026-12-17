@@ -1,0 +1,94 @@
+# ExtractKit 全量人工代码审查报告
+
+- 日期：2026-12-17
+- 仓库：`D:\deepseek work\extract-kit`（审查前 `git init`，无历史版本控制）
+- 基线提交：`a2da207 baseline: before full manual review`（493 tracked 文件）
+- 修复提交：`8127344 review: full manual audit fixes (naming, refs, correctness, cleanup)`（67 文件变更，787 insertions / 2190 deletions）
+- 完整备份：`D:/deepseek work/_review-backup-extract-kit-20261217`（robocopy，不含 .gradle/.kotlin/build/target/.git）
+
+## 1. 审查范围与方法
+
+对非构建源码做逐行人工审查：app Kotlin 约 20269 行 / 203 个 .kt、glass 2143 行、payload 约 10000 行 C/H/SH、tools 约 3000 行 py/sh、ui-rust 约 800 行、app/src/test 约 8416 行 / 98 测试类。
+
+12 个子智能体并行分工：core-exec、core-config（核心 Kotlin）、ui、ui2（UI/glass/Rust）、payload、payload2（C/payload）、tools、tools2（脚本）、build、build2（构建配置）、tests-assets、tests2（测试与资产文档）。中途的 PI_AI_ERROR / AUTH 403 / QUOTA 402 均为环境错误，经重启或恢复后各路均交付结论。
+
+## 2. 已修复问题（按类别）
+
+### A. 核心执行链正确性（app/src/main/kotlin/com/extractkit/app/）
+
+- `KallsymsFinder.kt`：plausibleAddr 上界由恒假交集（`u < 0x1000000000000uL` 与 `u >= 0xFFFF000000000000uL` 无交集）改为仅判高位，absoluteLayout 不再恒失败；与 `tools/find-kallsyms.py` 的 0xFFFFFF8000000000 判据对齐。
+- `PayloadCatalog.kt`：leak_uid0 successMarkers 改为 payload 实际输出的 `[+] leak-only run complete`，原长串永不命中。
+- `ImageUnpack.kt`：unpackZip 先扫描 targetName、关闭流后重新 openInputStream 定位同名条目；unpackZstd 的 pump 失败改为 getOrNull() 落到 chunked 分支。
+- `HonorOtaDownloader.kt`：op 目标改为 dstBlock/numBlocks 范围校验 + Math.multiplyExact/addExact 溢出检查 + MAX_DOWNLOAD 上限；httpStream 只接受 206；fetch 校验 mLen；非零写前校 dstOff+data.size。
+- `ExtractEngine.kt`：deploy 的 cfgBytes==null 分支先删除旧 device.cfg；run 链成功后以 `observeKsudModule(20_000L) == LOADED` 为写入 last_ok_boot/last_ok_manager 的前提，避免 uid0 出现即误判成功。
+- `RunModel.kt`：settleOnModule 在模块已加载时按 localBootId 写 last_ok_boot 与 managerPkg（覆盖独立链）；refresh 的 rooted 探测移入 `if (!busy)` 防止与 start 并发覆盖。
+
+### B. payload C 源码（payload/src/）
+
+- `ek-core-uid0.c`：harvest 槽位数 600000→400000 与 g_evs 匹配；`g_lay_raw_n > 0` 守卫；site 回填加越界检查；每轮 attempt 清零 cred 全局；osrelease 读取失败即拒绝运行并记 guard 日志；fragmented range 失败路径 munmap+close；spray sock_count<1 直接返回；cred verify 失败 park。
+- `ek98260-6.12/cve98260.c`：wr() 改为处理短写/EINTR 的循环；start_spray_threads 中 per<=0 直接返回；非 KSU 链以 child 的 setuid/reuid 返回值 + waitpid 退出码判定 child_ok，失败不再 return 0。
+- `ek98260-6.12/ekmain.c`：补 `sys/wait.h`；找到可用管理器后 setenv EXTRACTKIT_MGR；ek_prep_ksu 失败置 ksu_prep_ok=0，仅在 rc==0 && ksu_prep_ok 时打印 KSU_LOADED，否则 rc=2。
+- `ek98260-6.12/uid0.c`：spray sock_count 守卫；plant V 偏移超出 sockbuf 时记日志并保留 zombie，不再越界写。
+- `vuln_precheck.h`：仅 verified 才 ok=1；known 未 blocked 未 verified 时要 --force。
+- `ek-calib.c`：wr() 检查负值返回 -EIO 与短写。
+- `ksu_stage.sh`：try_load 去管道，改重定向临时文件取 $?；删除 /data/adb/ksu/lib insmod 回退，仅以 /proc/modules 判定。
+- `runtime_cfg.h`：注释更新 count=38（含 cred_uid_off）/39（早期 v2 跳过重复读取）。
+- `payload/tools/perf_probe.c`：sysconf 页大小校验、ioctl RESET/ENABLE 失败报错并 munmap/close；修复两处被物理断行的 printf 格式串。
+
+### C. 构建与配置
+
+- `app/build.gradle.kts`：由 GBK 混合截断字节重写为 UTF-8，恢复被损坏注释吞掉的 `resourceConfigurations += listOf("zh", "en")`；noCompress 去掉不存在的 ek98260-6.18；移除失效的 assets/ekcalib/libekcalib.so exclude。
+- `app/proguard-rules.pro`：重写为干净 UTF-8，去除重复的 rikka/moe keep，保留实际存在的 `com.extractkit.app.IExtractService`（含 $Stub）与 ExtractUserService。
+- `app/src/main/AndroidManifest.xml`：删除 `WRITE_EXTERNAL_STORAGE(maxSdk28)`（与 minSdk31 冲突）。
+- `app/src/main/res/values/themes.xml`：删除重复的 windowLightStatusBar。
+- 两份 `SHA256SUMS.txt`：按磁盘实际资产重算 157 条，修正 28 条失效哈希，两份逐字节一致。
+
+### D. 编码与文档
+
+- `README.md`：原文有 918 处三字节 UTF-8 被截成两字节+0x3F 的损坏（备份副本同样损坏，无干净源可逐字恢复）；按原 6 章结构重写为干净 UTF-8，保留技术事实并修正过时版本号（9.667/856→9.668/857）与构建输出路径。成品 13529 B / 145 行，U+FFFD=0。
+
+### E. 测试规范化
+
+- 8 个测试文件（Boot612ProbeTest、Calib612ImgTest、CalibBoot4Test、WacomProbe401Test、KoSymsGenTest、PpgImageTest、G142ParserSyncTest 等）把缺素材即静默 return / throw 改为 `org.junit.Assume.assumeTrue` / `AssumptionViolatedException`，跳过原因可见。
+- `PayloadCatalogTest.kt`：新增 sha256SumsMatchesEveryAssetOnDisk，校验清单每条存在且哈希匹配、磁盘文件全部入清单、payload 副本与根清单一致。
+
+### F. 工具脚本（tools/）
+
+- `check-kotlin.py`、`check-comments.py`：按词法重写（剥离 raw 串/注释/字符串/字符字面量），消除 INTERP、UNCLOSED、反斜杠奇偶等误报。
+- `check-parity.py`、`check-honor-funcs.py`、`check-honor-parity.py`：honor/brm/k618 链已移除，缺产物/缺参考时改为 [skip] exit 0。
+- `gen-sums.py`：改为默认校验、仅 `--write` 才重写，覆盖整个 assets/，校验逐条哈希+磁盘覆盖+两份一致。
+- `build-perfprobe.py`：SRC 改为 payload/tools/perf_probe.c，NDK_HOME 默认 D:/dsh tool/android-ndk-r30，自动建输出目录，缺源/缺 NDK [skip]。
+
+### G. 过时文件清理
+
+- `tools/archive/`：删除 24 个零外部引用的历史脚本（build510/build879~889/build_payload/split-fam/probe-kallsyms 等）。
+- `ui-rust/android-debug/`：删除 6 个 tracked 文件（陈旧调试脚手架，硬编码常量与 Rust 实现不一致、外部零引用）；编译残留 perfprobe 产物目录一并清理。
+
+## 3. 验证结果
+
+| 项 | 结果 |
+| --- | --- |
+| `testDebugUnitTest --rerun-tasks` | BUILD SUCCESSFUL；98 xml / 444 tests / 0 failures / 0 errors / 14 skipped（跳过均为缺外部素材探针，已 assumeTrue 规范化） |
+| `assembleRelease` | BUILD SUCCESSFUL；app-release.apk 28,745,284 B（R8 Kotlin metadata 警告为非阻断告警） |
+| `check-kotlin.py` | BALANCE OK，exit 0 |
+| `check-comments.py` | comment-nesting OK，exit 0 |
+| `gen-sums.py` | 157 rows verified; both SHA256SUMS.txt identical，exit 0 |
+| `check-honor-funcs.py` / `check-honor-parity.py` / `check-parity.py` / `check-env-plumbing.py` | 全部 exit 0（移除链按 [skip] 处理） |
+| 源码编码扫描 | .kt/.kts/.c/.h/.py/.sh/.md/.xml/.pro/.toml/.aidl/.gradle 中非法 UTF-8 或 U+FFFD 文件数 = 0 |
+| diff 质量 | 行尾符已归一（HEAD 为 LF，修复了 7 个被翻成 CRLF 的文件）；最终 787 insertions / 389 deletions，逻辑改动可读可回滚 |
+
+## 4. 未修复项（保留并说明理由）
+
+- **Rust .so 陈旧**：预编译 libextractkit_ui.so（413008 B）与 ui-rust/lib 同哈希，但 target aarch64 release（407104 B）无 JNI_OnLoad/Java_*，且不含 lib.rs 现码字符串；jni modified UTF-8 对 emoji/NUL 处理有缺陷。需 NDK 重编 Rust 库，超出本次源码审查范围。
+- **UI 低优先项**：GlassMainActivity tick 无生命周期、KitTabs 下载 scope 不取消、部分死代码（CenterCapBtn、UiTiming、adaptLabel 同值分支）、ShapeProvider 无 stable key。属优化项，不影响正确性。
+- **docs 历史台账**：docs/chain-* 系列为已移除链的记录；98260-flow.md 有少量行号/Bytes 过时与死链。保留作审查证据来源，未改写。
+- **payload 低优先项**：6.12 uid0 宽松尺寸匹配、ko_patch strtoull/vermagic/partial 返回值、logf 每行 fsync、ksu_stage 引号与 chmod 0666、core MODE_PTR 死代码。风险较低，留待后续。
+- **16 个无 assert 的生成器型测试**：属项目既有的"生成器即测试"设计，未改其语义。
+
+## 5. 回滚方式
+
+- 撤销本次全部修复：`git revert 8127344`（保留基线）或 `git reset --hard a2da207`（回到审查前状态）。
+- 完整文件级备份：`D:/deepseek work/_review-backup-extract-kit-20261217`。
+- 审查日志：`D:/deepseek work/_review-test-final.log`、`D:/deepseek work/_review-release-build.log`。
+
+工作树当前干净（git status 无输出），所有改动已提交于 `8127344`。
