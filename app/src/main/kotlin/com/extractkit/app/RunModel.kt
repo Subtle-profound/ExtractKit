@@ -117,7 +117,7 @@ internal fun ksudModuleFailureReason(state: ModuleObservation): String? = when (
  * Like awaitKsudModuleLoaded, but never turns an unreadable /proc/modules into “module absent”.
  * The final probe decides ABSENT; a failed final transport is UNKNOWN even if earlier reads worked.
  */
-internal suspend fun observeKsudModule(waitMs: Long, intervalMs: Long = 300L): ModuleObservation =
+internal suspend fun observeKsudModule(waitMs: Long, intervalMs: Long = 150L): ModuleObservation =
     withContext(Dispatchers.IO) {
         val deadline = System.nanoTime() + waitMs.coerceAtLeast(0L) * 1_000_000L
         var last = ModuleObservation.UNKNOWN
@@ -137,7 +137,7 @@ internal suspend fun observeKsudModule(waitMs: Long, intervalMs: Long = 300L): M
  * 9.646: 98260 的 child report 早于 ksud 完成加载；只读一次 /proc/modules 会把「uid0 已成功、
  * 模块正在装载」误报成缺模块。等待上限内按固定间隔重读；取消由 delay 原样上抛。
  */
-internal suspend fun awaitKsudModuleLoaded(waitMs: Long, intervalMs: Long = 300L): Boolean =
+internal suspend fun awaitKsudModuleLoaded(waitMs: Long, intervalMs: Long = 150L): Boolean =
     observeKsudModule(waitMs, intervalMs) == ModuleObservation.LOADED
 
 internal fun backendOf(
@@ -204,6 +204,9 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     /** 只有点过「开始提权」才落盘；平时打开软件不生成日志文件。 */
     private var persistLogs = false
 
+    /** ON_RESUME / 授权回调会连发 refresh；单飞去重，避免重复探测与日志洪泛。 */
+    private var refreshJob: Job? = null
+
     fun log(line: String) {
         ringAppend(logs, line, 600)
         if (persistLogs) store.append(line)
@@ -223,7 +226,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      * Final verdict shared by every running chain. Engine markers, uid, manager registration and
      * cmd exit codes are diagnostic only. Always probe the module list, even after an engine failure.
      */
-    private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L): Boolean {
+    private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 2_000L): Boolean {
         val state = moduleObservation(waitMs)
         // 每次落定裁决都推进代次：并发中的 refresh() 只能写比它更早的观测。
         verdictSeq++
@@ -255,7 +258,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
 
     /** 探测一次环境；从管理器/标定页回来、授权回调后都要调。 */
     fun refresh() {
-        viewModelScope.launch {
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
             val gen = runSeq
             val vgen = verdictSeq
             val state = withContext(Dispatchers.IO) {
@@ -268,7 +272,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             }
             shellState = state
             // 9.338: 授权成功后清掉授权类失败，横幅才会自己转绿；链路失败保留当证据
-            if (state == ShellState.CONNECTED) {
+            if (state == ShellState.CONNECTED && !busy && runSeq == gen) {
                 val stale = lastFail
                 if (stale != null && isAuthFail(stale)) lastFail = null
             }
@@ -331,8 +335,12 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         log("· shizuku auth requested; allow the prompt (or grant it inside Shizuku)")
         stage = "等待 Shizuku 授权"
         viewModelScope.launch {
-            kotlinx.coroutines.delay(2500)
-            val ok = runCatching { Shell.granted() }.getOrDefault(false)
+            var ok = false
+            for (i in 0 until 10) {
+                ok = runCatching { Shell.granted() }.getOrDefault(false)
+                if (ok) break
+                kotlinx.coroutines.delay(250)
+            }
             if (!ok) {
                 log("· no grant yet; opening Shizuku for a manual allow")
                 openApp = SHIZUKU_PKG
@@ -401,7 +409,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 .getBoolean("safe_mode", false)
         }.getOrDefault(false)
         if (!enabled) {
-            log("[cleanup] safe mode off; skip tmp cleanup")
+            // safe mode off is the default; do not spam the per-run log
             return
         }
         // 9.562 (m53171)：裸 su -c 走 UserService 的 PATH，KSU 的 su 不在其中 => rm 没跑；
@@ -412,7 +420,21 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                     log("[cleanup] no root channel; tmp NOT cleared")
                     return@runCatching
                 }
-                val (code, out) = Shell.execRoot("rm -rf /data/local/tmp/* /data/local/tmp/.[!.]*")
+                // Never wipe the whole /data/local/tmp: other chains keep their harness,
+                // profile and in-flight token files there. Remove only artifacts this app owns.
+                // Files only: never remove a chain directory, because a resident payload
+                // (98260 pause / 98937 relay) still reads files under its own dir after root.
+                val owned = listOf(
+                    "/data/local/tmp/ksu_stage.out", "/data/local/tmp/rooted",
+                    "/data/local/tmp/uaf_progress", "/data/local/tmp/credchild",
+                    "/data/local/tmp/credinfo", "/data/local/tmp/ek53361_slide",
+                    "/data/local/tmp/cve53361_slide",
+                    "/data/local/tmp/extract-kit/root_uid", "/data/local/tmp/extract-kit/ksu_params",
+                    "/data/local/tmp/extract-kit/device.cfg", "/data/local/tmp/extract-kit/mgr_registered",
+                )
+                // Shell.execRoot() shQuote()s the whole command, so keep paths bare here.
+                val rmScript = owned.joinToString(" ")
+                val (code, out) = Shell.execRoot("rm -rf -- " + rmScript)
                 val (_, remain) = Shell.execRoot("ls -A /data/local/tmp 2>/dev/null | head -20")
                 log("[cleanup] cleared rc=" + code + " out=[" + out.take(120) + "] remain=[" + remain.take(160) + "]")
             }
@@ -421,7 +443,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
 
     fun start(managerPkg: String?) {
         if (busy) {
-            log("· previous run still busy; trigger ignored")
+            // a repeated tap while busy is normal; stay quiet
             return
         }
         // 点「开始提权」才开始记日志（含新建文件），打开软件时不生成
@@ -429,6 +451,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         lastFail = null
         busy = true
         settledThisRun = false
+        rooted = false
         stage = "准备"
         val rid = ++runSeq
         log("· run#$rid start")
@@ -646,7 +669,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 .redirectErrorStream(true)
                 .start()
             // 没有 su 时 `su -c id` 会一直等授权，必须有上限。
-            if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+            if (!p.waitFor(800, java.util.concurrent.TimeUnit.MILLISECONDS)) {
                 p.destroyForcibly()
                 return@runCatching ""
             }

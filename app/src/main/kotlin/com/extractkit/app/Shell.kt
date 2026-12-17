@@ -119,18 +119,12 @@ object Shell {
                 runCatching { reapStaleUserServices()?.join(3_000) }
             }
             budget.forEachIndexed { i, ms ->
-                val ver = runCatching { Shizuku.getVersion() }.getOrDefault(-1)
-                onProgress?.invoke(
-                    "· shizuku: binder=" + (if (alive()) "ok" else "down") +
-                        " version=v" + ver + " providerUid=" + providerUid() +
-                        " attempt=" + (i + 1) + "/" + budget.size + " timeout=" + (ms / 1000) + "s",
-                )
+                // attempt-level binder/uid dump is noise; the summary below reports all of it once
                 if (connectOnce(ctx, ms)) {
-                    onProgress?.invoke("· shizuku: UserService connected (attempt " + (i + 1) + ")")
+                    onProgress?.invoke("· shizuku: UserService connected")
                     return@synchronized true
                 }
-                val why = lastError ?: "unknown"
-                onProgress?.invoke("! shizuku: attempt " + (i + 1) + " failed: " + why)
+                // per-attempt failure is included in the final summary; do not emit it twice
                 if (i + 1 < budget.size) runCatching { Thread.sleep(400) }
             }
             // 9.286: one summary line, so the phone-side log answers "how long, which side, why".
@@ -502,7 +496,7 @@ object Shell {
             attempt++
             disconnect()
             val ctx = appContext ?: return -1 to err
-            runCatching { connect(ctx) }
+            runCatching { connect(ctx, 3_000) }
         }
     }
 

@@ -67,7 +67,6 @@ class ExtractEngine(
 
     companion object {
         const val WORK_DIR = "/data/local/tmp/extract-kit"
-        private const val KSU_STAGE_OUT = "/data/local/tmp/ksu_stage.out"
         /** 9.328: reference chain binary plus the profile it loads（9.527 起只跑 --mode=tracefs）。 */
         private const val WACOM_BIN = "ek99491tracefs.bin"
         private const val WACOM_PATH = "/data/local/tmp/ek99491tracefs.bin"
@@ -189,7 +188,6 @@ class ExtractEngine(
 
         /** 9.292：root 子进程（payload 的 uid=0 执行口）回写的证据文件，App 以 uid=2000 读回。 */
         private const val ROOT_UID_FILE = "/data/local/tmp/extract-kit/root_uid"
-        private const val KSU_PARAMS_FILE = "/data/local/tmp/extract-kit/ksu_params"
 
         /** 单引号安全包裹（payload 的 sh -c 与我们的 UserService 都吃这一套）。 */
         internal fun quoteArg(s: String): String = "'" + s.replace("'", "'\\''") + "'"
@@ -859,45 +857,6 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         return sb.toString()
     }
 
-    private fun stageEnv(
-        mgr: String,
-        mgrUid: Int?,
-        fallback: Boolean,
-        probeOnly: Boolean,
-        registerOnly: Boolean,
-    ): String = "EXTRACTKIT_MGR=" + mgr +
-        (mgrUid?.let { " EXTRACTKIT_MGR_UID=" + it } ?: "") +
-        " EXTRACTKIT_DRYRUN=0 EXTRACTKIT_REGISTER_ONLY=" + (if (registerOnly) "1" else "0") +
-        " EXTRACTKIT_KO_NAME=" + koAlias() +
-        (if (fallback) " EXTRACTKIT_KSUD_FALLBACK=payload" else "") +
-        (if (probeOnly) " EXTRACTKIT_PROBE_ONLY=1" else "")
-
-    private fun appVersion(): String = runCatching {
-        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-        val code = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
-        pi.versionName + " (code=" + code + ")"
-    }.getOrNull() ?: "?"
-
-    private fun managerUid(pkg: String?): Int? = pkg?.let {
-        runCatching { ctx.packageManager.getApplicationInfo(it, 0).uid }.getOrNull()
-    }
-
-    private fun managerState(mgr: String, reg: String, params: List<String>, uid: Int, exit: String?): String =
-        ManagerVerdict.of(mgr, reg, params, uid, exit)
-
-    /** 9.289: what the module actually believes, so a wrong uid is visible in the log. */
-    private fun ksuParams(): List<String> {
-        val cached = one("cat " + KSU_PARAMS_FILE + " 2>/dev/null")
-        if (cached.isNotBlank()) return cached.lineSequence().filter { it.isNotBlank() }.toList()
-        // 9.529: the module may not be called kernelsu; ask the profile first, keep ksu as a fallback.
-        val live = one(
-            "for f in /sys/module/" + koAlias() + "/parameters/* /sys/module/ksu/parameters/*; do " +
-                "[ -f \"\$f\" ] && echo \"\$(basename \$f)=\$(cat \$f 2>&1)\"; done 2>/dev/null | head -n 40",
-        )
-        if (live.isBlank()) return listOf("(no parameters dir: /sys/module/" + koAlias() + "/parameters)")
-        return live.lineSequence().filter { it.isNotBlank() }.toList()
-    }
-
     private fun verifyBytes(path: String, wantSize: Int, wantSha: String): Boolean {
         val out = Shell.exec("wc -c < " + path + " 2>/dev/null; sha256sum " + path + " 2>/dev/null").second
         val lines = out.lineSequence().toList()
@@ -1202,122 +1161,6 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
     /** 9.406: the table that covers this release, or null when we ship none. */
     private fun symsTableFor(kernel: String): Triple<String, Int, String>? =
         SYMS_BY_RELEASE.entries.firstOrNull { RelMatch.same(it.key, kernel) }?.value
-    // ---------------------------------------------------------------- late-load tail
-
-    /**
-     * 9.2xx: the late-load half of every chain.
-     *
-     * Judgement stays single: after the run /proc/modules must carry kernelsu. The log carries
-     * three pieces of evidence - the pushed script, the entry state, and the result line.
-     * 9.298: externalStage=true means the stage already ran as uid=0 inside the payload child;
-     *        here we only collect evidence and judge, we do not re-run (a re-run overwrites it).
-     */
-    private suspend fun lateLoadTail(
-        managerPkg: String?,
-        externalStage: Boolean = false,
-    ): Boolean {
-        var script: String? = if (ManagerAudit.deploy(ctx)) ManagerAudit.SCRIPT else null
-        if (script == null) {
-            log("! late-load script push failed; retrying once")
-            script = if (ManagerAudit.deploy(ctx)) ManagerAudit.SCRIPT else null
-        }
-        if (script == null) {
-            log("! LATE_LOAD_SCRIPT_MISSING: assets/stage/ksu_stage.sh could not be pushed")
-            return false
-        }
-        val stage = script
-        log("late-load script: " + stage)
-        val scriptSha = one("sha256sum " + stage + " 2>/dev/null | cut -c1-8")
-        log("\u00b7 build: " + appVersion() + " stage=" + scriptSha)
-        val before = one("grep -c '^" + koAlias() + " ' /proc/modules 2>/dev/null").toIntOrNull() ?: 0
-        val mgr = managerPkg ?: "com.sukisu.ultra"
-        val mgrUid = managerUid(mgr)
-        log(
-            "\u00b7 late-load entry: uid=" + one("id -u") +
-                " kernelsu_before=" + before + " mgr=" + mgr + "/" + (mgrUid?.toString() ?: "?"),
-        )
-        var root = if (externalStage) null else Shell.probeRoot()
-        log(
-            "\u00b7 root channel: " + when {
-                externalStage -> "external (stage ran as uid=0 inside the payload child; no resident su)"
-                root != null -> root
-                else -> "none (no payload su found)"
-            },
-        )
-        val registerOnly = before > 0
-        log("late-load register: register_only=" + (if (registerOnly) 1 else 0))
-        val bp = ctx.getSharedPreferences("backend", Context.MODE_PRIVATE)
-        val fallback = bp.getBoolean("ksudFallback", false)
-        val probeOnly = bp.getBoolean("probeOnly", false)
-        if (fallback) log("\u00b7 ksud fallback: payload (/data/local/tmp/ksud) allowed for managers without in-package ksud")
-        if (probeOnly) log("\u00b7 probe-only: discovery + CLI self-check only; nothing will be registered")
-        val stageOut = one("cat " + KSU_STAGE_OUT + " 2>/dev/null")
-        var exitLine = Regex("LATE_EXIT=(\\d+)").find(stageOut)?.groupValues?.get(1).orEmpty()
-        if (!externalStage && exitLine.isEmpty()) {
-            val envLine = stageEnv(mgr, mgrUid, fallback, probeOnly, registerOnly)
-            val inner = "rm -f " + KSU_STAGE_OUT + "; " + envLine + " /system/bin/sh " + stage +
-                " > " + KSU_STAGE_OUT + " 2>&1; echo LATE_EXIT=\$?"
-            val rr = if (root != null) Shell.exec(root + " " + quoteArg(inner)) else Shell.exec(inner)
-            val out2 = one("cat " + KSU_STAGE_OUT + " 2>/dev/null")
-            exitLine = Regex("LATE_EXIT=(\\d+)").find(out2)?.groupValues?.get(1)
-                ?: Regex("LATE_EXIT=(\\d+)").find(rr.second)?.groupValues?.get(1).orEmpty()
-        } else if (externalStage) {
-            log("\u00b7 stage: skipped re-run (already executed as uid=0 inside the payload child)")
-        }
-        log("\u00b7 stage exit: " + exitLine.ifEmpty { "?" })
-        val lines = one("cat " + KSU_STAGE_OUT + " 2>/dev/null").lineSequence().filter { it.isNotBlank() }.toList()
-        lines.take(40).forEach { log("  [stage] " + it) }
-        if (lines.size > 200) {
-            log("  [stage] ... " + (lines.size - 200) + " lines omitted ...")
-            lines.takeLast(160).forEach { log("  [stage] " + it) }
-        }
-        when (exitLine) {
-            "3" -> log("! LATE_NO_ROOT_CHANNEL: manager appid registration needs uid=0 (no root channel after the payload)")
-            "4" -> log("! MGR_NO_READ_ACCESS: /data/app unreadable without root; the manager CLI could not be located")
-            "5" -> log("! MGR_REGISTER_FAILED: every candidate binary rejected every flag set; see the [ksu] register lines")
-            "6" -> log("! MGR_NO_CLI: " + mgr + " shipped no late-load-capable binary; enable the payload-ksud fallback to register it")
-        }
-        val loaded = (one("grep -c '^" + koAlias() + " ' /proc/modules 2>/dev/null").toIntOrNull() ?: 0) > 0
-        val registered = one("cat " + WORK_DIR + "/mgr_registered 2>/dev/null")
-        val params = ksuParams()
-        params.take(12).forEach { log("  [params] " + it) }
-        val resolved = one("grep -F -m1 '[resolve] cli: ' " + KSU_STAGE_OUT + " 2>/dev/null")
-        if (resolved.isNotBlank()) log("\u00b7 " + resolved.trim())
-        one("grep -F '[resolve] cand ' " + KSU_STAGE_OUT + " 2>/dev/null")
-            .lineSequence().filter { it.isNotBlank() }.take(6).forEach { log("\u00b7 " + it.trim()) }
-        if (registered.isBlank()) {
-            log("! MGR_REGISTER_UNVERIFIED: CLI returned rc=0 but printed no set-manager-appid line")
-            log("\u00b7 hint: appid readback unavailable; KernelSU-type managers may cache the appid at boot -> reboot once and reopen " + mgr)
-        }
-        log(
-            "late-load result: kernelsu=" + (if (loaded) 1 else 0) +
-                " manager=" + (if (registered.isBlank()) "(unregistered)" else registered) +
-                " " + managerState(mgr, registered, params, mgrUid ?: -1, exitLine.ifEmpty { null }),
-        )
-        if (loaded) {
-            // 9.500: only the payload's own ksud restarted the manager so far, and it hardcodes
-            // "me.weishu.kernelsu.ui.MainActivity" plus starts it before the driver settles -- that
-            // process then keeps a cached "not installed" screen until it dies. Restart it here,
-            // once, by the manager's own package and its real launcher Activity.
-            log("\u00b7 manager restart: force-stop " + mgr)
-            one("am force-stop " + mgr + " 2>&1")
-            Thread.sleep(1000)
-            val act = one(
-                "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER " + mgr +
-                    " 2>/dev/null | tail -n 1",
-            ).trim()
-            val launch = if (act.contains("/")) {
-                log("\u00b7 manager launch: resolve " + act)
-                Shell.exec("am start -n " + act + " 2>&1")
-            } else {
-                log("\u00b7 manager launch: fallback pkg " + mgr)
-                Shell.exec("monkey -p " + mgr + " -c android.intent.category.LAUNCHER 1 2>&1")
-            }
-            log("\u00b7 manager launch: rc=" + launch.first)
-        }
-        return loaded
-    }
-
     // ---------------------------------------------------------------- 9.328 reference chain
 
     private suspend fun runEk99491tracefsChain(
@@ -1375,10 +1218,8 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         // 9.527（m21649）：99491 只保留 tracefs 一支。real_cred / no-tracefs 已从面板、标签和这里
         // 一起删掉；旧装机残留的 prefs 值（"real_cred"/"no-tracefs"/空）一律归到 tracefs，
         // 不再让界面选到一条不存在的分支。
-        val stored = ctx.getSharedPreferences("backend", Context.MODE_PRIVATE)
-            .getString("wacomMode", "tracefs") ?: "tracefs"
+        // 9.527: tracefs is the only branch; stale wacomMode values all map here.
         val branch = "tracefs"
-        if (stored != branch) log("\u00b7 chain: stored branch " + stored + " retired -> tracefs")
         log("\u00b7 chain: mode=" + branch + " ksu=inline manager=" + mgr +
             " bin=" + binName + " workdir=" + chainDir)
         // 9.437: the manager .so *is* ksud. Run that very file (own name, exec bit staged in
@@ -1550,7 +1391,12 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
                 }
                 break
             }
-            if (marker == null || !persistOnSuccess) log(line)
+            if (marker == null || !persistOnSuccess) {
+                val low = line.lowercase()
+                val evidence = low.contains("fail") || low.contains("error") || low.contains("park") ||
+                    low.contains("ready") || low.contains("ksu") || low.contains("uid=0") || low.contains("oracle")
+                if (marker == null || evidence) log(line)
+            }
             val hit = StageMap.classify(line)
             if (hit != null) {
                 val (nextLabel, label) = StageMap.nextLabel(lastStageLabel, hit.stage)
