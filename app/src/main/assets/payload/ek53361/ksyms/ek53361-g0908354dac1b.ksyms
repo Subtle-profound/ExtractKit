@@ -1,5 +1,5 @@
 # release=6.6.118-android15-8-g0908354dac1b names=271/271
-# names=259/259
+# names=265/265
 caches_clean_inval_pou 0xffffffc080038df8
 dcache_clean_inval_poc 0xffffffc080038fa4
 __set_fixmap 0xffffffc08003d90c
@@ -259,3 +259,10 @@ system_cpucaps 0xffffffc082324a60
 arm64_use_ng_mappings 0xffffffc082324a70
 kasan_flag_enabled 0xffffffc082360760
 selinux_state 0xffffffc08236a2e0
+# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-g0908354dac1b.ksg）
+__warn_printk 0xffffffc0800af8cc
+anon_inode_getfd 0xffffffc080433c80
+fsnotify_destroy_group 0xffffffc08042cef0
+init_cred 0xffffffc082140748
+ksys_unshare 0xffffffc0800ae4f8
+mutex_trylock 0xffffffc081067354

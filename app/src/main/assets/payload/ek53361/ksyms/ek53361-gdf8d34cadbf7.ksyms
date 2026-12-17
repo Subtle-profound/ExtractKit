@@ -1,4 +1,4 @@
-# release=6.12.58-android16-6-gdf8d34cadbf7 ko=6.12.76-4k.ko names=259/259
+# release=6.12.58-android16-6-gdf8d34cadbf7 ko=6.12.76-4k.ko names=264/264
 ___ratelimit 0xffffffc08026d3a8
 __alloc_pages_noprof 0xffffffc0800fc83c
 __arch_copy_from_user 0xffffffc08027e9c0
@@ -258,3 +258,9 @@ uts_sem 0xffffffc082562ed0
 vfree 0xffffffc0800b65b0
 vmalloc_noprof 0xffffffc0801ce0a8
 vzalloc_noprof 0xffffffc0803412e4
+# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-gdf8d34cadbf7.ksg）
+anon_inode_getfd 0xffffffc080700cc8
+fsnotify_destroy_group 0xffffffc0806fce8c
+init_cred 0xffffffc082563e28
+ksys_unshare 0xffffffc08045ab28
+mutex_trylock 0xffffffc081265420

@@ -1,4 +1,4 @@
-# release=6.1.128-android14-11-gdb3dc12cc397 ko=6.1.166-dirty.ko names=261/261
+# release=6.1.128-android14-11-gdb3dc12cc397 ko=6.1.166-dirty.ko names=267/267
 ___ratelimit 0xffffffc00823cd5c
 __alloc_pages 0xffffffc0081ca134
 __arch_copy_from_user 0xffffffc0081b4440
@@ -260,3 +260,10 @@ uts_sem 0xffffffc00a120e18
 vfree 0xffffffc00820c870
 vmalloc 0xffffffc00820daf4
 vzalloc 0xffffffc00820db8c
+# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-gdb3dc12cc397.ksg）
+__warn_printk 0xffffffc008621490
+anon_inode_getfd 0xffffffc0082caff4
+fsnotify_destroy_group 0xffffffc00888df4c
+init_cred 0xffffffc00a121bc0
+ksys_unshare 0xffffffc0083529e4
+mutex_trylock 0xffffffc009079978

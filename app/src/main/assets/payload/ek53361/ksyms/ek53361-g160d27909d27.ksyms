@@ -1,5 +1,5 @@
 # release=6.6.139-android15-8-g160d27909d27 names=271/271
-# names=259/259
+# names=265/265
 caches_clean_inval_pou 0xffffffc080182ef0
 dcache_clean_inval_poc 0xffffffc08018309c
 __set_fixmap 0xffffffc0802f3448
@@ -259,3 +259,10 @@ system_cpucaps 0xffffffc082395a60
 arm64_use_ng_mappings 0xffffffc082395a70
 kasan_flag_enabled 0xffffffc0823d17a0
 selinux_state 0xffffffc0823db420
+# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-g160d27909d27.ksg）
+__warn_printk 0xffffffc080670a80
+anon_inode_getfd 0xffffffc0802dbde4
+fsnotify_destroy_group 0xffffffc0807d4f84
+init_cred 0xffffffc0821b0590
+ksys_unshare 0xffffffc0802144c4
+mutex_trylock 0xffffffc0810865bc

@@ -316,3 +316,89 @@
 | 完整日志 | `D:/deepseek work/_chain-speed-test3.log` |
 
 本轮同步修改了两条断言（它们断言的是被改掉的源码文本）：`PayloadChainRegressionTest.ek98937RelayAndRuntimeSymbolsStayLiteralInTheScript`、`wacomManagerCliIsResolvedPerRunAndShellQuoted`，以及 99235 verdict 切片边界（改为 `<<ek99235-eof>>`）。
+
+---
+
+## 12. 53361 符号表补齐、g142 全量表与对账自检（2026-12-17 22:3x）
+
+### 12.1 起因：与 g142 root-kit 套件的符号表对账
+
+用户拿 `CVE-2026-53361-g142-root-kit-ksu332` 套件（ksud 3.3.2 + 一张硬编 g142 符号表 `syms_kernel.txt`，245 名）来对照，问我们的表有没有缺失。实测结论：
+
+- 那 245 名在我们的 16 张精简表里缺 6 个：`__warn_printk`（只有 `gdf8d34cadbf7` 有）、`ksys_unshare`、`init_cred`、`fsnotify_destroy_group`、`anon_inode_getfd`、`mutex_trylock`（15/16 张全缺）。
+- 原因不是漏写，而是 kie 变了：v3.3.2 的 `libksud.so` 抽出的 ko 比 3.1.x 多引用了这几个符号；我们的表是按旧 ko 的导入集生成的。
+- g142 更彻底：`Ek53361Table` 有 `g142ddad31e60` 条目，但 `ksyms/` 和 `ksyms/full/` 都没有对应文件，`Ek53361.kt:144` 取 `null`，`post.sh` 只能回退 `/proc/kallsyms`（`kptr_restrict` 下大概率拿不到地址，`EK53361_SYMS=none`）。
+
+处理原则：**地址只能来自该内核自己的 dump**。符号地址是 build 相关的，拿别的 release 的表去凑等于伪造地址，bindko 会把桩函数指到错误位置。
+
+### 12.2 精简表补 6 个新导入（8 张）
+
+只补「本内核自己的全量表里有」的名字，地址逐条从 `ksyms/full/ek53361-full-<token>.ksg` 抄：
+
+| 表 | 行数 | 依据全量表 |
+| --- | --- | --- |
+| `ek53361-g082e5a98dac1.ksyms` | 259 → 265 | 有 |
+| `ek53361-g0908354dac1b.ksyms` | 259 → 265 | 有 |
+| `ek53361-g160d27909d27.ksyms` | 259 → 265 | 有 |
+| `ek53361-g554929766a0d.ksyms` | 259 → 265 | 有 |
+| `ek53361-ga812a1946391.ksyms` | 259 → 265 | 有 |
+| `ek53361-g19a495a97bff.ksyms` | 261 → 267 | 有 |
+| `ek53361-gdb3dc12cc397.ksyms` | 261 → 267 | 有 |
+| `ek53361-gdf8d34cadbf7.ksyms` | 259 → 264（`__warn_printk` 原有，+5） | 有 |
+
+格式：尾部先一行 `# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 …）`，再按名排序 6 行 `name 0xaddr`；头注里的 `names=<旧>/<旧>` 全部改成新数（`post.sh` 与 bindko 都不解析该字段，但它是给人看的，不能留错）；6.6 系第一行的 `names=271/271` 是 ko 的请求数，保持不变。
+
+补不了的 8 张（**没有全量表，地址不可合成**）：`g08de1e2b38ba`、`g12ec16899c1d`、`g1717db422626`、`g17aaa32c57d4`、`g2646292297b1`、`g3306a328b7be`、`g3cb4124251e1`、`gaaa383620ebf`。其中 `g17aaa32c57d4` 被 `G17KernelAdaptionTest.kt:54` 用 size + sha256 钉死（9061 B / `f13e206b…1648`），本轮未动该表。
+
+另一个必须说清的限制：6.6 系的 dump 里**根本不存在** `sized_strscpy`、`mem_alloc_profiling_key`、`__fortify_panic`（`g082e/g0908/g160d/g5549/ga812` 五份全量表 grep 均 0 命中）。这不是我们漏补，而是 6.12 的 ko 装到 6.6 内核上时的固有限制 —— 那几个符号在 6.6 里叫别的名字或不公开导出，只能靠 bindko 的 partial 降级路径兜。
+
+### 12.3 g142 全量表
+
+- 源：`D:/deepseek work/analysis/k61258/g142.syms.txt`，124,509 行「地址 名字」两列（原生 kallsyms dump，无类型列）。
+- 转换：→ `名字 0x地址`，既有 9 份里 7 份是 kallsyms 原生「地址 类型 名字」、2 份是「名字 0x地址」；这里按名字排序但要**地址仍升序**，即按地址排序后输出「名字 0x地址」，与 `g19a495a97bff`/`gdf8d34cadbf7` 两份全量表格式一致；`gzip -9` 后 1,155,750 B（排序前 1,809,793 B）。
+- 产物：`app/src/main/assets/payload/ek53361/ksyms/full/ek53361-full-g142ddad31e60.ksg`，124,508 条，解压 5,824,081 B，sha256 `a2d9b9da2d61449700f5bdb8e5b67529ee607e0b4a6f72fbc16fff0d0849c3cd`。
+- 关键符号齐全：`__warn_printk 0xffffffc08012c770`、`ksys_unshare 0xffffffc08045db20`、`init_cred 0xffffffc082573880`、`fsnotify_destroy_group 0xffffffc0806ffb64`、`anon_inode_getfd 0xffffffc0807039a0`、`mutex_trylock 0xffffffc081272e74`，另加 `sized_strscpy 0xffffffc080153e04`、`prepare_creds 0xffffffc0801935b8`。
+- `Ek53361Table.kt` 在 `Entry("g142ddad31e60", …)` 上方加注释说明「原先无符号资产只能回退 /proc/kallsyms，现随包全量表，KoBind 直接吃」；条目本身 `tested=false` / `bindMiss=null` 不动（`G142AdaptationTest` 断言这两点，真机未验证前不冒充已验证）。
+
+### 12.4 对账自检测试
+
+新增 `app/src/test/kotlin/com/extractkit/app/Ek53361SymTableCoverageTest.kt`（4 个测试）。设计要点：12 万行的全量表**流式扫描**（`GZIPInputStream` + 逐行只收 wanted 名字）而不是全量进堆，所以整套 0.437 s。
+
+| 测试 | 断言什么 |
+| --- | --- |
+| `everyTableEntryAgreesWithItsOwnFullDump` | 每张有全量表的精简表，逐条名字+地址与 dump 一致、无重复名、dump 行数 ≥ 10 万（防截断资产） |
+| `everyTableWithAFullDumpCarriesTheLateManagerImports` | 6 个新导入必须都在（今后 ko 再升级漏补会立刻红） |
+| `g142ShipsItsOwnFullTableAndCoversTheManagerModuleImports` | g142 全量表 ≥ 12 万条、6 导入 + `prepare_creds`/`sized_strscpy`/`mem_alloc_profiling_key` 齐全、地址 16 hex、`Ek53361Table.forKernel(g142 release)` 的 `assetPath` 真实存在 |
+| `headerNameCountMatchesTheRealBody` | 表头 `names=N/N` 与实际条目数相等（防手改漏改头注） |
+
+### 12.5 管理器注册：以前与现在的差别
+
+以前是一条路：ko 里带 `.dynamic_managers`（magic `0x4d534b44`），引擎 `mgrreg` 在 `finit_module` 之前把管理器 APK 的 v2 证书（`cert_size` + sha256）写进 `/data/adb/ksu/.dynamic_managers`，内核按这份白名单认管理器。
+
+现在 `post.sh:373-402` 是**三态自适应**，先看 ko 里到底有没有 `dynamic_manager` 这个字符串：
+
+1. **`EK53361_MGR_MODE=dynamic`**（有）：仍走 `mgrreg` 写证书 → 成功则 `EK53361_MGRREG=ok`、`REG_OK=1`。
+2. **`EK53361_MGR_MODE=self`**（没有）：内核自己扫 `packages.list` 认管理器，不再写证书。
+3. **g142 专属 `ADAPTIVE_REG=1`**（`post.sh:5383-5491`，9.654）：标准 ksud install 或未知管理器时直接 `DYNREG=skipped`；否则 `su -c ksud dynamic set-uid $DYN_UID`，以 `dmesg` 里 `Crowning manager: <pkg>(uid=<uid>)` 的行数在操作前后是否增长作为**唯一登记证据**。
+
+兜底在 `post.sh:5275-5312`：`REG_OK=1` 且 `.dynamic_managers` 非空 → `EK53361_MGRADD=skipped(mgrreg_ok)`，跳过 `ksud manager add`；否则才退到 `ksud manager add`（位置参数，带 `--package` 会报 unexpected argument）+ `manager set-enabled 1` + `manager list`。
+
+98260 那条链是另一套判据：`stage/ksu_stage.sh:585-749` 用管理器自己的 ksud late-load 打出的 `set manager appid` 判成功，成功写 `$PROBE_DIR/mgr_registered`（`pkg:uid`，0666），`ExtractEngine.verify()` 把它 cat 进 verdict，`RunModel` 清理白名单里也有它。
+
+为什么只用 SukiSU Nova / SukiSU / KowSU（`ManagerChoice.forEk53361` 优先级）：这三家的 ko 内置 `.dynamic_managers`，能给上面第 1 条提供落点；上游 KernelSU 3.3.x 必须经自家 capsule 装载器（`KSULKM1`）才注册 prctl，不在表内。App 侧 `ManagerCert.kt` 只做面板展示（解析 APK Signature Scheme v2 / V3 算 `cert_size` + sha256），不做注册决策。
+
+### 12.6 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `testDebugUnitTest --rerun-tasks` | BUILD SUCCESSFUL in 38s，99 XML / **456 tests / 0 failures / 0 errors / 14 skipped**（原 452，新增 4） |
+| 新增测试耗时 | `Ek53361SymTableCoverageTest` 4 tests / 0.437 s |
+| `assembleRelease` | BUILD SUCCESSFUL in 44s，11 executed / 73 up-to-date，EXIT=0 |
+| 发布产物 | `app-release.apk` **29,770,948 B**（+1,156,866 B，与新增全量表 1,155,750 B 吻合，说明 `.ksg` 以 `noCompress` 存储） |
+| 资产清单 | 两份 `SHA256SUMS.txt` 各 **158 条**，逐字节相同，含新的 g142 `.ksg` 与 8 张刷新后的表 |
+| 空白检查 | `git diff --check` 无输出 |
+| 日志 | `D:/deepseek work/_symtab-test1.log`、`_symtab-release.log` |
+
+### 12.7 回滚
+
+`git revert <本节提交>`；整轮审查回到基线用 `git reset --hard a2da207`，完整备份在 `D:/deepseek work/_review-backup-extract-kit-20261217`。删除 g142 `.ksg` 与对账测试不影响任何现有链路（资产只是多一份可被 KoBind 选中的表；测试只读资产）。
