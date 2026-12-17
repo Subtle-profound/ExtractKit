@@ -163,3 +163,26 @@
 
 - Ek99235Table.readiness 对两个 NO_BUNDLED_KASLR token 在本机已标定时判 READY，但实际仍需 forge53361 成功，略乐观；手动 slideHex 无格式校验；Ek99235 脚本失败路径不打印 EOF 结束哨兵（Kotlin 靠 ReaderDone 仍能收尾判 FAIL）；EkProfileForge 头注键数待同步。
 - chain-99235 / chain-verdict 以外链路的子智能体未交付，98260、98937、wacom99491 的专项结论本轮未形成；本提交仅包含 lead 已核对并可测的部分。
+
+## 8. wacom99491 / 53361 迟到交付收尾（同日 20:10）
+
+`chain-wacom99491` 与 `chain-53361` 在第二轮提交 `038eeed` 之后才交付/落盘；lead 核对工作树并补齐可离线验证的部分，作为独立提交（不改写前次历史）。
+
+### 8.1 已修
+- **Ek53361.kt**：`layers.root` → `layers.ok`（成功行 `EK53361_RESULT=OK ok=1 … root=0` 不再被当失败）；读线程异常记录 `readError`，EOF 哨兵只有在 `eof && readError == null` 时才算干净退出，否则 `terminate()` 回收远端 tracked 链，并在返回后报 `EK53361_READ_ERROR`；`EK53361_POST` 注释订正，renderPost 注释标明实际占位符为 MGR/KSU_SO（`__KERNEL__` 仅兼容旧模板）。
+- **ExtractEngine.kt（wacom 99491 tracefs 链）**：`patchProfileText` 每轮将 `mgrCliPath` 重置为 null，选中后无条件赋新路径，避免上一次运行的管理器 so 名称缓存污染本轮；候选与部署的管理器 so 名称用 `SAFE_LIB_NAME=[A-Za-z0-9._+-]+` 校验；所有可能含空格/特殊字符的路径与参数（`scoreManagerLib`、`pm path`、`ls -l`、dest/qCli/qDest/qLink、sed 表达式、`--profile/--ksu-manager/runLog`）统一经 `Ek53361.shSingleQuote` 单引号转义；fallback 目录创建后 `ls -ld` 复核，不可用返回 `WACOM_WORKDIR`；`failMarkers` 换成 99491 tracefs 二进制内真实存在的失败串（`PARKED`、`[-] oracle miss`、`[-] ksu: `、`real_cred did not take the forged cred`、`already ran a fire run`），删除二进制中不存在的 `[-] forged cred`、`[-] selinux` 死标记。
+- **PayloadChainRegressionTest.kt** 新增 3 个回归测试：失败标记必须出现在固定 payload 二进制与源码行；管理器的每轮重解析/引号化/fallback 校验位；Ek53361 读线程错误不得算干净 EOF。
+
+### 8.2 本轮验证
+- `./gradlew.bat testDebugUnitTest --rerun-tasks assembleRelease --no-daemon --console=plain`：BUILD SUCCESSFUL in 1m10s（128 tasks executed）；测试 XML 98 个，tests=447，failures=0，errors=0，skipped=11；release APK 28,630,070 B（20:08:46）。日志 `D:/deepseek work/_chain-review-wacom.log`。仅余与 §6/§7 相同的 2 条 R8 异步解析工具链警告。
+- `git diff --check` 无输出。
+
+### 8.3 迟到交付提出、尚未修（需真机或额外素材，保留说明）
+- **53361 引擎参数契约（高优先，需真机核对）**：chain.sh / post.sh 对 EK-53361 / EK-53361-SIG 使用 `--profile … chain2 --attempts --gate --safegate --skbhost --wtarg --target`，但静态扫描两颗二进制未找到 `--profile/--attempts/--gate/--safegate/--wtarg/--skbhost` 字面量（其他子命令存在明确 flag 字面量），脚本日期晚于二进制。若引擎按字面解析，chain2/SIG 原语会立刻 unknown option，最终表现为 still_enforcing/sig_primitive_failed。静态证据不能断言行为，需真机单跑最小命令 `$E --profile $P chain2 --attempts 1 --gate 0 --target selinux` 与 `--target coremode` 看首行输出；核对前不宣称 53361 链已在设备验证。
+- **53361 符号资产缺口**：profiles 21 个齐全；ksyms 仅 16 个、ksyms/full 仅 9 个。只有 full 的 token 会先记一条 `asset() = null` 警告再由 full 兜底；slim/full 都缺的（含 g142ddad31e60、g893e848657cc 等）Ksyms 为空后回落 /proc/kallsyms，若不可读则 bindko 跳过，可能 KO_MISSING/sig 失败。可补资产或在缺失时明确 fail-early。
+- **重复符号**：Ek53361.kt 在 localKs 非空时既生成/推送本地 slim 又推 full 并解压 full，post.sh 两路都 cat 进 merged.ksyms；建议 local 优先时不再推 full。
+- **Ek53361Table 注释陈旧**：历史 9.503 段称 g893e848657cc 等已删除，但后续 9.523/9.571 已重新收录；9.509 段说 g12ec/gaaa 复用 g8ad5 的 ksyms，实际资产为各自独立 .ksyms。仅注释误导，不影响运行。
+- **其它观察项**：forKernel 对无 token 的 `maybe-dirty` 内核仅靠 release 全串相等，若真机后缀不同会 miss；credleak/capwrite/SIG 原语无外围短超时（仅 Kotlin 总 deadline）；SIG 引擎读 `CVE53361_POST` 而当前脚本导出 `EK53361_POST`，是否使用未验证。
+
+### 8.4 仍未形成结论的链路
+98260、98937、perf 标定及其余未交付子智能体的专项审查结论本轮仍缺；§4/§7.3 的保留项维持原状。

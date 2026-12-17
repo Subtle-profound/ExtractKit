@@ -79,6 +79,8 @@ class ExtractEngine(
          *  the 24-key key=value document the 9.366 chain wanted is no longer read. */
         private const val SYMS_ASSET = "payload/ek99491tracefs/ek99491tracefs_syms.txt"
         private const val SYMS_SIZE = 7929
+        /** 管理器 lib 文件名进入 shell/sed 前只允许这些字符（不含空格、引号、$、反引号、分号等）。 */
+        private val SAFE_LIB_NAME = Regex("[A-Za-z0-9._+-]+")
         private const val SYMS_SHA = "1609d7230de634811d032dfc987b0dd1db58869dd2cd1a5bd5fb0b695ebc98e0"
         /**
          * 9.402: ko_patch 的表是按 build 定址的，必须「名字表 x 本 build 的 kallsyms」。
@@ -1044,12 +1046,12 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
 
     /** 0 = not the ksud cli; >=1000 = the binary prints the ksud banner for -V. */
     private fun scoreManagerLib(file: String): Pair<Int, String> {
-        val probe = one(file + " -V 2>&1 | head -3")
+        val probe = one(Ek53361.shSingleQuote(file) + " -V 2>&1 | head -3")
         var score = 0
         if (probe.contains("uapi")) score += 1000
         if (probe.contains("KernelSU")) score += 400
         val args = CLI_MARKERS.joinToString(" ") { "-e '" + it + "'" }
-        val hits = one("grep -a -c -F " + args + " " + file + " 2>/dev/null")
+        val hits = one("grep -a -c -F " + args + " " + Ek53361.shSingleQuote(file) + " 2>/dev/null")
             .trim().takeWhile { it.isDigit() }.toIntOrNull() ?: 0
         score += hits * 10
         val ver = probe.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
@@ -1057,7 +1059,9 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
     }
 
     private fun patchProfileText(text: String, mgr: String): ByteArray? {
-        val pathOut = one("pm path " + mgr + " 2>/dev/null")
+        // 每轮都按当前管理器重新解析 .so，不能沿用上一轮（换包或卸载重装后路径/文件名已变）的缓存。
+        mgrCliPath = null
+        val pathOut = one("pm path " + Ek53361.shSingleQuote(mgr) + " 2>/dev/null")
         val apk = pathOut.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("package:") }?.removePrefix("package:")
         if (apk.isNullOrBlank()) {
             log("· profile: pm path " + mgr + " gave nothing; keeping libksud.so")
@@ -1065,12 +1069,14 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         }
         val libDir = apk.substringBeforeLast('/') + "/lib"
         for (abi in listOf("arm64", "arm64-v8a")) {
-            val ls = one("ls -l " + libDir + "/" + abi + " 2>/dev/null")
+            val abiDir = libDir + "/" + abi
+            val ls = one("ls -l " + Ek53361.shSingleQuote(abiDir) + " 2>/dev/null")
             val cands = ls.lineSequence().mapNotNull { line ->
                 val parts = line.trim().split(Regex("\\s+"))
                 if (parts.size < 5) return@mapNotNull null
                 val name = parts.last()
-                if (!name.endsWith(".so")) return@mapNotNull null
+                // 文件名会进入 root shell 命令与 sed 表达式：只接受安全字符集，排除空格/引号/元字符。
+                if (!name.endsWith(".so") || !SAFE_LIB_NAME.matches(name)) return@mapNotNull null
                 val size = parts.getOrNull(4)?.toLongOrNull() ?: return@mapNotNull null
                 if (size <= 0) null else (name to size)
             }.distinctBy { it.first }.sortedByDescending { it.second }.toList()
@@ -1080,7 +1086,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             var chosenSize = 0L
             var ver = ""
             for (cand in cands) {
-                val (score, banner) = scoreManagerLib(libDir + "/" + abi + "/" + cand.first)
+                val (score, banner) = scoreManagerLib(abiDir + "/" + cand.first)
                 if (score > 0) log("· profile: " + abi + "/" + cand.first + " score=" + score + " size=" + cand.second)
                 if (score > chosenScore || (score == chosenScore && cand.second > chosenSize)) {
                     chosen = cand.first
@@ -1093,7 +1099,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             if (chosenScore <= 0) {
                 log("· profile: no .so under " + libDir + "/" + abi + " reads like the ksud cli; taking the largest (" + chosen + ")")
             }
-            if (mgrCliPath == null) mgrCliPath = libDir + "/" + abi + "/" + chosen
+            mgrCliPath = abiDir + "/" + chosen
             if (chosen == "libksud.so") continue
             val needle = "lib/" + abi + "/libksud.so"
             if (!text.contains(needle)) continue
@@ -1350,6 +1356,11 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             if (!again.startsWith("d")) {
                 log("! chain workdir is not a directory (" + again + "); switching to " + fbDir)
                 Shell.exec("mkdir -p " + fbDir + " 2>/dev/null; chmod 0777 " + fbDir + " 2>/dev/null")
+                val fbOk = one("ls -ld " + fbDir + " 2>/dev/null")
+                if (!fbOk.startsWith("d")) {
+                    log("! fallback chain workdir is not a directory (" + fbOk + ")")
+                    return@withContext Outcome(false, "WACOM_WORKDIR", "chain workdir and fallback are both unavailable", env)
+                }
                 chainDir = fbDir
             }
         }
@@ -1359,7 +1370,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         val mgr = managerPkg ?: "com.sukisu.nova"
         val prof = deployProfile(chainDir, env.kernel, mgr)
         if (prof == null) {
-            return@withContext Outcome(false, "WACOM_PROFILE", "profile.json could not be pushed", env)
+            return@withContext Outcome(false, "WACOM_PROFILE", "wacom.profile could not be deployed", env)
         }
         // 9.527（m21649）：99491 只保留 tracefs 一支。real_cred / no-tracefs 已从面板、标签和这里
         // 一起删掉；旧装机残留的 prefs 值（"real_cred"/"no-tracefs"/空）一律归到 tracefs，
@@ -1379,25 +1390,32 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             log("! chain: manager so path unknown; late-load will not find the manager ksud in " + chainDir)
         } else {
             val so = cliPath.substringAfterLast('/')
-            val dest = chainDir + "/" + so
-            val staged = one("rm -f " + dest + ".new 2>/dev/null; cp " + cliPath + " " + dest +
-                ".new 2>&1 && chmod 0755 " + dest + ".new 2>&1 && mv -f " + dest + ".new " + dest +
-                " 2>&1 && ln -sf " + so + " " + chainDir + "/ksud 2>&1 && ls -l " + dest + " " +
-                chainDir + "/ksud 2>&1")
-            val ls = one("ls -l " + dest + " " + chainDir + "/ksud 2>/dev/null")
-            if (ls.isBlank()) {
-                log("! chain: staging the manager so failed: " + staged)
+            if (!SAFE_LIB_NAME.matches(so)) {
+                log("! chain: manager so name has characters unsafe for shell staging; skipped: " + so)
             } else {
-                log("\u00b7 chain: so <- " + cliPath)
-                log("\u00b7 chain: so => " + ls)
+                val dest = chainDir + "/" + so
+                val qCli = Ek53361.shSingleQuote(cliPath)
+                val qDest = Ek53361.shSingleQuote(dest)
+                val qLink = Ek53361.shSingleQuote(chainDir + "/ksud")
+                val staged = one("rm -f " + Ek53361.shSingleQuote(dest + ".new") + " 2>/dev/null; cp " + qCli + " " + Ek53361.shSingleQuote(dest + ".new") +
+                    " 2>&1 && chmod 0755 " + Ek53361.shSingleQuote(dest + ".new") + " 2>&1 && mv -f " + Ek53361.shSingleQuote(dest + ".new") + " " + qDest +
+                    " 2>&1 && ln -sf " + Ek53361.shSingleQuote(so) + " " + qLink + " 2>&1 && ls -l " + qDest + " " +
+                    qLink + " 2>&1")
+                val ls = one("ls -l " + qDest + " " + qLink + " 2>/dev/null")
+                if (ls.isBlank()) {
+                    log("! chain: staging the manager so failed: " + staged)
+                } else {
+                    log("\u00b7 chain: so <- " + cliPath)
+                    log("\u00b7 chain: so => " + ls)
+                }
+                val sedExpr = "s/(\"ksu_ksud_name\"[[:space:]]*:[[:space:]]*\")[^\"]*/\\1" + so + "/"
+                val rep = one("sed -i -E " + Ek53361.shSingleQuote(sedExpr) + " " + Ek53361.shSingleQuote(prof) + " 2>&1; " +
+                    "grep -o " + Ek53361.shSingleQuote("\"ksu_ksud_name\": \"[^\"]*\"") + " " + Ek53361.shSingleQuote(prof) + " 2>/dev/null")
+                log("\u00b7 chain: profile -> " + rep.ifBlank { "no response" })
             }
-            val sedArg = "'s/(\"ksu_ksud_name\"[[:space:]]*:[[:space:]]*\")[^\"]*/\\1" + so + "/'"
-            val rep = one("sed -i -E " + sedArg + " " + prof + " 2>&1; " +
-                "grep -o '\"ksu_ksud_name\": \"[^\"]*\"' " + prof + " 2>/dev/null")
-            log("\u00b7 chain: profile -> " + rep.ifBlank { "no response" })
         }
         val chainCmd = "cd /data/local/tmp && exec ./" + binName + " --mode=" + branch + " --ksu" +
-            " --workdir " + chainDir + " --profile " + prof + " --ksu-manager " + mgr + " 2>&1 | tee " + runLog
+            " --workdir " + chainDir + " --profile " + Ek53361.shSingleQuote(prof) + " --ksu-manager " + Ek53361.shSingleQuote(mgr) + " 2>&1 | tee " + Ek53361.shSingleQuote(runLog)
         log("---- ek99491tracefs payload: " + chainCmd)
         onStageUpdate("ek99491tracefs payload (" + branch + " + ksu)")
         val res = stream(
@@ -1405,7 +1423,8 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             markers = listOf("[+] ksu ready"),
             timeoutSec = 600,
             persistOnSuccess = false,
-            failMarkers = listOf("PARKED", "[-] oracle miss", "[-] forged cred", "[-] selinux", "already ran a fire run"),
+            // 只列 payload 二进制里真实存在的失败输出：所有 ksu 失败行是 "[-] ksu: ..."。
+            failMarkers = listOf("PARKED", "[-] oracle miss", "[-] ksu: ", "real_cred did not take the forged cred", "already ran a fire run"),
             onStageUpdate = onStageUpdate,
         )
         // 9.650: decide from the line already observed by stream(). The old second

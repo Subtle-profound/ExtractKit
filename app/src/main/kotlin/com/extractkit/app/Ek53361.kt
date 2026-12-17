@@ -15,7 +15,7 @@ import kotlinx.coroutines.ensureActive
  * 用一次配对写把 CAP_SETUID/CAP_SYS_MODULE 落到 cap_permitted/cap_bset、
  * 再由 credchild 自己 setuid(0) 并把 `/proc/self/status` 打出来。
  * 9.459 (m11014)：拿到 uid0 + caps 之后，credchild 的 execprobe 会以 envp=0 执行
- * 我们下发的 post.sh（53361 引擎从 env CVE53361_POST 读路径再经 argv 传递），
+ * 我们下发的 post.sh（53361 主引擎从 env EK53361_POST 读路径再经 argv 传递；链脚本 ek53361_chain.sh:89 已导出），
  * 那段脚本以 root 身份把管理器自家的 ksud(.so) 落盘、late-load 装 kernelsu 模块，
  * 顺序与 9.453 验证过的 ksu_boot.c 一致（late-load -> /data/adb/ksud -> install -> /proc/modules）。
  */
@@ -249,9 +249,12 @@ internal object Ek53361 {
             }
         } finally {
             // 正常 EOF -> close()；超时 / 取消 / 异常 -> terminate() 结束远端 shell。
+            // 读线程出错时 finally 也会补一个 EOF 哨兵，那不是干净退出：必须 terminate()，
+            // 否则 close() 只关本地流，远端 tracked 链脚本/引擎会成孤儿继续跑。
             // 清理只吞普通异常，CancellationException 原样重抛。
             cleanupQuietly { reader.interrupt() }
-            if (eof) cleanupQuietly { session.close() } else cleanupQuietly { session.terminate() }
+            val cleanEof = eof && readError.get() == null
+            if (cleanEof) cleanupQuietly { session.close() } else cleanupQuietly { session.terminate() }
         }
 
         readError.get()?.let {
@@ -266,7 +269,8 @@ internal object Ek53361 {
             )
         }
         val layers = ChainVerdict.parse(result)
-        val ok = layers.root
+        // 9.588: 成功与否只看 EK53361_RESULT 行首 OK（module_live 成功行 root=0，root 已不是成功条件），与 Ek99235 一致。
+        val ok = layers.ok
         // 9.588: 管理器是否就绪统一由 RunModel 按 /proc/modules 判，这里不再自报注册态
         val detail = buildString {
             appendLine("ek53361 verdict: $result")
@@ -403,9 +407,10 @@ internal object Ek53361 {
 
     /**
      * 按 ek53361_post.sh 里的使用位置填占位符：
-     *  - `MGR=__MGR__` / `KSO=__KSU_SO__` / `KERNEL=__KERNEL__` 都是裸赋值位（模板里不带引号），
+     *  - `MGR=__MGR__` / `KSO=__KSU_SO__` 是模板里仅有的两个取值占位符（裸赋值位，模板里不带引号），
      *    填入的是「净化 + 单引号包起来」的完整 shell word，换行/引号/分号/$ 都不会变成语法；
      *  - `KON=__KON__` 留空：post.sh 自己从 profile 的 ksu_module_name 回落 kernelsu。
+     *  - `__KERNEL__` 当前模板已不使用（post.sh 自己 `uname -r` 取 REL），这里保留替换只是兼容旧模板，属无害空转。
      */
     internal fun renderPost(template: String, managerPkg: String, ksuSo: String, kernel: String): String =
         template

@@ -65,4 +65,37 @@ class PayloadChainRegressionTest {
         assertFalse(source.contains("val lateLines = one("))
         assertTrue(source.contains("streamOutcomeOk(marker, clean, failed, fatal, parked)"))
     }
+
+    @Test fun tracefsChainFailMarkersExistInThePinnedPayload() {
+        val source = text("kotlin/com/extractkit/app/ExtractEngine.kt")
+        val bin = bytes("assets/payload/ek99491tracefs/ek99491tracefs-6.6").toString(Charsets.ISO_8859_1)
+        val line = source.lineSequence().first { it.contains("failMarkers = listOf(") && it.contains("[-] ksu:") }
+        for (m in listOf("PARKED", "[-] oracle miss", "[-] ksu: ", "real_cred did not take the forged cred", "already ran a fire run")) {
+            assertTrue("payload lacks $m", bin.contains(m))
+            assertTrue("failMarkers lacks $m", line.contains("\"$m\""))
+        }
+        // 旧标记在 wacom 载荷里根本不存在，等于从未起作用。
+        assertFalse(line.contains("[-] forged cred"))
+        assertFalse(line.contains("[-] selinux"))
+    }
+
+    @Test fun wacomManagerCliIsResolvedPerRunAndShellQuoted() {
+        val source = text("kotlin/com/extractkit/app/ExtractEngine.kt")
+        val patch = source.substringAfter("private fun patchProfileText").substringBefore("private fun deployProfile")
+        assertTrue(patch.contains("mgrCliPath = null"))
+        assertFalse(patch.contains("if (mgrCliPath == null)"))
+        assertTrue(patch.contains("SAFE_LIB_NAME.matches(name)"))
+        assertTrue(source.contains("if (!SAFE_LIB_NAME.matches(so))"))
+        assertTrue(source.contains("val qCli = Ek53361.shSingleQuote(cliPath)"))
+        assertTrue(source.contains("val fbOk = one(\"ls -ld \" + fbDir + \" 2>/dev/null\")"))
+    }
+
+    @Test fun ek53361ReaderErrorCannotCountAsCleanEof() {
+        val source = text("kotlin/com/extractkit/app/Ek53361.kt")
+        assertTrue(source.contains("readError.set(t.toString())"))
+        assertTrue(source.contains("val cleanEof = eof && readError.get() == null"))
+        assertTrue(source.contains("if (cleanEof) cleanupQuietly { session.close() } else cleanupQuietly { session.terminate() }"))
+        assertTrue(source.contains("val ok = layers.ok"))
+        assertFalse(source.contains("val ok = layers.root"))
+    }
 }
