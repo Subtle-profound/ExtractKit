@@ -577,3 +577,77 @@ adb（设备 `AA2D025425000002`）实测 `/data/local/tmp`：
 ### 15.7 回滚
 
 `git revert <本节提交>`。回滚后：`credchild` 报告为 root 属主时仍会被判 `child_not_uid0`（第 14 节的修复），`post.log`/`execprobe` 又变回不可读，单实例锁消失（两路可再次并发打同一条 UAF）。整轮审查回到基线仍是 `git reset --hard a2da207`。
+
+## 16. 53361 真机第三次失败：slide 落盘晚于 post.sh 启动（顺序竞态）
+
+### 16.1 输入
+
+用户在 App 里用 **KowSU 之外的管理器**（`me.weishu.kernelsu`）跑了一次，日志 `extract-20261217-235903.log`（17,371 B / 218 行，内核 6.6.118-android15-8-g554929766a0d，boot `b26a4c61-…`）。上一轮的两处修复都已确认生效：
+
+| 上一轮修复 | 本次日志里的证据 |
+| --- | --- |
+| root 属主报告不再误判 R4 | `EK53361_CHILD_REPORT_UID=0 mode=600` + `EK53361_CHILD_REPORT=unreadable_root_owned` → `UID0=1`，链路继续（旧版这里直接 `R4 why=child_not_uid0`） |
+| `post.log` 落盘前先 `chmod a+r` | 收尾能 `tail -n 160 post.log`，看到完整 22 条 `EK53361_*`；设备上 `-rw-r--r-- root shell post.log` |
+
+引擎侧一直推进到 `capwrite before=1 after=2`、`GO_MARKER size=2`，credchild 自证 `uid=0`。失败发生在模块装载：
+
+```
+EK53361_SLIDE=absent
+EK53361_BIND_SKIPPED=1 no-slide-or-ksyms
+[patchko] ok off=0x1ae20
+[loadko] EK53361_LOADKO=rc=-1 err=No such file or directory (os error 2)
+EK53361_KSU_RESULT=FAIL module=0 rc=1
+EK53361_RESULT=R6 ok=0 why=ksud_not_loaded
+```
+
+### 16.2 根因：顺序竞态，不是符号表也不符合
+
+`chain.sh` 里 `$D/slide` 的写入位置在 **credchild 交 report 之后**，而 `credchild` 一拿到 `uid=0` 就 `exec sh post.sh` —— 触发点是 **go marker**（`credchild_go_$TOKEN`）。于是：
+
+1. go marker 放出 → post.sh 启动，解析 slide → 文件还不存在 → `EK53361_SLIDE=absent`；
+2. `bindko` 的前提就是 slide（`SHN_ABS + kallsyms 链接址 + slide`），没 slide 就 `BIND_SKIPPED=1 no-slide-or-ksyms`；
+3. 未绑定的 256 个 UND 符号让 `finit_module` 回 `ENOENT` —— 与 `post.sh` 注释里记的 9.480 是同一签名（`loadko rc=-1`）。
+
+监听侧还有第二个次要缺陷：engine 只把 `EK53361_SLIDE=0x…` 写进 `safegate.log`/`capwrite.log`，**从不落** `/data/local/tmp/ek53361_slide`，所以老代码里那几个候选路径（还有一处拼成 `"$D.slide"` 的笔误）一个都命中不了。
+
+顺带一条噪声：`post.log` 在 `ksu.done` 之前一直是 `0600 root`，而 `chain.sh` 的等待循环直接 `grep`/`wc` 重定向它，真机上刷了 **24 行** `can't open …/post.log: Permission denied`，几乎半屏。
+
+### 16.3 改法（4 处，全在脚本侧）
+
+| 位置 | 改动 | 原因 |
+| --- | --- | --- |
+| `ek53361_chain.sh`（capwrite 成功之后、`STAGE=proof` 之前） | 新增 slide 采集块：先从 `safegate.log`/`capwrite.log` `grep -o 'EK53361_SLIDE=0x…'`，再依次试 `/data/local/tmp/ek53361_slide`、`/data/local/tmp/cve53361_slide`、`$D/slide`，命中即写 `$D/slide` 并打 `EK53361_SLIDE_FILE=` | **先落 slide，再放 go marker**；顺手修掉 `"$D.slide"` 笔误 |
+| 同文件（credchild report 之后） | 原块改成 `[ ! -s "$D/slide" ]` 才补一次，打 `… late <value>`，绝不覆盖已有值 | 保住「早写」的权威性，晚补只是兜底 |
+| 同文件（等 ksud 的循环） | `if [ -r "$D/post.log" ]; then grep … ; sz=$(wc -c < …); else sz=0; fi` | 消掉 24 行 `Permission denied`，语义不变（读不到就当本轮还没产出） |
+| `ek53361_post.sh`（SLIDE 段） | 新增 `_slide_pick()`（同一组候选路径）+ 最多 24×0.25 s（≈6 s）重试 + 兜底 `grep -h -o "EK53361_SLIDE=0x…" $D/capwrite.log $D/safegate.log`；等待过就打 `EK53361_SLIDE_WAIT=<ticks>` | 两个进程的调度顺序不保证，post 侧不能只靠「对面抢跑得快」；再从引擎日志兜底一次，双保险 |
+
+附带一处同源小修：`EK53361_CHILD_REPORT_UID=… size=` 原先用 `wc -c < "$CHF"` 取大小，文件是 `0600 root` 时同样会打一行 `can't open …: Permission denied`，改成 `stat -c %s`（同一路径上 `stat -c %u/%a` 本来就在用）。
+
+其余判据（`R3 cap_write_miss`、`R5`、`R6`、`PROBE_MODULE`、`KSU_RESULT`）一行未动。
+
+### 16.4 回归测试
+
+`Ek53361ProfileSafetyTest.slideReachesTheDeviceBeforeTheChildCanLaunchPost`：
+
+- `chain.indexOf("EK53361_SLIDE_FILE=") < chain.indexOf("/credchild_go_")` —— 顺序本身成为断言；
+- chain 含 `/data/local/tmp/ek53361_slide`、不含 `D.slide`（笔误不许回来）；
+- chain 含 `if [ -r ` 形式的 post.log 轮询；
+- post 含 `_slide_pick()`、`EK53361_SLIDE_WAIT=`、兜底 `EK53361_SLIDE=0x[0-9a-f]*`，且都在 `no-slide-or-ksyms` 之前。
+
+### 16.5 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `sh -n` / `dash -n` | `ek53361_chain.sh`、`ek53361_post.sh` 四条命令全 EXIT=0 |
+| 单测 + release | `./gradlew.bat testDebugUnitTest --rerun-tasks assembleRelease` **BUILD SUCCESSFUL in 1m 9s**（128 tasks）；98 个 XML / **455 tests / 0 failures / 0 errors / 14 skipped**；0 条 Kotlin `w:`；`app-release.apk` 29,772,352 B；仅 2 条 R8 async parsing 工具链诊断（`_slide-fix-test3.log`） |
+| 资产清单 | 两份 `SHA256SUMS.txt` 各 158 条、逐字节相同、逐条校验 0 不一致（`ek53361_chain.sh` → `18b6060e…`，`ek53361_post.sh` → `7c752ecc…`） |
+
+### 16.6 未验证
+
+1. **真机终验仍未做**：00:01 起 `adb devices` 一直是空的（`no devices/emulators found`），设备侧的 `dmesg.txt`（70 行，root 0644，已落盘）拉不下来 —— 所以「slide 补上之后 `finit_module` 是否就能过」只有脚本层证据，没有内核证据。
+2. 即便 slide 到位、`bindko` 把 256 个 UND 绑完，仍有两个独立风险点未排除：**跨补丁级 ko**（管理器内嵌 `6.6.127-g46a034eca005` vs 内核 `6.6.118-g554929766a0d`）与 `__versions` CRC。下次真跑的 `dmesg.txt` 会直接给出 `finit_module` 的拒绝原因，这是下一步唯一需要的输入。
+3. `mgr=unverified`（KowSU 3.3.2 无 `dynamic set-uid` 子命令）仍未升级为失败条件，保持与第 13 节一致。
+
+### 16.7 回滚
+
+`git revert <本节提交>`。回滚后：slide 又回到「credchild 交 report 之后才写」，post.sh 的 bindko 会再次以 `no-slide-or-ksyms` 跳过，`loadko` 回 `ENOENT`（本条链路在 `extract-20261217-235903.log` 的失败原样复现）。整轮审查回到基线仍是 `git reset --hard a2da207`。

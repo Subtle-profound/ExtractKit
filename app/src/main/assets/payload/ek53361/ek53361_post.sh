@@ -292,10 +292,27 @@ fi
 #   内核 simplify_symbols() 只查 st_shndx==SHN_UNDEF 的名字，查不到就 "Unknown symbol
 #   X (err -2)" 导致 finit_module 返回 ENOENT（9.480 真机 rc=-1 正是这个）。bindko 把这些
 #   符号改成 SHN_ABS + (kallsyms 链接址 + slide)，内核就跳过导出表，只用 st_value 重定位。
+# 9.73x（2026-12-17 23:59 App 日志）：credchild 一拿到 uid0 就 exec 本脚本，而 chain.sh 原先
+#   要等 credchild 交 report 之后才写 $D/slide —— 进到这里时 slide 还没落盘，bindko 被
+#   "no-slide-or-ksyms" 跳过，未绑定的 UND 符号让 finit_module 回 ENOENT（loadko rc=-1）。
+#   现在等最多 6 s（chain.sh 已改成 go marker 之前落盘），仍没有就自己从引擎日志里捞。
 SLIDE=""
-for f in "$D/slide" "/data/local/tmp/ek53361_slide" "/data/local/tmp/cve53361_slide"; do
-  if [ -s "$f" ]; then SLIDE=$(tr -d '[:space:]' < "$f"); break; fi
+_slide_pick() {
+  for f in "$D/slide" "/data/local/tmp/ek53361_slide" "/data/local/tmp/cve53361_slide"; do
+    if [ -s "$f" ]; then tr -d "[:space:]" < "$f"; return 0; fi
+  done
+  return 1
+}
+_sw=0
+while : ; do
+  if SLIDE=$(_slide_pick); then break; fi
+  SLIDE=$(grep -h -o "EK53361_SLIDE=0x[0-9a-f]*" "$D/capwrite.log" "$D/safegate.log" 2>/dev/null | tail -n 1 | sed "s/.*=//")
+  [ -n "$SLIDE" ] && break
+  _sw=$((_sw+1))
+  [ "$_sw" -ge 24 ] && break
+  sleep 0.25
 done
+[ "$_sw" -gt 0 ] && say "EK53361_SLIDE_WAIT=$_sw"
 case "$SLIDE" in 0x*) ;; "") say "EK53361_SLIDE=absent" ;; *) SLIDE="0x$SLIDE" ;; esac
 # 9.494: 全量 kallsyms。App 会推 `full-<token>.ksyms.gz`（整个 /proc/kallsyms 量级，
 #   4 MB~9 MB 压缩后 1 MB~2 MB）；先就地解压，再把 `*.ksyms` 全部合并成一张交给 bindko

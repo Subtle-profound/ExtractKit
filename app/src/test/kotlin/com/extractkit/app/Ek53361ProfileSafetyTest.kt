@@ -138,4 +138,23 @@ class Ek53361ProfileSafetyTest {
         assertTrue(chain.contains("EXIT"))
         assertTrue(chain.contains("INT TERM HUP"))
     }
+    @Test fun slideReachesTheDeviceBeforeTheChildCanLaunchPost() {
+        val chain = asset("payload/ek53361/ek53361_chain.sh").readText()
+        val post = asset("payload/ek53361/ek53361_post.sh").readText()
+        // 9.73x（2026-12-17 23:59 真机）：go marker 是 post.sh 的唯一启动开关。slide 若晚于它落盘，
+        //   post.sh 进 bindko 时读不到 slide → EK53361_BIND_SKIPPED=1 no-slide-or-ksyms →
+        //   256 个 UND 符号未绑定 → finit_module 回 ENOENT（loadko rc=-1）→ R6 ksud_not_loaded。
+        assertTrue(chain.contains("EK53361_SLIDE_FILE="))
+        assertTrue(chain.indexOf("EK53361_SLIDE_FILE=") < chain.indexOf("EK53361_GO_MARKER="))
+        assertTrue(chain.contains("/data/local/tmp/ek53361_slide"))
+        // 占位符拼错的 "$D.slide" 曾让候选里永远少一个真路径。
+        assertFalse(chain.contains("D.slide"))
+        // post.log 在落 ksu.done 之前是 0600 root 属主：轮询必须 -r 先判，否则每 tick 刷一行 Permission denied。
+        assertTrue(chain.contains("if [ -r "))
+        // post.sh 侧不能只靠自己抢跑：等最多 6 s，再从引擎日志 grep 兜底。
+        assertTrue(post.contains("_slide_pick()"))
+        assertTrue(post.contains("EK53361_SLIDE_WAIT="))
+        assertTrue(post.contains("EK53361_SLIDE=0x[0-9a-f]*"))
+        assertTrue(post.indexOf("_slide_pick()") < post.indexOf("EK53361_BIND_SKIPPED="))
+    }
 }

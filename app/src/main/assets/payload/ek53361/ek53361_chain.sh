@@ -212,6 +212,23 @@ if [ "$hit" != "1" ]; then
   exit 1
 fi
 
+# 9.73x（2026-12-17 23:59 App 日志）：slide 原来在 credchild 交 report 之后才写 $D/slide，
+#   而 credchild 一拿到 uid0 就 exec post.sh —— post.sh 进 bindko 时 slide 还不存在，
+#   bindko 以 no-slide-or-ksyms 跳过，未绑定的 UND 符号让 finit_module 回 ENOENT（loadko rc=-1）。
+#   顺序改成：先把 slide 落盘，再放 go marker（post.sh 的唯一启动开关）。
+SL=$(grep -h -o 'EK53361_SLIDE=0x[0-9a-f]*' "$D/safegate.log" "$D/capwrite.log" 2>/dev/null | tail -n 1 | sed 's/.*=//')
+if [ -z "$SL" ]; then
+  for f in "/data/local/tmp/ek53361_slide" "/data/local/tmp/cve53361_slide" "$D/slide"; do
+    if [ -s "$f" ]; then SL=$(tr -d '[:space:]' < "$f"); break; fi
+  done
+fi
+if [ -n "$SL" ]; then
+  printf '%s\n' "$SL" > "$D/slide"
+  echo "EK53361_SLIDE_FILE=$D/slide $SL"
+else
+  echo "EK53361_SLIDE_FILE=none"
+fi
+
 echo "EK53361_STAGE=proof"
 R5WHY=marker_unseen
 # 9.531: go marker 原来用 ": >" 写 0 B 空文件。credchild 侧用 Path::exists() 判定，
@@ -291,7 +308,7 @@ CHF="$CHILD"_"$TOKEN".txt
 if [ -s "$CHF" ]; then
   CH_UID=$(stat -c %u "$CHF" 2>/dev/null)
   case "$CH_UID" in ''|*[!0-9]*) CH_UID=unknown ;; esac
-  echo "EK53361_CHILD_REPORT_UID=$CH_UID mode=$(stat -c %a "$CHF" 2>/dev/null) size=$(wc -c < "$CHF" 2>/dev/null)"
+  echo "EK53361_CHILD_REPORT_UID=$CH_UID mode=$(stat -c %a "$CHF" 2>/dev/null) size=$(stat -c %s "$CHF" 2>/dev/null)"
   UID0=0
   if [ -r "$CHF" ] && grep -q "uid=0" "$CHF" 2>/dev/null; then
     UID0=1
@@ -302,17 +319,12 @@ if [ -s "$CHF" ]; then
   echo "-- credchild report --"
   if [ -r "$CHF" ]; then cat "$CHF"; else echo "(root-only; owner uid $CH_UID mode $(stat -c %a "$CHF" 2>/dev/null))"; fi
   if [ "$UID0" -eq 1 ]; then
-    # uid=0 拿到后 credchild 会 exec sh post.sh 装 ksud；等它落 ksu.done 再判总体
-    # slide: 引擎在 anchor 成功时写 /data/local/tmp/<dir>_slide（本轮改名后不再叫 cve53361_slide），
-# 这里统一抓一份到 $D/slide，post.sh 的 bindko 直接读，不依赖固定文件名。
-SL=$(grep -h -o 'EK53361_SLIDE=0x[0-9a-f]*' "$D/safegate.log" "$D/capwrite.log" 2>/dev/null | tail -n 1 | sed 's/.*=//')
-if [ -z "$SL" ]; then
-  for f in "$D.slide" "/data/local/tmp/ek53361_slide" "/data/local/tmp/cve53361_slide"; do
-    [ -s "$f" ] && SL=$(tr -d '[:space:]' < "$f") && break
-  done
-fi
-if [ -n "$SL" ]; then printf '%s\n' "$SL" > "$D/slide"; echo "EK53361_SLIDE_FILE=$D/slide $SL"; else echo "EK53361_SLIDE_FILE=none"; fi
-
+    # uid=0 拿到后 credchild 会 exec sh post.sh 装 ksud；等它落 ksu.done 再判总体。
+    # slide 已在 go marker 之前落盘（见上面 9.73x）。这里只在缺失时补一次，绝不覆盖已有值。
+    if [ ! -s "$D/slide" ]; then
+      SL=$(grep -h -o 'EK53361_SLIDE=0x[0-9a-f]*' "$D/safegate.log" "$D/capwrite.log" 2>/dev/null | tail -n 1 | sed 's/.*=//')
+      if [ -n "$SL" ]; then printf '%s\n' "$SL" > "$D/slide"; echo "EK53361_SLIDE_FILE=$D/slide late $SL"; else echo "EK53361_SLIDE_FILE=none"; fi
+    fi
 echo "EK53361_STAGE=ksud"
     k=0
     stall=0
@@ -321,8 +333,15 @@ echo "EK53361_STAGE=ksud"
     #        或者 post.log 连续 30 s 没有新字节（说明它卡住或已死）。
     while [ "$k" -lt 1800 ]; do
       [ -f "$D/ksu.done" ] && break
-      grep -q 'EK53361_KSU_RESULT=' "$D/post.log" 2>/dev/null && break
-      sz=$(wc -c < "$D/post.log" 2>/dev/null)
+      # 9.73x：post.log 是 post.sh（uid0）写的，落 ksu.done 之前一直是 0600 —— 直接重定向
+      #   会让 shell 打一串 "can't open …: Permission denied"（2026-12-17 23:59 真机日志里 24 行）。
+      #   用 -r 先判可读，读不到就当本轮还没产出。
+      if [ -r "$D/post.log" ]; then
+        grep -q 'EK53361_KSU_RESULT=' "$D/post.log" 2>/dev/null && break
+        sz=$(wc -c < "$D/post.log" 2>/dev/null)
+      else
+        sz=0
+      fi
       [ -n "$sz" ] || sz=0
       if [ "$sz" = "$last" ]; then
         stall=$((stall+1))
