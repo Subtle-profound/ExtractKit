@@ -132,3 +132,34 @@
 构建日志：`D:/deepseek work/_final-hack-clean-build.log`。
 
 审查修复改动已提交于 `8127344`（修复）与 `e2c75d6`（报告）；零警告编译改动见本节。
+
+## 7. 链路专项审查（第二轮，2026-12-17 晚）
+
+- 专项提交：`038eeed review: fix chain verdict semantics, routing order and RunModel refresh races`（11 文件，181 insertions / 127 deletions）
+- 方式：按链路拆分子智能体并行只读审查（98260、99235、53361、98937、99491 tracefs raw、wacom 99491、perf 标定/verdict），lead 合并修复。chain-99235、chain-verdict 交付；其余子智能体因服务端 502/403/402 未交付，其结论未混入本提交。
+
+### 7.1 已修复
+
+1. **Ek53361.kt / Ek99235.kt 成功判据**：脚本成功行是 `EK53361_RESULT=OK ok=1 ... root=0 ... what=module_live` / `EK99235_RESULT=OK module_live=1 via=proc_modules`，不含 `root=1`；原 `val ok = layers.root` 恒 false，改为 `layers.ok`。Ek53361 全量表推送日志路径由错误的 `.ksyms.gz` 改为 `.ksg`（post.sh 解压并改名）。Ek99235 结构键注释由 25/26 等旧数订正为 58 键（47 布局字段 + 9 cred 身份槽 + tpf_stride + cred_off）。
+2. **流式成功判据（StreamLifecycle.kt / ExtractEngine.kt）**：新增 `streamOutcomeOk(marker, clean, failed, fatal, parked=false)`，要求命中 marker、clean 收尾、无 failed、非 fatal、非 parked；streaming 的 ok 不再吞失败证据。失败标记改为不依赖 `marker == null` 独立判定，成功行之后的 PARKED / forged cred 等仍记账。
+3. **tracefs 链 late load**：`late` 改为 `res.ok && marker=="[+] ksu ready" && failed==null && !fatal && !timedOut && !parked`，marker 后超时/ parked 不再判 rooted。
+4. **RunModel 并发裁决**：`settleOnModule` 推进 `verdictSeq` 并置 `settledThisRun`；`refresh()` 的 rooted 覆盖与 boot 成功态读盘写均校验 `verdictSeq == vgen`，运行期间发起的刷新不再把已落定的成功翻回；`finally` 仅在本轮未落定（`!settledThisRun`）且未 rooted 时才 refresh。settleOnModule 成功时同步 `okManagerPkg/succeededThisBoot`。
+5. **路由一致性**：统一为 `98937 > CALIB > 53361 > 99235 > 默认`（backendOf 标签顺序、start 执行顺序、UI 选中态一致）；`useCALIB` 补上 BackendSheet 入口（原无 UI 可选项）；99491 tracefs raw 结构上恒失败，start 不再读取该旧开关，UI 该行置灰不可点，旧 prefs 残留不再进入必然失败链路。
+6. **注释订正**：ExtractEngine 明确本层 Outcome.ok 仅表 extract 层 uid/cred 证据，模块是否加载最终由 RunModel.settleOnModule 读 /proc/modules 裁决；Verdict.kt KDoc 同步两段判据并删除「已加载 kernelsu」的不实描述。
+7. **测试**：StreamLifecycleTest 新增 parked=true 断言；RunModelTest 更新计数并新增 `startRoutingOrderMatchesBackendLabelPriority` 固化路由顺序；PayloadChainRegressionTest 断言新的 late 与 streamOutcomeOk 写法。
+
+### 7.2 本轮验证
+
+| 项 | 结果 |
+| --- | --- |
+| `testDebugUnitTest --rerun-tasks`（首轮） | 445 tests / 1 failed（本次新增的注释关键字误触发 text 断言），已修断言 |
+| `testDebugUnitTest`（修复后） | 98 xml / 446 tests / 0 failures / 0 errors / 14 skipped，BUILD SUCCESSFUL in 27s |
+| `assembleDebug` | BUILD SUCCESSFUL in 28s（日志 `D:/deepseek work/_chain-review-build.log`） |
+| `assembleRelease` | BUILD SUCCESSFUL in 52s；app-release.apk 28,630,070 B；仅余 2 条 R8 async parsing 工具链诊断（日志 `D:/deepseek work/_chain-review-release.log`） |
+| 换行/空白 | `git diff --check` 无输出；RunModelTest 被子智能体转成 CRLF 已还原 LF，全部改动文件 w/lf |
+| 单测日志 | `D:/deepseek work/_chain-review-test3.log` |
+
+### 7.3 专项未处理（低优先，保留说明）
+
+- Ek99235Table.readiness 对两个 NO_BUNDLED_KASLR token 在本机已标定时判 READY，但实际仍需 forge53361 成功，略乐观；手动 slideHex 无格式校验；Ek99235 脚本失败路径不打印 EOF 结束哨兵（Kotlin 靠 ReaderDone 仍能收尾判 FAIL）；EkProfileForge 头注键数待同步。
+- chain-99235 / chain-verdict 以外链路的子智能体未交付，98260、98937、wacom99491 的专项结论本轮未形成；本提交仅包含 lead 已核对并可测的部分。
