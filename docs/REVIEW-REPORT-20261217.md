@@ -248,3 +248,71 @@
 - `ek98937_chain.sh` 的 `MARK=/data/local/tmp/rooted` 仍为全局 marker，cleanup 现在只精确删除该文件；改成 `$D/rooted` 需同步 Kotlin `Ek98937.kt` 与脚本两侧契约，留作后续真机验证。
 - `ek99235_chain.sh:10` 的 `STAGE=/data/local/tmp/extract-kit/ksu_stage.sh` 与 53361/主链共用（内容一致、ManagerAudit 每次覆盖推送），互斥或分路径需改 payload 侧脚本与资产哈希，本轮未动。
 - `ek53361_post.sh` 的 `flock`/私有 token 路径、98937 `case 0x*` 死分支、`ksu_stage.sh` 的 enforce 全局恢复等 A 类建议涉及资产二进制哈希同步与真机多链并发验证，离线单测无法覆盖，详见 §8.3 / §9.3，维持原状。
+
+## 11. 「点开始 → 第一条真提权动作」关键路径专项（同日 22:08）
+
+### 11.1 方法
+
+8 个只读子智能体按链路拆分「点击之后、第一条真正提权动作之前」的每一步，逐个标记 **G（门禁）/ D（诊断）/ E（必要动作）**，并给出量化代价：Shell.exec 往返数、fork 数、固定 sleep、推送字节数。子智能体不改文件；lead 逐条复读源码后统一落地，只保留「删掉不改变裁决语义」和「把纯诊断挪到失败分支」两类改动。
+
+### 11.2 主链（CVE-2026-98260 / UID0：ExtractEngine.run → runSingle → stream）
+
+1. **删 `rootAtStart`**（`ExtractEngine.run` 开头）：这是点击后第一个可能无限阻塞的调用——`hasRootNow()` 先 `Shell.connect` 再 `su -c id`，su 未授权时会挂住且无超时；它唯一用途是「本来就有 root 就不要记 last_ok_boot」，判定条件改为 `done.ok && bootId.isNotEmpty()`。`hasRootNow()` 本身保留（RunModel 在用）。
+2. **ManagerAudit.deploy 热路径 5 exec → 1**：一条 exec 里同时 `mkdir -p`、`sha256sum`、`test -x`，命中即返回；未命中才走 pushVerified，并删掉事后与之完全重复的 `wc -c`、`test -x` 两次 exec。
+3. **ExtractEngine.deploy 每个 payload 一条合并探针**：`sha256sum + test -x && echo EXOK`，命中即「up to date」跳过重推（原 5 exec/项）；`device.cfg` 先比对设备侧 sha256，相同就不再 rm + push（原来每点一次都重推一遍）。
+4. **runSingle 去重**：删掉无条件执行的 `log("[cfg] …")`；`ConfigGen.cfgBytesForCurrentKernel` 一轮只算一次并传给 deploy（原来 runSingle 与 deploy 各算一次）；NO_CFG 门只在真的被拦下时打日志。
+5. **observeKsudModule 20s → 6s**（写 last_ok_boot 与 runSingle 成功复验两处），失败时不再每条链白等 20s。
+6. **verify() 7 exec → 3**：模块 grep 与 `Shell.execRoot("id")` 各一条，其余四条（root_uid、mgr_registered、id、getenforce）合成一条 \u0001 分隔脚本，5 行输出格式原样保留（测试依赖 `su → uid=0`、`kernelsu →`）。
+7. **Shell 预算**：connect 三级 6/12/20s → 5/10s（最坏 38.8s → 15.8s）；stale UserService 回收 `join(3000)` → `join(1200)`（保留「reap 必须在首枪 bind 之前」的安全语义）。
+
+量化：冷启动 exec 往返 **17 → 9**；热路径（文件已在设备上）**≈15 tx → ≈4 tx**；点击后第一跳的无限等待点 1 → 0。
+
+### 11.3 wacom / ek99491tracefs
+
+- 删 `chmod 755`（`pushFile(executable=true)` 已带 493，探针里已 chmod+test）；每处 `wc -c` + `sha256sum` 两条合成一次 `verifyBytes`；
+- workdir 门 5 exec → 1（存在即不动，避免删掉上一轮驻留 payload 的工作区）；
+- 删 `rm -f run.log`（`tee` 默认截断）、删重复的 `ls -l`；staging 改成一条命令同时给出 `STAGED_OK/FAIL`，并据此**新增 `WACOM_STAGE` 早退**（原来只记日志，profile 指向不存在的 so 会白跑 600s）；
+- `deploySyms` 的第二份 ko-syms 用 `cp -f` 代替「再推一次 + 两次校验」；`patchProfileText` 打分命中 ksud banner 即停（原来每个候选跑两次 `-V`，且会把 .so 当程序执行）。
+
+量化：名义往返 **24+2K → ≈12+K**（K = 管理器 apk 里 .so 个数）。
+
+### 11.4 ek98937
+
+- 脚本：删掉只为日志存在的 `gl3 syms=$(grep -c " 0x" …)` 一个 fork；calib 日志不再逐行转发，改为只取 `C98937_STATUS|SLIDE` 两行；MARK 行删掉 `$RD/done.log` 这个全文无第二处引用的死参数。
+- Kotlin 侧 19 次往返保持不动：其中 16 次是资产推送，懒推到 MARK 之后再做会与脚本立刻读文件产生竞态（见 11.7）。
+
+### 11.5 ek99235
+
+- **手动 slide 短路**：`slideHex` 非空时跳过随包 53361 kaslr profile 的读取、`EkProfileForge.forge53361`（重 CPU 的符号/BTF 锻造）以及 2.3 MB 的 EK-53361 引擎推送——脚本的 kaslrleak 整段只在 `SLIDE` 为空时才跑。
+- 预检 exec 只负责建目录，`ls -ldn` / `df -h` 移到失败分支；App 直接把内核号作为 `EK99235_RELEASE` 传入，省脚本里两次 `uname -r` fork。
+- 脚本：删死目录 `$D/logs`；不再整块回显 kaslrleak 输出（三枪全空时才 `tail -n 5`）；成功路径不再 `cat` 整个 harness.log（改为失败时 `tail -n 60`），并删掉与之重复的 STAGE_TAIL 段。
+
+### 11.6 标定链 / 98260 C 链
+
+- **标定**：删掉两处多余 `mkdir`（`ExtractUserService.filePut` 已 `mkdirs`）；`tracefsAllowed` 与 `preflight` 从关键路径移到 `own == null` 的兜底分支（成功时它们只产生两行日志，失败时才是解释「为什么退到 call_site 注入」的证据）；`runCalib` 调 `engine.run(skipExternalCal = true)`，不再在标定失败后让主链第二次完整标定（+7 往返）。
+- **98260 C 链**：`ekmain.c` 的 `main()` 把 `ek_prep_ksu` 后置到 `cve98260_main` 返回 0 之后。原来每次进程启动、包括每个子进程都要先花 2~6 次 `popen`（`pm path` ×5 + `ksud extract-binary`）抽 `.ko`、写 3 个文件才轮到真正的 uid-0 写入；现在失败路径连抽都不抽。输出行与返回码语义不变（`ksu ready`/`KSU_LOADED`/`uid0 only`/rc=2）。
+
+### 11.7 未采纳（保留说明）
+
+- **ek98937 的 16 个资产懒推**（可省约 11 次往返）：MARK 出现后脚本立即使用文件，stream 期间并发 `pushFile` 还有会话争用风险，需脚本侧 ready 握手，本轮不做。
+- **`ek-core-uid0.c` 每行 `logf` 的 `fsync`**：内核 panic 后需要落盘现场证据，删掉等于放弃排障能力，保留。
+- **payloadc 提出的 `calibrate_base` 整段、`slabinfo_task_obj`、`enable_events` 二次回读、tracefs 四项 `access`**：都是「被下游判据覆盖」的推理，但涉及真机行为（leak ptr 能否反推 2 MiB base 等），未经真机验证不盲删。
+- **Shell `reap` 三次 su 合成一次、`probeRoot` 四候选合一**：属 9.286 安全语义与共享 Channel，收益小于风险。
+- **53361 `chain.sh` 的 `modules_disabled` / `lockdown` exit 7**：注释称继续跑会弄脏 kmalloc、影响后续链，安全优先保留（可降级为 warn，需真机确认）。
+- **boot guard 的 `SAME_BOOT` 早退**：UAF 一次性资源，二次运行会重写已释放对象，保留。
+
+### 11.8 本轮验证
+
+| 项 | 结果 |
+| --- | --- |
+| `testDebugUnitTest --rerun-tasks assembleRelease --no-daemon --console=plain` | **BUILD SUCCESSFUL in 1m 9s**，128 tasks executed |
+| 单测统计 | 98 XML，**452 tests / 0 failures / 0 errors / 14 skipped** |
+| 发布产物 | `app/build/outputs/apk/release/app-release.apk` **28,614,082 B**（2026-12-17 22:08:06） |
+| 编译警告 | 0 条 Kotlin `w:`；仅 2 条 R8 class-resource async parsing 工具链诊断（历史固有） |
+| 脚本语法 | `sh -n ek99235_chain.sh` 通过；`ek98937_chain.sh` 逐行复核 |
+| 资产清单 | 两份 `SHA256SUMS.txt` 各 157 条逐条校验 0 不一致，两份逐字节相同 |
+| C 语法 | NDK `aarch64-linux-android31-clang -fsyntax-only -std=gnu11 -Wall -Wextra ekmain.c` rc=0 无输出 |
+| 空白检查 | `git diff --check` 无输出 |
+| 完整日志 | `D:/deepseek work/_chain-speed-test3.log` |
+
+本轮同步修改了两条断言（它们断言的是被改掉的源码文本）：`PayloadChainRegressionTest.ek98937RelayAndRuntimeSymbolsStayLiteralInTheScript`、`wacomManagerCliIsResolvedPerRunAndShellQuoted`，以及 99235 verdict 切片边界（改为 `<<ek99235-eof>>`）。

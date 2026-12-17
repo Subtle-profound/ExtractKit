@@ -44,7 +44,7 @@ object EkCalib {
                 log("! calibration tool not packaged")
                 return@withContext null
             }
-            Shell.exec("mkdir -p $WORK")
+            // filePut 在服务端已 File(path).parentFile?.mkdirs()，这里不必再 mkdir。
             // 标定器读 /data/local/tmp/extract-kit/device.cfg 里的 STATIC_TIMER_SITE 等常量；
             // 不先下发就是编译期默认值（只对内置那台机器对），会算错 slide。
             val cfg = ConfigGen.cfgBytesForCurrentKernel(ctx)
@@ -123,7 +123,6 @@ object EkCalib {
             log("! shell not ready; skip event probe")
             return@withContext false
         }
-        Shell.exec("mkdir -p $WORK")
         val script = """
             T=/sys/kernel/tracing
             mkdir -p ${'$'}T/instances/ek 2>/dev/null

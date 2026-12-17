@@ -293,10 +293,23 @@ class ExtractEngine(
         return status
     }
 
-    suspend fun deploy(payloads: List<Payload>): Boolean = withContext(Dispatchers.IO) {
+    /**
+     * 部署 payload + device.cfg。
+     *
+     * `cfg` / `cfgKnown`：调用方（runSingle）已经算过 cfg 字节时直接传进来，
+     * cfgBytesForCurrentKernel 内部要做全量结构校验，一轮里算两遍纯属浪费。
+     *
+     * 热路径（设备上已是最新）对每个 payload 只花 1 次 exec（建目录 + sha256 + 执行位
+     * 合在一条命令里），device.cfg 再 1 次；命中即跳过所有推送。cold 路径也只留
+     * 一次 sha256 复核（原来 wc -c 与 sha256sum 各一次）。
+     */
+    suspend fun deploy(
+        payloads: List<Payload>,
+        cfg: ByteArray? = null,
+        cfgKnown: Boolean = false,
+    ): Boolean = withContext(Dispatchers.IO) {
         var allOk = true
-        log("prepare dir $WORK_DIR")
-        Shell.exec("mkdir -p $WORK_DIR 2>&1")
+        var dirReady = false
         for (p in payloads) {
             val bytes = runCatching { ctx.assets.open(p.asset).use { it.readBytes() } }.getOrNull()
             if (bytes == null) {
@@ -305,16 +318,26 @@ class ExtractEngine(
                 continue
             }
             val path = "$WORK_DIR/${p.name}"
-            val remote = Shell.exec("sha256sum $path 2>/dev/null").second.trim().substringBefore(' ')
-            if (remote.equals(p.sha256, ignoreCase = true)) {
-                log("· ${p.name} up to date (sha256 match)")
-                // 9.643: hash 只证明内容；旧包可能漏掉 chmod，不能因为内容没变就跳过执行检查。
-                val health = ensureExecutable(path)
-                if (health.executable) {
-                    log("✓ exec ok (${health.stat})")
-                    continue
+            val qPath = StreamLifecycle.quote(path)
+            val probeCmd = buildString {
+                if (!dirReady) {
+                    append("mkdir -p $WORK_DIR 2>/dev/null; ")
+                    dirReady = true
                 }
-                log("! cached payload not executable; redeploying (${PayloadExecProbe.failureHint(health)})")
+                append("sha256sum $qPath 2>/dev/null; ")
+                append("test -x $qPath && echo EXOK || echo EXNO")
+            }
+            val probe = Shell.exec(probeCmd).second
+            val remote = probe.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.length > 64 && it[64] == ' ' }
+                ?.substringBefore(' ')
+                .orEmpty()
+            val execOk = probe.lineSequence().any { it.trim() == "EXOK" }
+            if (execOk && remote.equals(p.sha256, ignoreCase = true)) {
+                // sha256 相等 ⇒ 长度与内容都对；执行位同一条命令里也验过了（9.643）。
+                log("· ${p.name} up to date (sha256 + exec ok)")
+                continue
             }
             log("push ${p.name}  (${bytes.size} B) -> $path")
             // 9.295：不再写 .new 再 mv。9.294 真机就是死在这一步 —— pushFile 返回 0，
@@ -333,21 +356,12 @@ class ExtractEngine(
                 out = again.second
                 log("· push step: ${Shell.lastPushInfo ?: "?"}")
             }
-            if (code == 0) {
-                val onDev = Shell.exec("wc -c < $path 2>/dev/null").second.trim().toLongOrNull()
-                if (onDev != bytes.size.toLong()) {
-                    log("! PUSH_SIZE_MISMATCH: want ${bytes.size} B, device has ${onDev ?: -1} B")
-                    code = 1
-                    out = "size mismatch"
-                } else {
-                    log("· on device: $onDev B")
-                }
-            }
             if (code != 0) {
                 log("! push failed exit=$code ${out.trim()}")
                 allOk = false
                 continue
             }
+            // pushFile 已经按服务端 stat 的长度核过一遍；这里只补内容指纹。
             val sha = Shell.exec("sha256sum $path 2>/dev/null").second.trim().substringBefore(' ')
             var contentOk = true
             if (sha.length == 64) {
@@ -359,7 +373,15 @@ class ExtractEngine(
                     contentOk = false
                 }
             } else {
-                log("· device has no sha256sum; skip verify")
+                // 设备上没有 sha256sum：退回长度核对（不盲跑未知字节）。
+                val onDev = Shell.exec("wc -c < $path 2>/dev/null").second.trim().toLongOrNull()
+                if (onDev != bytes.size.toLong()) {
+                    log("! PUSH_SIZE_MISMATCH: want ${bytes.size} B, device has ${onDev ?: -1} B")
+                    allOk = false
+                    contentOk = false
+                } else {
+                    log("· device has no sha256sum; length ok ($onDev B)")
+                }
             }
             if (!contentOk) continue
             val health = ensureExecutable(path)
@@ -372,29 +394,37 @@ class ExtractEngine(
         }
 
         // device.cfg：本机标定过的优先，其次用内置 profile（同内核设备开箱即用）
-        val cfgBytes = ConfigGen.cfgBytesForCurrentKernel(ctx)
+        val cfgBytes = if (cfgKnown) cfg else ConfigGen.cfgBytesForCurrentKernel(ctx)
         val target = "$WORK_DIR/device.cfg"
         if (cfgBytes != null) {
-            // cfg 是这一轮提权的输入：先清旧文件再推，推不上就整轮部署失败，不能带着旧 cfg 继续。
-            Shell.exec("rm -f $target 2>/dev/null")
-            val (code, out) = Shell.pushFile(target, cfgBytes, executable = false)
-            // 9.182：把用的是哪一档说清楚（内置表的 name / release），否则「内置表到底有没有生效」
-            // 只能靠日志里那句「来源：内置 profile」猜。
-            val curRelease = System.getProperty("os.version").orEmpty()
-            // 只有当前内核真的命中内置表时才把它写成来源；否则 device.cfg 来自本机标定/设备 profile。
-            val builtin = ConfigGen.profileFor(curRelease)
-                ?.takeIf { ConfigGen.sameKernel(it.release, curRelease) }
-            // 9.296：出处（boot.img/Image dump 的 sha256 前 8 位）也写进日志，方便回溯到底是哪份固件标定的
-            val origin = builtin?.bootSha256?.take(8).orEmpty()
-            val src = if (builtin != null) {
-                "builtin profile ${builtin.name} / ${builtin.release}" + if (origin.isEmpty()) "" else " / boot=$origin"
-            } else "local calibration / device profile"
-            if (code == 0) {
-                log("✓ device.cfg pushed (${cfgBytes.size} B, src=$src)")
+            val want = sha256Hex(cfgBytes)
+            val onDev = Shell.exec("sha256sum " + StreamLifecycle.quote(target) + " 2>/dev/null")
+                .second.trim().substringBefore(' ')
+            if (onDev.equals(want, ignoreCase = true)) {
+                // 内容没变就不重推：省掉一次 rm + 一次 filePut，热路径几乎零成本。
+                log("· device.cfg up to date (sha256 match)")
             } else {
+                // cfg 是这一轮提权的输入：先清旧文件再推，推不上就整轮部署失败，不能带着旧 cfg 继续。
                 Shell.exec("rm -f $target 2>/dev/null")
-                log("! device.cfg push failed: ${out.trim()}; aborted (cfg is required)")
-                allOk = false
+                val (code, out) = Shell.pushFile(target, cfgBytes, executable = false)
+                // 9.182：把用的是哪一档说清楚（内置表的 name / release），否则「内置表到底有没有生效」
+                // 只能靠日志里那句「来源：内置 profile」猜。
+                val curRelease = System.getProperty("os.version").orEmpty()
+                // 只有当前内核真的命中内置表时才把它写成来源；否则 device.cfg 来自本机标定/设备 profile。
+                val builtin = ConfigGen.profileFor(curRelease)
+                    ?.takeIf { ConfigGen.sameKernel(it.release, curRelease) }
+                // 9.296：出处（boot.img/Image dump 的 sha256 前 8 位）也写进日志，方便回溯到底是哪份固件标定的
+                val origin = builtin?.bootSha256?.take(8).orEmpty()
+                val src = if (builtin != null) {
+                    "builtin profile ${builtin.name} / ${builtin.release}" + if (origin.isEmpty()) "" else " / boot=$origin"
+                } else "local calibration / device profile"
+                if (code == 0) {
+                    log("✓ device.cfg pushed (${cfgBytes.size} B, src=$src)")
+                } else {
+                    Shell.exec("rm -f $target 2>/dev/null")
+                    log("! device.cfg push failed: ${out.trim()}; aborted (cfg is required)")
+                    allOk = false
+                }
             }
         } else {
             // 9.668: 没有可用 cfg 时必须删掉上一轮残留的 device.cfg，否则 payload 会读到旧标定。
@@ -416,9 +446,12 @@ class ExtractEngine(
         safeMode: Boolean = false,
         slideHex: String? = null,
         pfnBaseHex: String? = null,
+        /** 调用方（runCalib）已经自己跑过一轮标定；别再重复跑一遍。 */
+        skipExternalCal: Boolean = false,
     ): Outcome = withContext(Dispatchers.IO) {
-        // 记住开跑前是否已经有 root：用来区分「这次拿到的」和「本来就有」。
-        val rootAtStart = runCatching { hasRootNow() }.getOrDefault(false)
+        // 点击后不再先跑一次 `su -c id` 探「开跑前是否已有 root」：那是点击后的第一个阻塞点
+        // （su 未授权时会一直等），而它的唯一用途是「要不要记开机成功」，这件事已经由
+        // RunModel 侧读 /proc/modules 裁决。开机成功记录现在只看模块是否真的加载。
         if (mode.steps.isEmpty()) {
             // 单步模式也要走 App 下发的 late-load 脚本（9.199）
             val singleStage = if (ManagerAudit.deploy(ctx)) ManagerAudit.SCRIPT else null
@@ -476,7 +509,7 @@ class ExtractEngine(
         val wantsCalib = backendPrefs.getBoolean("useCALIB", false)
         val wantsWacom = backendPrefs.getBoolean("useEk99491tracefs", false)
         // EK-W1 链自己从 tracefs 泄漏 KASLR，不需要外部标定。
-        val needExternalCal = (wantsCalib || famNow == "6.1") && !wantsWacom
+        val needExternalCal = (wantsCalib || famNow == "6.1") && !wantsWacom && !skipExternalCal
         if (needExternalCal && ConfigGen.cfgBytesForCurrentKernel(ctx) != null
             && (slide.isNullOrBlank() || (famNow == "6.1" && pfnBase.isNullOrBlank()))
         ) {
@@ -493,7 +526,7 @@ class ExtractEngine(
             } else {
                 log("· external calibration empty; payload derives base from trace")
             }
-        } else {
+        } else if (!skipExternalCal) {
             log("· external calibration skipped (EK-CALIB backend off; payload derives base itself)")
         }
 
@@ -524,12 +557,14 @@ class ExtractEngine(
             }
         }
         val done = last ?: Outcome(false, "CHAIN", "empty chain")
-        // 只有本轮真的拿到 uid=0（不是开机前就有 root）才记 last_ok_boot。
-        if (done.ok && !rootAtStart && bootId.isNotEmpty()) {
+        // 只有 ksud 模块真的加载了才记 last_ok_boot（uid0 本身不是证据）。
+        if (done.ok && bootId.isNotEmpty()) {
             // 9.668: 单步链的成功判据是 uid0；开机级成功记录必须与模型层一致——
             // 只有 ksud/kernelsu 模块真的出现在 /proc/modules 里才落盘，避免把
             // 「拿到 uid0 但模块没加载」记成整次开机已成功。
-            val moduleLoaded = observeKsudModule(20_000L) == ModuleObservation.LOADED
+            // 6s 足够：驻留进程里 ksud 紧接着装载；这里只用于写开机记录，
+            // RunModel.settleOnModule 之后还会等一次，原来 20s 纯属重复等待。
+            val moduleLoaded = observeKsudModule(6_000L) == ModuleObservation.LOADED
             if (moduleLoaded) {
                 // 9.384：连同这次用的管理器包名一起记，Shizuku 不在时首页也能点开它。
                 prefs.edit()
@@ -584,8 +619,9 @@ class ExtractEngine(
         }
         // 注意：判断「能不能跑」只看有没有对得上这台内核的 device.cfg（内置 profile / 本机标定 / 导入的
         // device.cfg 都算），不能只看内置列表——否则自己标定完的内核会被 ENV_UNMATCHED 挡住。
-        log("[cfg] " + ConfigGen.cfgDiagnosis(ctx))
-        val hasCfg = ConfigGen.cfgBytesForCurrentKernel(ctx) != null
+        // cfg 只算一次：下面把同一份字节传给 deploy()，不再让它自己重算一遍。
+        val cfgBytes = ConfigGen.cfgBytesForCurrentKernel(ctx)
+        val hasCfg = cfgBytes != null
         // 98260 主链选哪份字节：6.6 / 6.12（仅 profile 表内精确 release）走族内字节，
         // 其余（含 6.1、6.18、表外 6.12）回落通用 UID0；其它链固定 mode.target。
         val kernelFam = ReleaseMatrix.familyOf(env.kernel)
@@ -602,7 +638,7 @@ class ExtractEngine(
         val wantsWacom = armPrefs.getBoolean("useEk99491tracefs", false)
         val needsCfg = pickedPayload === Payloads.UID0 || pickedPayload.name == "ek98260-6.6" ||
             pickedPayload === Payloads.ADAPTIVE_612
-        log("[cfg] gate=hasCfg hasCfg=$hasCfg level=${env.match.level} allow=$allowUnmatched needsCfg=$needsCfg")
+        if (needsCfg && !hasCfg) log("[cfg] gate=hasCfg hasCfg=false allow=$allowUnmatched needsCfg=$needsCfg")
         if (!wantsWacom && needsCfg && !hasCfg && !allowUnmatched) {
             return@withContext Outcome(
                 false, "NO_CFG",
@@ -674,7 +710,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
 
         // 9.135：deploy() 曾在重构里被漏掉，导致设备上一直是旧二进制（日志看不出变化）。
         // 每次执行前都核对/推送，payload 里的 build 标记也会把版本打到日志里。
-        if (!deploy(listOf(pickedPayload))) {
+        if (!deploy(listOf(pickedPayload), cfgBytes, cfgKnown = true)) {
             log("! payload deploy failed; aborted (avoid running stale binary)")
             return@withContext Outcome(false, "DEPLOY", "payload deploy failed (see log)")
         }
@@ -738,10 +774,10 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             // 98260: child report 先到，ksud 在同一驻留进程里继续装载；这里只等模块并记诊断日志，
             // 不作为 Outcome.ok 的依据 —— 最终成功由 RunModel.settleOnModule 读 /proc/modules 裁决。
             onStageUpdate("ksud module after uid0")
-            val moduleState = observeKsudModule(20_000L)
+            val moduleState = observeKsudModule(6_000L)
             log(when (moduleState) {
                 ModuleObservation.LOADED -> "· ksud module present; resident payload left running (not killed)"
-                ModuleObservation.ABSENT -> "! uid0 marker seen but ksud module absent after 20s; payload left running (not killed)"
+                ModuleObservation.ABSENT -> "! uid0 marker seen but ksud module absent after 6s; payload left running (not killed)"
                 ModuleObservation.UNKNOWN -> "· uid0 marker seen; /proc/modules unreadable, module state unknown; payload left running (not killed)"
             })
         }
@@ -828,25 +864,44 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
     private fun isRooted(verify: List<String>): Boolean =
         verify.firstOrNull { it.startsWith("su \u2192") }?.contains("uid=0") == true
 
+    /**
+     * 5 行判定文本（id / su / manager / 模块 / getenforce）。格式被 Verdict 与测试直接依赖，
+     * 不要改前缀。
+     *
+     * 9.7xx: 原先每行各发一次 exec（最多 7 次往返），现在把四条 shell 侧读数合并成
+     * **一条** exec、用 \u0001 分隔；模块名判活与 root 通道判活各自保留（前者要 grep
+     * /proc/modules，后者必须走 execRoot）。7 → 3 次往返。
+     */
     private fun verify(): List<String> {
         val mods = one("grep '^" + koAlias() + " ' /proc/modules 2>&1")
         val rootSu = Shell.execRoot("id 2>&1")
-        val oneShot = one("cat " + ROOT_UID_FILE + " 2>/dev/null") == "0"
+        val sep = "\u0001"
+        val bundle = one(
+            "printf '%s$sep' " + "\"" + "$(cat " + ROOT_UID_FILE + " 2>/dev/null)" + "\"; " +
+                "printf '%s$sep' " + "\"" + "$(cat " + WORK_DIR + "/mgr_registered 2>/dev/null)" + "\"; " +
+                "printf '%s$sep' " + "\"" + "$(id 2>&1)" + "\"; " +
+                "printf '%s$sep' " + "\"" + "$(getenforce 2>&1)" + "\"",
+        )
+        val parts = bundle.split(sep)
+        val oneShotRaw = parts.getOrNull(0).orEmpty().trim()
+        val mgrRaw = parts.getOrNull(1).orEmpty().trim()
+        val idRaw = parts.getOrNull(2).orEmpty().trim()
+        val enfRaw = parts.getOrNull(3).orEmpty().trim()
         val su = when {
             rootSu.first == 0 && rootSu.second.contains("uid=0") -> rootSu.second.trim()
-            rootSu.first != 255 && oneShot -> "uid=0 (payload root-cmd, one-shot)"
+            rootSu.first != 255 && oneShotRaw == "0" -> "uid=0 (payload root-cmd, one-shot)"
             rootSu.first == 255 -> ""
             else -> Shell.exec("su -c id 2>&1").second.trim()
         }
-        val mgr = one("cat " + WORK_DIR + "/mgr_registered 2>/dev/null").ifEmpty { "(unregistered)" }
+        val mgr = mgrRaw.ifEmpty { "(unregistered)" }
         val ks = mods.split(" ").filter { it.isNotBlank() }.take(3).joinToString(" ").ifEmpty { "(none)" }
         val suId = shortId(su).replace("\n", " ")
         return listOf(
-            "id \u2192 " + shortId(one("id")).replace("\n", " "),
+            "id \u2192 " + shortId(idRaw).replace("\n", " "),
             "su \u2192 " + suId,
             "manager \u2192 " + mgr,
             koAlias() + " -> " + ks,
-            "getenforce \u2192 " + one("getenforce 2>&1"),
+            "getenforce \u2192 " + enfRaw,
         )
     }
 
@@ -896,10 +951,9 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         Shell.exec("rm -f " + dest)
         val pushed = Shell.pushFile(dest, bytes, executable = false)
         if (pushed.first == 0) {
-            val size = one("wc -c < " + dest + " 2>/dev/null").takeWhile { it.isDigit() }
-            val sha = one("sha256sum " + dest + " 2>/dev/null").substringBefore(' ')
-            if (size == bytes.size.toString() && sha.equals(want, ignoreCase = true)) return dest
-            log("! push verify failed on " + dest + " (size=" + size + " sha256=" + sha + ")")
+            // 9.7xx: 原先是 wc -c 与 sha256sum 两次往返，改用合并成一条的 verifyBytes。
+            if (verifyBytes(dest, bytes.size, want)) return dest
+            log("! push verify failed on " + dest)
         } else {
             log("! push failed (" + dest + "): " + pushed.second.trim())
         }
@@ -908,10 +962,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             val dir = p.substringBeforeLast('/')
             Shell.exec("mkdir -p " + dir + " 2>/dev/null; chmod 0777 " + dir + " 2>/dev/null; rm -f " + p + " 2>/dev/null")
             Shell.exec("echo " + b64 + " | base64 -d > " + p + " 2>/dev/null; echo rc=\$?")
-            val size = one("wc -c < " + p + " 2>/dev/null").takeWhile { it.isDigit() }
-            val sha = one("sha256sum " + p + " 2>/dev/null").substringBefore(' ')
-            log("\u00b7 profile via base64 -> " + p + ": size=" + size + " sha256=" + sha)
-            if (size == bytes.size.toString() && sha.equals(want, ignoreCase = true)) return p
+            if (verifyBytes(p, bytes.size, want)) return p
         }
         return null
     }
@@ -922,20 +973,16 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         Shell.exec("rm -f " + dest)
         val pushed = Shell.pushFile(dest, bytes, executable = false)
         if (pushed.first == 0) {
-            val size = one("wc -c < " + dest + " 2>/dev/null").takeWhile { it.isDigit() }
-            val sha = one("sha256sum " + dest + " 2>/dev/null").substringBefore(' ')
-            if (size == bytes.size.toString() && sha.equals(want, ignoreCase = true)) return dest
-            log("! push verify failed on " + dest + " (size=" + size + " sha256=" + sha + ")")
+            // 9.7xx: wc -c + sha256sum 两次往返合并成 verifyBytes 一次。
+            if (verifyBytes(dest, bytes.size, want)) return dest
+            log("! push verify failed on " + dest)
         } else {
             log("! push failed (" + dest + "): " + pushed.second.trim())
         }
         val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
         Shell.exec("mkdir -p " + dest.substringBeforeLast('/') + " 2>/dev/null; rm -f " + dest + " 2>/dev/null")
         Shell.exec("echo " + b64 + " | base64 -d > " + dest + " 2>/dev/null; echo rc=\$?")
-        val size = one("wc -c < " + dest + " 2>/dev/null").takeWhile { it.isDigit() }
-        val sha = one("sha256sum " + dest + " 2>/dev/null").substringBefore(' ')
-        log("\u00b7 push via base64 -> " + dest + ": size=" + size + " sha256=" + sha)
-        return if (size == bytes.size.toString() && sha.equals(want, ignoreCase = true)) dest else null
+        return if (verifyBytes(dest, bytes.size, want)) dest else null
     }
 
     private fun pushAndVerify(dest: String, finalPath: String, bytes: ByteArray, want: String): Boolean {
@@ -947,12 +994,10 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             Shell.lastExecErrorText()?.let { log("  [err] " + it.replace("\n", " ")) }
             return false
         }
-        Shell.exec("chmod 755 " + dest)
+        // 9.7xx: pushFile(executable = true) 已在服务端 chmod 493，探针 repairCommand 也 chmod 0755
+        // 并 test -x，原来那条 chmod 是第三次重复；wc -c 与 sha256sum 也合成一条（verifyBytes）。
         if (dest != finalPath) Shell.exec("mv -f " + dest + " " + finalPath + " 2>&1")
-        val size = one("wc -c < " + finalPath + " 2>/dev/null").takeWhile { it.isDigit() }
-        val sha = one("sha256sum " + finalPath + " 2>/dev/null").substringBefore(' ')
-        log("\u00b7 pushed " + finalPath + ": size=" + size + " sha256=" + sha)
-        if (size != WACOM_SIZE.toString() || !sha.equals(want, ignoreCase = true)) {
+        if (!verifyBytes(finalPath, WACOM_SIZE, want)) {
             log("! device copy differs from the pinned bytes (want " + WACOM_SIZE + " B / " + want + "); aborted before executing anything")
             return false
         }
@@ -1053,6 +1098,9 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
                     chosenSize = cand.second
                     ver = banner
                 }
+                // 9.7xx: -V 打出 ksud banner 就说明已经找到，其余候选每个还要 2 次往返
+                // （-V 还会把这个 .so 当程序跑一次），没有继续打分的必要。
+                if (score >= 1000) break
             }
             if (chosen == null) continue
             if (chosenScore <= 0) {
@@ -1153,7 +1201,8 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         val pushed = pushAssetWithFallback(alt.first, alt.second, alt.third, named)
         if (pushed == null) return null
         // keep a release-agnostic copy for older payloads and manual runs
-        pushAssetWithFallback(alt.first, alt.second, alt.third, dir + "/ko-syms.txt")
+        // 9.7xx: 同一份字节不再全量推一遍（rm + push + 两次校验 = 3 次往返），直接 cp 已校验的文件。
+        Shell.exec("cp -f " + named + " " + dir + "/ko-syms.txt 2>/dev/null")
         log("\u00b7 syms: " + alt.first + " (" + alt.second + " B) -> " + named)
         return pushed
     }
@@ -1191,24 +1240,24 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         }
         onStageUpdate("prepare chain workdir")
         var chainDir = baseDir
-        val isDir = one("ls -ld " + chainDir + " 2>/dev/null")
-        if (!isDir.startsWith("d")) {
-            Shell.exec("rm -rf " + chainDir + " 2>/dev/null")
-            Shell.exec("mkdir -p " + chainDir + " 2>/dev/null; chmod 0777 " + chainDir + " 2>/dev/null")
-            val again = one("ls -ld " + chainDir + " 2>/dev/null")
-            if (!again.startsWith("d")) {
-                log("! chain workdir is not a directory (" + again + "); switching to " + fbDir)
-                Shell.exec("mkdir -p " + fbDir + " 2>/dev/null; chmod 0777 " + fbDir + " 2>/dev/null")
-                val fbOk = one("ls -ld " + fbDir + " 2>/dev/null")
-                if (!fbOk.startsWith("d")) {
-                    log("! fallback chain workdir is not a directory (" + fbOk + ")")
-                    return@withContext Outcome(false, "WACOM_WORKDIR", "chain workdir and fallback are both unavailable", env)
-                }
-                chainDir = fbDir
+        // 9.7xx: 原来是「ls -ld 看一次 → rm -rf → mkdir → 再看一次 → 兜底再两次」最多 5 次往返，
+        // 而真正要的只是「这个目录可写」。改成一条幂等命令（存在就不动它，免得删掉上一轮
+        // 尚在驻留的 payload 工作区），失败才走兜底。
+        val dirProbe = one(
+            "mkdir -p " + chainDir + " 2>/dev/null; chmod 0777 " + chainDir + " 2>/dev/null; ls -ld " + chainDir + " 2>/dev/null",
+        )
+        if (!dirProbe.startsWith("d")) {
+            log("! chain workdir is not a directory (" + dirProbe + "); switching to " + fbDir)
+            val fbOk = one(
+                "mkdir -p " + fbDir + " 2>/dev/null; chmod 0777 " + fbDir + " 2>/dev/null; ls -ld " + fbDir + " 2>/dev/null",
+            )
+            if (!fbOk.startsWith("d")) {
+                log("! fallback chain workdir is not a directory (" + fbOk + ")")
+                return@withContext Outcome(false, "WACOM_WORKDIR", "chain workdir and fallback are both unavailable", env)
             }
+            chainDir = fbDir
         }
         val runLog = chainDir + "/run.log"
-        Shell.exec("rm -f " + runLog)
         log("\u00b7 chain workdir: " + chainDir)
         val mgr = managerPkg ?: "com.sukisu.nova"
         val prof = deployProfile(chainDir, env.kernel, mgr)
@@ -1241,14 +1290,19 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
                 val staged = one("rm -f " + Ek53361.shSingleQuote(dest + ".new") + " 2>/dev/null; cp " + qCli + " " + Ek53361.shSingleQuote(dest + ".new") +
                     " 2>&1 && chmod 0755 " + Ek53361.shSingleQuote(dest + ".new") + " 2>&1 && mv -f " + Ek53361.shSingleQuote(dest + ".new") + " " + qDest +
                     " 2>&1 && ln -sf " + Ek53361.shSingleQuote(so) + " " + qLink + " 2>&1 && ls -l " + qDest + " " +
-                    qLink + " 2>&1")
-                val ls = one("ls -l " + qDest + " " + qLink + " 2>/dev/null")
-                if (ls.isBlank()) {
-                    log("! chain: staging the manager so failed: " + staged)
-                } else {
-                    log("\u00b7 chain: so <- " + cliPath)
-                    log("\u00b7 chain: so => " + ls)
+                    qLink + " 2>&1; test -x " + qDest + " && echo STAGED_OK || echo STAGED_FAIL")
+                if (!staged.contains("STAGED_OK")) {
+                    log("! chain: staging the manager so failed; abort before running the payload: " + staged)
+                    return@withContext Outcome(
+                        false,
+                        "WACOM_STAGE",
+                        "manager ksud so could not be staged in " + chainDir + " (see log)",
+                        env,
+                    )
                 }
+                log("\u00b7 chain: so <- " + cliPath)
+                staged.lineSequence().filter { it.isNotBlank() && !it.contains("STAGED_") }
+                    .forEach { log("\u00b7 chain: so => " + it.trim()) }
                 val sedExpr = "s/(\"ksu_ksud_name\"[[:space:]]*:[[:space:]]*\")[^\"]*/\\1" + so + "/"
                 val rep = one("sed -i -E " + Ek53361.shSingleQuote(sedExpr) + " " + Ek53361.shSingleQuote(prof) + " 2>&1; " +
                     "grep -o " + Ek53361.shSingleQuote("\"ksu_ksud_name\": \"[^\"]*\"") + " " + Ek53361.shSingleQuote(prof) + " 2>/dev/null")

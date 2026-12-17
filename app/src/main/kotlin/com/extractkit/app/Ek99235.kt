@@ -54,8 +54,12 @@ internal object Ek99235 {
             ?: return Outcome(false, "EK99235_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET")
         val chain = asset(ctx, CHAIN_ASSET)
             ?: return Outcome(false, "EK99235_NO_SCRIPT", "apk 里缺少 $CHAIN_ASSET")
-        val kaslrEngine = asset(ctx, KASLR_ENGINE_ASSET)
-            ?: return Outcome(false, "EK99235_NO_KASLR", "apk 里缺少 $KASLR_ENGINE_ASSET")
+        // 9.7xx: 手动 slideHex 时脚本整段 kaslrleak 都不跑（ek99235_chain.sh 只在 SLIDE 为空时
+        // 才读 $D/EK-53361 与 kaslrleak.profile），所以引擎二进制不必加载、更不必下发。
+        val manualSlide = !slideHex.isNullOrBlank()
+        val kaslrEngine: ByteArray? = if (manualSlide) null else
+            asset(ctx, KASLR_ENGINE_ASSET)
+                ?: return Outcome(false, "EK99235_NO_KASLR", "apk 里缺少 $KASLR_ENGINE_ASSET")
 
         // 表内用随包 profile；表外必须同时有本机 kallsyms 和标定 BTF 的布局 sidecar，不再套旧默认偏移。
         val hit = Ek99235Table.forKernel(kernel)
@@ -89,11 +93,12 @@ internal object Ek99235 {
         //   2) 随包同 token 的 53361 KASLR profile；
         //   3) 本机 kallsyms 锻造 53361 kaslr profile（表内表外都先尝试）。
         // 三者都没有就快速失败：不下发、不建目录、不启动 harness，绝不落回 SLIDE=auto。
-        val manualSlide = !slideHex.isNullOrBlank()
         val ekHit = Ek53361Table.ENTRIES.firstOrNull { it.token == tok }
         val kmi0 = Ek53361Table.kmiOf(kernel)
-        val bundledKaslr: ByteArray? = if (ekHit != null) asset(ctx, Ek53361Table.assetPath(ekHit)) else null
-        val localKaslr: ByteArray? = if (bundledKaslr == null && localKs != null) {
+        // 手动 slide 时两条来源都用不上：asset 解析与 forge53361（重 CPU 的 BTF/符号锻造）整段跳过。
+        val bundledKaslr: ByteArray? =
+            if (!manualSlide && ekHit != null) asset(ctx, Ek53361Table.assetPath(ekHit)) else null
+        val localKaslr: ByteArray? = if (!manualSlide && bundledKaslr == null && localKs != null) {
             EkProfileForge.forge53361(ctx, kernel, kmi0, localKs)?.toByteArray(Charsets.UTF_8)
         } else null
         val kaslrProf: ByteArray? = bundledKaslr ?: localKaslr
@@ -122,19 +127,20 @@ internal object Ek99235 {
             return Outcome(false, "EK99235_NO_STAGE", "ksu_stage.sh 下发失败（ManagerAudit.deploy）")
         log("· ek99235: 引擎 " + harness.size + " B / profile " + prof.size + " B / 99491 stage 已下发")
 
-        val (mk, mkOut) = Shell.exec(
-            "rm -rf $DIR 2>/dev/null; mkdir -p $DIR/ksyms && chmod -R 777 $DIR; " +
-                "ls -ldn $DIR 2>&1; df -h /data 2>/dev/null | tail -n 1",
-        )
-        log("· ek99235: 预检 " + mkOut.trim().replace("\n", " | "))
-        if (mk != 0) return Outcome(false, "EK99235_NO_DIR", "mkdir $DIR failed: $mkOut")
+        // 9.7xx: 这一条只负责把目录建出来；原先顺带跑的 ls -ldn / df -h 是纯诊断，
+        // 每次点击都白搭一次往返，改成失败时再问一次。
+        val (mk, _) = Shell.exec("rm -rf $DIR 2>/dev/null; mkdir -p $DIR/ksyms && chmod -R 777 $DIR")
+        if (mk != 0) {
+            val (_, why) = Shell.exec("ls -ldn $DIR 2>&1; df -h /data 2>/dev/null | tail -n 1")
+            return Outcome(false, "EK99235_NO_DIR", "mkdir $DIR failed: " + why.trim().replace("\n", " | "))
+        }
 
         val pushes = mutableListOf(
             Triple(HARNESS, harness, true),
             Triple(PROF, prof, false),
             Triple(SCRIPT, chain, true),
-            Triple(KASLR_ENGINE, kaslrEngine, true),
         )
+        if (kaslrEngine != null) pushes.add(Triple(KASLR_ENGINE, kaslrEngine, true))
         if (kaslrProf != null) pushes.add(Triple(KASLR_PROF, kaslrProf, false))
         for ((path, bytes, exec) in pushes) {
             val (rc, out) = Shell.pushVerified(path, bytes, exec)
@@ -143,7 +149,9 @@ internal object Ek99235 {
         log("· ek99235: 已就位 $DIR")
 
         // 手动 slideHex 走 EK99235_SLIDE 环境变量；否则脚本用已就位的随包/锻造 kaslr profile 跑 kaslrleak。
-        val slideEnv = if (manualSlide) "EK99235_SLIDE=" + shellWord(slideHex) + " " else ""
+        // 内核号由 App 直接给出，省掉脚本里 uname -r 的两次 fork（脚本只在缺省时才问）。
+        val releaseEnv = "EK99235_RELEASE=" + shellWord(kernel) + " "
+        val slideEnv = if (manualSlide) releaseEnv + "EK99235_SLIDE=" + shellWord(slideHex) + " " else releaseEnv
         val session = Shell.stream(slideEnv + "EK99235_MGR=" + shellWord(managerPkg) + " sh $SCRIPT", tracked = true)
             ?: return Outcome(false, "EK99235_NO_SHELL", Shell.error() ?: "UserService 未连接")
         val queue = LinkedBlockingQueue<Any>()

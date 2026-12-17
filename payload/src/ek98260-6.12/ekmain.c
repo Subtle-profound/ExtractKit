@@ -334,7 +334,6 @@ int main(int argc, char **argv)
 {
     char wd[PATH_MAX];
     int rc;
-    int ksu_prep_ok = 1;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 0 && argv[0] && argv[0][0] == '\0')
@@ -343,29 +342,33 @@ int main(int argc, char **argv)
         return cve98260_wait(argc > 2 && !strcmp(argv[2], "shell"));
     if (argc > 1 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "selftest")))
         return ek_check();
-
-    if (!getenv("CVE_KSU_MODE")) {
-        if (ek_workdir(wd, sizeof(wd)) != 0)
-            snprintf(wd, sizeof(wd), "/data/local/tmp");
-        if (ek_prep_ksu(wd) != 0) {
-            ksu_prep_ok = 0;
-            eklog("[!] 98260: KernelSU prep failed; the chain continues and "
-                  "yields the plain uid-0 shell\n");
-        }
-    }
     if (argc > 1 && !strcmp(argv[1], "fake"))
         argc = 1;
 
+    /* 9.7xx: KernelSU 装载是 uid-0 之后的事情（失败也只记一行日志继续），
+     * 原先排在 cve98260_main 之前 —— 这意味着「点开始」之后每一次进程启动
+     * 都要先花 2~6 次 popen（pm path ×5 + ksud extract-binary）抽一个 .ko、
+     * 写 3 个文件，才轮到第一条真正的提权动作。现在顺序反过来：直接进
+     * exploit，装载只在 rc == 0 之后做；失败路径连抽都不抽。
+     * 注意子进程（wait / argv[0]=="" 的自举）都在上面提前返回，永远到不了这里。 */
     rc = cve98260_main(argc, argv);
-    if (rc == 0 && ksu_prep_ok) {
+    if (rc != 0) {
+        eklog("[-] 98260 chain rc=%d\n", rc);
+        return rc;
+    }
+    if (getenv("CVE_KSU_MODE")) {
+        /* 只有平台模式才在没有 prep 的情况下宣称 KSU ready（语义与改动前一致）。 */
         eklog("[+] ksu ready\n");
         eklog("KSU_LOADED\n");
-    } else if (rc == 0) {
-        /* prep failed: the chain only yields a plain uid0 shell, never KSU ready */
-        eklog("[-] 98260: uid0 only; KernelSU prep failed\n");
-        rc = 2;
-    } else {
-        eklog("[-] 98260 chain rc=%d\n", rc);
+        return 0;
     }
-    return rc;
+    if (ek_workdir(wd, sizeof(wd)) != 0)
+        snprintf(wd, sizeof(wd), "/data/local/tmp");
+    if (ek_prep_ksu(wd) != 0) {
+        eklog("[-] 98260: uid0 only; KernelSU prep failed\n");
+        return 2;
+    }
+    eklog("[+] ksu ready\n");
+    eklog("KSU_LOADED\n");
+    return 0;
 }

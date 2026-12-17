@@ -111,12 +111,14 @@ object Shell {
     fun connect(ctx: Context, timeoutMs: Long = 0, onProgress: ((String) -> Unit)? = null): Boolean =
         synchronized(gate) {
             val started = System.currentTimeMillis()
-            val budget = if (timeoutMs > 0) listOf(timeoutMs) else listOf(6_000L, 12_000L, 20_000L)
+            // 9.669: a bind that never calls back means "not authorized / cannot start in background".
+            // Waiting 6+12+20s only delays the same answer, so the hot path gets two shorter shots.
+            val budget = if (timeoutMs > 0) listOf(timeoutMs) else listOf(5_000L, 10_000L)
             if (!reaped) {
                 reaped = true
                 // 9.286: reap 必须严格跑在第一枪 bind 之前。否则它取 pid 快照时我们自己的
                 // :shell 可能已经在起来了，就又绕回「自己杀自己」那条路。
-                runCatching { reapStaleUserServices()?.join(3_000) }
+                runCatching { reapStaleUserServices()?.join(1_200) }
             }
             budget.forEachIndexed { i, ms ->
                 // attempt-level binder/uid dump is noise; the summary below reports all of it once
@@ -341,6 +343,11 @@ object Shell {
     var lastPushInfo: String? = null
         private set
 
+    /** 9.7xx：命中「设备上已是当前版本」时由调用方补一条来源说明（lastPushInfo 对外只读）。 */
+    internal fun recordPushInfo(info: String) {
+        lastPushInfo = info
+    }
+
     fun exec(command: String): Pair<Int, String> {
         // binder 失效（管理器重启 / 进程被收）时先原地重连一次。
         // 以前直接返回 -1，"su -c id" 会被误判成「没有 root」。
@@ -525,6 +532,9 @@ object Shell {
         lastPushInfo = (lastPushInfo ?: "") + " sha256=ok"
         return 0 to ""
     }
+
+    /** 给其它组件用的 SHA-256（十六进制小写），避免各处重复实现。 */
+    fun sha256HexOf(bytes: ByteArray): String = sha256Hex(bytes)
 
     private fun sha256Hex(bytes: ByteArray): String {
         val d = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)

@@ -37,7 +37,7 @@ class PayloadChainRegressionTest {
         assertTrue(wrapper.contains("module_live() { grep -Eq '^(kernelsu|ksu|ksud|kernelsu_lkm|kernelsu_[^ ]+|ksu_[^ ]+) ' /proc/modules 2>/dev/null; }"))
         // A module already present is enough even before kaslr, harness or manager work.
         assertTrue(wrapper.contains("if module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1\""))
-        val verdict = wrapper.substringAfter("# 唯一成功认证").substringBefore("echo \"EK99235_STAGE_TAIL_BEGIN\"")
+        val verdict = wrapper.substringAfter("# 唯一成功认证").substringBefore("echo \"<<ek99235-eof>>\"")
         assertTrue(verdict.contains("if module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules\""))
         assertTrue(verdict.contains("EK99235_RESULT=FAIL module_live=0 harness_rc=\$HRC"))
         assertFalse(verdict.contains("root_not_confirmed"))
@@ -87,7 +87,12 @@ class PayloadChainRegressionTest {
         assertTrue(patch.contains("SAFE_LIB_NAME.matches(name)"))
         assertTrue(source.contains("if (!SAFE_LIB_NAME.matches(so))"))
         assertTrue(source.contains("val qCli = Ek53361.shSingleQuote(cliPath)"))
-        assertTrue(source.contains("val fbOk = one(\"ls -ld \" + fbDir + \" 2>/dev/null\")"))
+        // 9.7xx: 工作区门从「ls -ld / rm -rf / mkdir / 再看一次」五次往返收成一条幂等命令。
+        assertTrue(source.contains("val dirProbe = one("))
+        assertTrue(source.contains("chain workdir and fallback are both unavailable"))
+        // 9.7xx: staging 从「命令链里 ls 一次 + 事后另发 ls -l 一次」改成 STAGED_OK 哨兵并可硬早退。
+        assertTrue(source.contains("&& echo STAGED_OK || echo STAGED_FAIL"))
+        assertTrue(source.contains("\"WACOM_STAGE\""))
     }
 
     @Test fun ek53361ReaderErrorCannotCountAsCleanEof() {
@@ -120,6 +125,8 @@ class PayloadChainRegressionTest {
         assertTrue(sh.contains("__ek_rc=\\\$?; echo %s=\\\$__ek_rc"))
         assertFalse(sh.contains("__ek_rc=\$?; echo %s=\$__ek_rc"))
         assertTrue(sh.contains("grep -q \" 0x\" \"\$SYMS\""))
-        assertTrue(sh.contains("grep -c \" 0x\" \"\$SYMS\""))
+        // 9.7xx: gl3 符号计数只是日志，却每次多 fork 一个 grep -c，已删；空表告警那一行保留。
+        assertFalse(sh.contains("grep -c \" 0x\" \"\$SYMS\""))
+        assertTrue(sh.contains("grep -E \"C98937_(STATUS|SLIDE)\""))
     }
 }

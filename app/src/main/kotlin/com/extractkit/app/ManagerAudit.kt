@@ -44,13 +44,36 @@ object ManagerAudit {
     const val SCRIPT = "$DIR/ksu_stage.sh"
     private const val ASSET = "stage/ksu_stage.sh"
 
-    /** 把脚本推上去（每次覆盖，脚本很小） */
+    /**
+     * 把脚本推上去。
+     *
+     * 热路径（设备上已是最新）只花 **1 次 exec**：同一条命令里建目录、读设备 sha256、
+     * 读执行位，三项都对就直接返回。不命中才走完整下发 —— pushVerified 内部已经核过
+     * 长度、sha256 与 chmod/test -x（Shell.kt），所以原先事后的 `wc -c` 与 `test -x`
+     * 两次额外往返属于纯重复，已删掉（9.272 要防的「设备上留旧脚本」由 sha256 覆盖）。
+     */
     suspend fun deploy(ctx: Context): Boolean = withContext(Dispatchers.IO) {
         val bytes = runCatching { ctx.assets.open(ASSET).use { it.readBytes() } }.getOrNull()
             ?: return@withContext false
-        Shell.exec("mkdir -p $DIR")
-        // 9.644: pushFile 现在同时校验长度与可执行位；失败时把 rc、错误文本与 lastPushInfo
-        // 一并写进日志，方便审计台直接定位是写入失败还是 chmod/exec 位没生效。
+        val want = Shell.sha256HexOf(bytes)
+        val q = StreamLifecycle.quote(SCRIPT)
+        val probe = Shell.exec(
+            "mkdir -p $DIR 2>/dev/null; " +
+                "sha256sum " + q + " 2>/dev/null; " +
+                "test -x " + q + " && echo EXOK || echo EXNO",
+        ).second
+        val got = probe.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.length > 64 && it[64] == ' ' }
+            ?.substringBefore(' ')
+            .orEmpty()
+        val execOk = probe.lineSequence().any { it.trim() == "EXOK" }
+        if (execOk && got.equals(want, ignoreCase = true)) {
+            Shell.recordPushInfo("stage=current sha256=$want")
+            return@withContext true
+        }
+        // 9.644: 失败时把 rc、错误文本与 lastPushInfo 一并写进日志，
+        // 方便审计台直接定位是写入失败还是 chmod/exec 位没生效。
         val push = Shell.pushVerified(SCRIPT, bytes, executable = true)
         if (push.first != 0) {
             android.util.Log.w("ExtractKit", "stage deploy: push failed rc=" + push.first +
@@ -58,15 +81,6 @@ object ManagerAudit {
             return@withContext false
         }
         android.util.Log.i("ExtractKit", "stage deploy: pushed " + Shell.lastPushInfo)
-        // 9.272：推上去之后必须核对设备上的字节数。曾经出现过设备上留着旧脚本
-        // （16,970 B，9.222 时代），而 App 以为下发成功，于是 payload 跑的是一份
-        // 没有「已加载就跳过」「自己 insmod」这两段的旧梯子，表现为 late-load 失败。
-        val onDev = Shell.exec("wc -c < $SCRIPT").second.trim().takeWhile { it.isDigit() }
-        val want = bytes.size.toString()
-        // 9.644: 独立再验一次 test -x，避免 push 成功但脚本不可执行仍被当成下发成功。
-        val (xRc, xOut) = Shell.exec("test -x " + StreamLifecycle.quote(SCRIPT))
-        android.util.Log.i("ExtractKit", "stage deploy: want=$want got=$onDev execRc=$xRc" +
-            (if (xRc != 0) " execOut=" + xOut.trim().take(120) else ""))
-        onDev == want && xRc == 0
+        true
     }
 }
