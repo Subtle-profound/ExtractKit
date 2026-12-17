@@ -157,4 +157,95 @@ class Ek53361ProfileSafetyTest {
         assertTrue(post.contains("EK53361_SLIDE=0x[0-9a-f]*"))
         assertTrue(post.indexOf("_slide_pick()") < post.indexOf("EK53361_BIND_SKIPPED="))
     }
+    @Test fun anEmptySlideLookupCanNeverReportItselfAsAbsent() {
+        val post = asset("payload/ek53361/ek53361_post.sh").readText()
+        val chain = asset("payload/ek53361/ek53361_chain.sh").readText()
+        // 9.73y（2026-12-18 00:21 真机）：旧 _slide_pick 只判 [ -s "$f" ] 就 return 0。
+        //   文件是目录 / 全空白 / tr 读失败时它输出空串却仍返回成功 → SLIDE 空、等待计数还是 0，
+        //   于是只在日志里留一行 EK53361_SLIDE=absent、连 WAIT 都没有，真因被彻底藏住。
+        //   现在任何通道的值都必须过 ^0x[0-9a-f]{6,} 才被采信。
+        assertTrue(post.contains("_slide_ok()"))
+        assertTrue(post.contains("0x[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*"))
+        assertTrue(post.contains("if _slide_ok \"\$EK53361_SLIDE\""))
+        // 三条通道都要留下来源，否则下次又只能靠猜。
+        assertTrue(post.contains("SLIDE_SRC=env"))
+        assertTrue(post.contains("SLIDE_SRC=file"))
+        assertTrue(post.contains("SLIDE_SRC=log"))
+        assertTrue(post.contains("src=\$SLIDE_SRC"))
+        // absent 只能出现在有等待/有现场的行之后。
+        assertTrue(post.contains("EK53361_SLIDE_DIAG env="))
+        assertTrue(post.indexOf("EK53361_SLIDE_WAIT=") < post.lastIndexOf("EK53361_SLIDE=absent"))
+        assertTrue(post.indexOf("EK53361_SLIDE_DIAG env=") > post.lastIndexOf("EK53361_SLIDE=absent"))
+        // chain 侧两个固定名文件是唯一真通道；export 已被证明到不了已 fork 的 credchild（9.74）。
+        assertTrue(chain.contains("EK53361_SLIDE_FILE=none"))
+        assertFalse(chain.contains("export EK53361_SLIDE="))
+        // loadko 的 why=unknown 以前吞掉了 ENOENT/ENOEXEC 这两个最常见的真因。
+        assertTrue(post.contains("unbound_symbol_enoent"))
+        assertTrue(post.contains("vermagic_or_crc_enoexec"))
+        assertTrue(post.contains("EK53361_LOADKO_ENOENT=1 why=symbol"))
+    }
+
+
+    @Test fun aStalePostLogFromAnEarlierRunCanNeverBeReadAsThisRun() {
+        val chain = asset("payload/ek53361/ek53361_chain.sh").readText()
+        val post = asset("payload/ek53361/ek53361_post.sh").readText()
+        // 9.74（sc-kotlin 审计）：chain 退出后 post.sh 仍可能活着，它继续用 >> "$L" 按路径追加；
+        //   再点一次 → Ek53361 先 rm -rf $D → 旧 post.sh 下一条 say 把文件重建出来 →
+        //   新链 grep 到上一轮的 EK53361_KSU_RESULT=OK → 本轮什么都没装却报成功。
+        //   现在 post.sh 开头写一行本轮身份，chain 认不到就不许下结论。
+        assertTrue(post.contains("EK53361_POST_START ts="))
+        assertTrue(post.indexOf("say() {") < post.indexOf("EK53361_POST_START ts="))
+        assertTrue(chain.contains("EK53361_POSTLOG_STALE=1"))
+        assertTrue(chain.contains("EK53361_RESULT=R13 ok=0 why=postlog_not_from_this_run"))
+        assertTrue(chain.indexOf("EK53361_POSTLOG_STALE=1") < chain.indexOf("KRES=$(grep -h 'EK53361_KSU_RESULT='"))
+        // 两个 fallback 日志名（$D 不可写时 post.sh 会退到它们）也必须开跑前清掉。
+        assertTrue(chain.contains("/data/local/tmp/ek53361_post.log"))
+        assertTrue(chain.contains("/data/local/tmp/ek53361_post.pid.log"))
+        // 轮询本身也要先认身份，否则 30 s stall 计数会被旧文件的白写掩盖。
+        assertTrue(chain.contains("grep -q 'EK53361_POST_START ts=' \"\$D/post.log\""))
+    }
+
+    @Test fun slideLookupDoesNotDependOnTrCharacterClasses() {
+        val post = asset("payload/ek53361/ek53361_post.sh").readText()
+        // 真机上 toybox tr 对 [:space:] 的处理不一致：不认就静默输出空串，
+        //   旧 _slide_pick 于是「文件非空却读到空值」，正是 2026-12-18 00:21 那轮的形态。
+        assertFalse(post.contains("tr -d \"[:space:]\""))
+        assertTrue(post.contains("awk 'NR==1{print $1}'"))
+        assertFalse(post.contains("tr -d '[:space:]'"))
+    }
+
+    @Test fun aReadFailureIsReportedAsUnreadableInsteadOfAbsent() {
+        val post = asset("payload/ek53361/ek53361_post.sh").readText()
+        val chain = asset("payload/ek53361/ek53361_chain.sh").readText()
+        // 9.74a（sc-slide 定案）：chain 以 uid2000 + umask 077 写 slide ⇒ 0600 shell 属主；
+        //   post.sh 的 uid0 子进程 cap_bset 没铺满 CAP_DAC_OVERRIDE(bit1，日志里 CapEff=…ff88)，
+        //   DAC 照常生效 ⇒ open EACCES。旧 _slide_pick 只判 [ -s ] 就把「读失败」当成功。
+        //   现在「存在但读不出」必须单独浮出来，否则事后只能看到一句 absent。
+        assertTrue(post.contains("_slide_unread"))
+        assertTrue(post.contains("EK53361_SLIDE_UNREADABLE="))
+        assertTrue(post.indexOf("EK53361_SLIDE=absent") < post.indexOf("EK53361_SLIDE_UNREADABLE="))
+        assertTrue(post.contains("EK53361_SLIDE_ID uid="))
+        assertTrue(post.contains("openrc="))
+        // 写者自己回读一次：不用等 post 侧塌成 absent 才知道写坏了。
+        assertTrue(chain.contains("EK53361_SLIDE_READBACK="))
+        assertTrue(chain.contains("chmod 0644 \"\$D/capwrite.log\""))
+        assertTrue(chain.contains("\"\$D/safegate.log\" 2>/dev/null"))
+    }
+
+    @Test fun bindSkipAndLateloadNeverSwallowTheRealReason() {
+        val post = asset("payload/ek53361/ek53361_post.sh").readText()
+        // BIND_SKIPPED 不设 FAIL_WHY 时，最终只剩 LOADKO_WHY=unknown —— 2026-12-18 00:21 那轮正是如此。
+        assertTrue(post.contains("BIND_WHY=bindko_"))
+        assertTrue(post.contains("EK53361_LOADKO_WHY=\${FAIL_WHY:-\${BIND_WHY:-unknown}}"))
+        // ksud late-load 会 daemonize，父进程 _exit(0)：那个 rc 与装载无关，不能当成功证据。
+        assertTrue(post.contains("rc0_module_absent"))
+        assertTrue(post.indexOf("if module_live; then LATELOAD=ok") < post.indexOf("LATELOAD=rc0_module_absent"))
+    }
+
+    @Test fun bindSkipSaysWhichInputIsMissing() {
+        val post = asset("payload/ek53361/ek53361_post.sh").readText()
+        // slide 缺 与 ksyms 缺 是两条不同故障，混成一句 no-slide-or-ksyms 会把人引去改错地方。
+        assertTrue(post.contains("why=\${_bindwhy}"))
+        assertTrue(post.indexOf("_bindwhy=slide_missing") < post.indexOf("EK53361_BIND_SKIPPED="))
+    }
 }

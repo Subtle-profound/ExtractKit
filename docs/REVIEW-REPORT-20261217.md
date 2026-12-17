@@ -651,3 +651,63 @@ EK53361_RESULT=R6 ok=0 why=ksud_not_loaded
 ### 16.7 回滚
 
 `git revert <本节提交>`。回滚后：slide 又回到「credchild 交 report 之后才写」，post.sh 的 bindko 会再次以 `no-slide-or-ksyms` 跳过，`loadko` 回 `ENOENT`（本条链路在 `extract-20261217-235903.log` 的失败原样复现）。整轮审查回到基线仍是 `git reset --hard a2da207`。
+
+## 17. 2026-12-18 00:21 真机复跑：`SLIDE=absent` 的真实成因（权限被 DAC 挡掉，不是 slide 没写）
+
+### 17.1 现场事实
+
+`extract-20261218-002157.log`（191 行，boot `6c35744c`，manager `me.weishu.kernelsu`，内核 `6.6.118-android15-8-g554929766a0d-abogki544555896-4k`）关键面：
+
+| 阶段 | 读数 |
+| --- | --- |
+| 部署 | 引擎 675,208 / profile 573 / chain 22,169 / post 395,219 / ksyms 9,377 / full `.ksg` 1,019,044 / ksud 5,586,608 —— 与 `cf5cb74` 模板化后的字节数逐个吻合 |
+| safegate | run=1 一次过，`SAFEGATE_RC=0` |
+| credleak | `F=0xffffff8900000000 cands=1078 child=10842 cred=0xffffff881ef42180 token=10841` |
+| capwrite | `before=1 after=2` |
+| slide | chain 打 `EK53361_SLIDE_FILE=/data/local/tmp/ek53361/slide 0x1ea1200000`，且早于 `EK53361_GO_MARKER=`；目录里 `slide` 是 **13 B、`-rw-------` shell 属主** |
+| credchild | `EK53361_CHILD_REPORT_UID=0 mode=600 size=143` + `unreadable_root_owned`；chroot 探针 `CapPrm=CapEff=CapBnd=00000000ffffff88` |
+| post | `EK53361_SLIDE=absent` → `BIND_SKIPPED=1 no-slide-or-ksyms` → `PATCHKO ok 0x1ae20` → `[loadko] rc=-1 err=No such file or directory (os error 2)` → `PROBE_MODULE=0` → `LOADKO_WHY=unknown` → chain `R6 why=ksud_not_loaded` |
+
+### 17.2 根因：一层权限，串起三条日志假象
+
+`_slide_pick` 只要「文件非空」就 `return 0`（`[ -s ]` 只做 stat，不看能不能 open），而真正读内容的那一步（`tr -d "[:space:]"`）在打不开时静默输出空串 —— 于是「读到空值」被当成「读到值」，后面 `break` 又发生在 `_sw++` 之前，连 `EK53361_SLIDE_WAIT=` 都不打，最终只剩一句 `absent`。
+
+为什么打不开：`slide` 由 chain（uid 2000）以 `umask 077` 落盘 = `0600` shell 属主；post.sh 里那个 uid0 子进程的 `CapEff` 是 `00000000ffffff88` —— 低位 `0x88` = `CAP_SETPCAP|CAP_FOWNER`，**没有 `CAP_DAC_OVERRIDE`（bit1，0x2）**，所以 uid 是 0，DAC 仍然生效，open 直接 EACCES。而人用 `adb shell` / `su` 去看时带 `CAP_DAC_OVERRIDE` 且是 `u:r:su:s0`，看到的是一切正常 —— 这就是上一轮「凭 ls 一切正常却读不到」的来源。
+
+顺带纠正一条流传的解释：「toybox `tr` 不认 `[:space:]` 所以输出空」。不认只会把 `[ : s p a c e ]` 当字面集合删掉，12 位 hex 里的 `0/9/a-f` 必然幸存 —— 只会得到**错值**，得不到**空值**。要得到空值，`tr` 必须**报错退出**；现在这条路已经被 `awk 'NR==1{print $1}'` + `IFS= read` 内建兜底替掉，不再依赖 `tr`。
+
+### 17.3 改动（四条独立缺陷，逐条都对应一段可自证的日志）
+
+| # | 位置 | 改动 | 为什么 |
+| --- | --- | --- | --- |
+| 1 | `ek53361_chain.sh` slide 发布块 | 值先过 `0x[0-9a-f]{6,}` 形状校验；`$D/slide` 与 `/data/local/tmp/ek53361_slide` 都 `chmod 0644`；写完立刻 `cat` 回读，打 `EK53361_SLIDE_READBACK=ok/fail`；`capwrite.log`/`safegate.log` 也 `chmod 0644`；删掉无效的 `export EK53361_SLIDE`（引擎早于该行 fork，env 到不了 credchild） | 权限是根因，写者自己放开读权限最省事；回读把「写坏了」当场暴露，不必等 post 塌成 absent；第三条取值通道要读这两个日志，它们同样是 0600 |
+| 2 | 同上 `_slide_pick` | 逐文件区分「不存在 / 存在但为空或打不开」，读不出记进 `_slide_unread`；absent 时补 `EK53361_SLIDE_UNREADABLE=` 与 `EK53361_SLIDE_ID uid=… caps=… openrc=…` | 一句 `absent` 无法区分「没写」和「读不到」，这次就是被它带偏一轮 |
+| 3 | 同上 `EK53361_BIND_SKIPPED` | 追加 `why=slide_missing / ksyms_missing` 与 `slide=`、`syms=` 现值 | slide 缺和 ksyms 缺是两条不同故障，混成一句会把人引去改错地方 |
+| 4 | 同上 `EK53361_LOADKO_WHY` | 兜底由只认 `FAIL_WHY` 改为按 `FAIL_WHY` → `BIND_WHY` → `unknown` 依次回落；bind 跳过/半绑时置 `BIND_WHY=bindko_slide_missing / bindko_ksyms_missing / bindko_partial_missing_syms` | 本轮 `LOADKO_WHY=unknown` 白丢一条链路证据 |
+| 5 | 同上 late-load 判定 | `EK53361_LATELOAD_RC=0` 不再直接判 `LATELOAD=ok`，要 `module_live` 才 ok，否则 `rc0_module_absent` | ksud `late-load` 会 daemonize（父进程 fork 后 `_exit(0)`，真正装载在孙进程），那个 rc 与装载无关 |
+| 6 | `ek53361_chain.sh` 清场与轮询 | 清 `ksu.done`/`post.log`/`ek53361_post*.log`/`postexec_*.txt`；post.log 轮询先认 `EK53361_POST_START ts=`；认不到 → `EK53361_POSTLOG_STALE=1` + `R13 why=postlog_not_from_this_run`；stall 上限 300→900 tick | 上一轮的 post.sh 可能仍在写日志，会把旧结果当成这一轮的 |
+| 7 | `ek53361_post.sh` 开头 | `say()` 之后立刻 `EK53361_POST_START ts=… pid=…` | 给 chain 一个「这行是本轮的」判据 |
+| 8 | 同上 loadko 错误归类 | `os error 2` 时文件在 → `unbound_symbol_enoent` 且打 `EK53361_LOADKO_ENOENT=1 why=symbol`；`os error 8` → `vermagic_or_crc_enoexec` | 只写 `ENOENT` 时无法区分「符号没绑」和「ko 文件不在」 |
+
+### 17.4 为什么这轮不是「又改出新 bug」
+
+上一轮（`cf5cb74`）把 slide 的**写入时机**提前了，但**没有解决可读性**：写进去的是 0600 文件，读到它的进程没有 `CAP_DAC_OVERRIDE`。所以链路的形状一直是「slide 打印了值 → post 里 absent」，两次真机日志的差别只是第一次连 `SLIDE_FILE` 都没有（更早的版本），第二次有了却没读出来。这一轮补的是权限与判据，不是重写流程。
+
+### 17.5 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `sh -n` / `dash -n` | `ek53361_chain.sh`、`ek53361_post.sh` 全 EXIT=0 |
+| dash 行为（1.3b 段，7 场景） | 正常文件 → `src=file`；空文件/空白/不存在/目录冒充 → `WAIT=24` + `absent` + `SLIDE_DIAG` + `SLIDE_ID/UNREADABLE`（旧形态「absent 且无 WAIT」不可复现）；只有 `capwrite.log` → `src=log`；env 注入 → `src=env` |
+| 单测 + release | `testDebugUnitTest --rerun-tasks assembleRelease` **BUILD SUCCESSFUL in 1m 17s**（128 tasks）；98 个 XML / **461 tests / 0 failures / 0 errors / 14 skipped**；0 条 Kotlin `w:`；仅 2 条 R8 async parsing 工具链诊断（`_slide5-test.log`） |
+| 资产清单 | 两份 `SHA256SUMS.txt` 各 158 条、逐字节相同、逐条校验 0 不一致（chain → `1a4cd7fb109c…`，post → `ef8caaa9af27…`） |
+
+### 17.6 未验证
+
+1. **权限这条是强推断，不是真机实证**：`CapEff=00000000ffffff88` 是本次日志原值，缺 bit1 可直接读出；但「EACCES 就是那次 open 的返回值」要等下一轮真机的 `EK53361_SLIDE_ID … openrc=` 才能坐实。该行已埋好，一条日志即可定案。
+2. **slide 到位后 `finit_module` 是否就过**仍未知：`bindko` 的前提是 slide 正确且 ksyms 覆盖全部 UND；跨补丁级 ko（管理器内嵌 `6.6.127-g46a034eca005` vs 内核 `6.6.118-g554929766a0d`）与 `__versions` CRC 是两条独立风险。
+3. `sc-postpath` 报告的其余项（`patchko` 无复核 gate、`LOADKO_RC` 两套口径、`FAIL_WHY` 置位会连带跳过 late-load、`PROBE_PARAMS` 注释与内核事实相反）**本轮未改** —— 只影响失败时的可读性，不影响成功路径。
+
+### 17.7 回滚
+
+`git revert <本节提交>`。回滚后 `_slide_pick` 又会把读失败当成功，真机将回到「`SLIDE=absent` 且无 `WAIT`」的形态。整轮审查回到基线仍是 `git reset --hard a2da207`。

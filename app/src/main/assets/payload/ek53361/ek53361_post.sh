@@ -33,6 +33,10 @@ ALLOW_SHELL=1
 STATUS=1
 FAIL_WHY=""
 say() { echo "$@"; echo "$@" >> "$L" 2>/dev/null; }
+# 9.74（2026-12-18 sc-kotlin 审计）：本轮身份。chain.sh 只认带这一行的 post.log，
+#   否则上一轮没退干净的 post.sh（它继续用 >> "$L" 按路径追加）可以把旧行写回新目录，
+#   新链再去 grep EK53361_KSU_RESULT=OK —— 本轮什么都没装也会报成功。
+say "EK53361_POST_START ts=$(date +%s 2>/dev/null) pid=$$"
 # 9.512：只写 stderr 与日志文件。凡是在 $( ) 里被调用的函数内部，只能用这个，
 #   否则进度行会混进变量、把「返回值」污染成多行字符串。
 logf() { echo "$@" >&2; echo "$@" >> "$L" 2>/dev/null; }
@@ -296,24 +300,66 @@ fi
 #   要等 credchild 交 report 之后才写 $D/slide —— 进到这里时 slide 还没落盘，bindko 被
 #   "no-slide-or-ksyms" 跳过，未绑定的 UND 符号让 finit_module 回 ENOENT（loadko rc=-1）。
 #   现在等最多 6 s（chain.sh 已改成 go marker 之前落盘），仍没有就自己从引擎日志里捞。
-SLIDE=""
+# ---- 1.3b) slide 取值：三条通道，逐条校验（9.73y，2026-12-18 00:21 真机）----
+#   真机现象：chain 已打印 EK53361_SLIDE_FILE=... 0x…，post 里仍是 EK53361_SLIDE=absent，且没有 WAIT 行。
+#   原因在旧 _slide_pick：它只判 [ -s "$f" ] 就 return 0，tr 读失败（目录、无权限、内容全空白、
+#   tr 自身不可执行）时输出为空但状态仍是成功 → 拿到空值、_sw 仍为 0，于是「absent 且无 WAIT」。
+#   现在只接受 ^0x[0-9a-f]{6,} 的值：env（chain 侧 export，实测到不了已 fork 的子进程）> 文件 > 引擎日志，
+#   空值一律继续等，并把三条通道各自的现场摊到 SLIDE_DIAG。
+_slide_ok() {
+  case "$1" in
+    0x[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) return 0 ;;
+  esac
+  return 1
+}
+_slide_unread=""
 _slide_pick() {
   for f in "$D/slide" "/data/local/tmp/ek53361_slide" "/data/local/tmp/cve53361_slide"; do
-    if [ -s "$f" ]; then tr -d "[:space:]" < "$f"; return 0; fi
+    if [ ! -s "$f" ]; then
+      # 9.74a: [ -s ] 只是 stat 判定，和「能不能 open」是两件事。文件存在却读不出（典型：写者是
+      #   uid 2000、umask 077 落 0600，读的一方是 uid0 但 cap_bset 没铺满）、或内容全空白，
+      #   都先记下来，别最后被压成一句 absent —— 那样事后完全无从区分是哪层坏了。
+      [ -e "$f" ] && _slide_unread="${_slide_unread}${f}(empty_or_unstat:size=$(wc -c < "$f" 2>/dev/null));"
+      continue
+    fi
+    # 不用 tr/[:space:]：设备上的 toybox tr 对 POSIX 字符类支持不一致，一旦不认就静默输出空串，
+    # 正是 9.73y 那行「文件非空却读到空值」的来源。awk 取第一行第一个字段，不依赖字符类。
+    _v=$(awk 'NR==1{print $1}' "$f" 2>/dev/null)
+    if _slide_ok "$_v"; then printf "%s\n" "$_v"; return 0; fi
+    IFS= read -r _v < "$f" 2>/dev/null || _v=""
+    if _slide_ok "$_v"; then printf "%s\n" "$_v"; return 0; fi
+    _slide_unread="${_slide_unread}${f}(unreadable:mode=$(ls -l "$f" 2>/dev/null | cut -c1-10));"
   done
   return 1
 }
+SLIDE=""
+SLIDE_SRC=none
 _sw=0
-while : ; do
-  if SLIDE=$(_slide_pick); then break; fi
-  SLIDE=$(grep -h -o "EK53361_SLIDE=0x[0-9a-f]*" "$D/capwrite.log" "$D/safegate.log" 2>/dev/null | tail -n 1 | sed "s/.*=//")
-  [ -n "$SLIDE" ] && break
+if _slide_ok "$EK53361_SLIDE"; then
+  SLIDE=$EK53361_SLIDE; SLIDE_SRC=env
+elif SLIDE=$(_slide_pick); then
+  SLIDE_SRC=file
+fi
+while [ -z "$SLIDE" ]; do
+  _c=$(grep -h -o "EK53361_SLIDE=0x[0-9a-f]*" "$D/capwrite.log" "$D/safegate.log" 2>/dev/null | tail -n 1 | sed "s/.*=//")
+  if _slide_ok "$_c"; then SLIDE=$_c; SLIDE_SRC=log; break; fi
   _sw=$((_sw+1))
   [ "$_sw" -ge 24 ] && break
   sleep 0.25
+  if SLIDE=$(_slide_pick); then SLIDE_SRC=file; break; fi
 done
 [ "$_sw" -gt 0 ] && say "EK53361_SLIDE_WAIT=$_sw"
-case "$SLIDE" in 0x*) ;; "") say "EK53361_SLIDE=absent" ;; *) SLIDE="0x$SLIDE" ;; esac
+if [ -n "$SLIDE" ]; then
+  say "EK53361_SLIDE=$SLIDE src=$SLIDE_SRC"
+else
+  say "EK53361_SLIDE=absent"
+  say "EK53361_SLIDE_DIAG env=${EK53361_SLIDE:-none} file=$(ls -l "$D/slide" 2>&1 | tr -s " ") dir=$(ls -ld "$D" 2>&1 | tr -s " ")"
+  [ -n "$_slide_unread" ] && say "EK53361_SLIDE_UNREADABLE=$_slide_unread"
+  # 9.74b: absent 的两种成因（EACCES vs 内容坏了）用一条就能分开 —— 前者 openrc 非 0、
+  #   且 CapEff 缺 CAP_DAC_OVERRIDE(0x2)；后者 openrc=0 但 hex=0。
+  _sopen=$({ : < "$D/slide"; } 2>/dev/null; echo $?)
+  say "EK53361_SLIDE_ID uid=$(id -u 2>&1) caps=$(grep -i '^CapEff' /proc/self/status 2>/dev/null | tr -s ' \t' ' ') enforce=$(getenforce 2>/dev/null) openrc=$_sopen hex=$(od -An -tx1 -N8 "$D/slide" 2>/dev/null | tr -s ' ')"
+fi
 # 9.494: 全量 kallsyms。App 会推 `full-<token>.ksyms.gz`（整个 /proc/kallsyms 量级，
 #   4 MB~9 MB 压缩后 1 MB~2 MB）；先就地解压，再把 `*.ksyms` 全部合并成一张交给 bindko
 #   （bindko 只读一个文件，且 or_insert 先到先得 → 精简表在前、全量表在后补缺）。
@@ -399,7 +445,14 @@ if [ -n "$SLIDE" ] && [ -n "$KS" ] && [ -f "$KS" ] && [ -f "$KO" ]; then
     say "EK53361_BIND_FAILED=1 bindko 没产出，回退原始模块；内核会报 Unknown symbol/ENOENT"
   fi
 else
-  say "EK53361_BIND_SKIPPED=1 no-slide-or-ksyms"
+  # 9.74c: slide 缺 / ksyms 缺 是两条完全不同的故障，混成一句会让人回去改错地方。
+  _bindwhy=slide_missing
+  [ -n "${SLIDE}" ] && _bindwhy=ksyms_missing
+  # 9.74d: 这里必须留痕。bindko 被跳过（或只绑了一半）时 ko 里仍是 SHN_UNDEF，
+  #   内核 finit_module 会回 -ENOENT，最终 LOADKO_WHY 若只写 unknown 就白丢一条链路证据。
+  BIND_WHY=bindko_${_bindwhy}
+  [ "${BIND_PARTIAL:-0}" = "1" ] && BIND_WHY=bindko_partial_missing_syms
+  say "EK53361_BIND_SKIPPED=1 no-slide-or-ksyms why=${_bindwhy} slide=${SLIDE:-none} syms=${SYMS:-none}"
 fi
 
 # ---- 1.5) 上游 145-151：patchko 不 gating，失败就走旧的 permissive 兜底行为 ----
@@ -5239,6 +5292,20 @@ else
           fi
         fi
         ;;
+      # 9.73y：errno 归类以前只认 129，ENOENT/ENOEXEC 全落进 why=unknown（2026-12-18 00:21 真机）。
+      #   ENOENT 只有在 ko 真不存在时才算文件问题；文件在则一定是未绑定符号（bindko 被跳过/缺表）。
+      *"os error 2"*|*ENOENT*)
+        if [ "$MOD_OK" -ne 1 ] && [ -z "$FAIL_WHY" ]; then
+          if [ -f "$KO" ]; then FAIL_WHY=unbound_symbol_enoent; say "EK53361_LOADKO_ENOENT=1 why=symbol"
+          else FAIL_WHY=ko_file_missing; say "EK53361_LOADKO_ENOENT=1 why=file"; fi
+        fi
+        ;;
+      *"os error 8"*|*ENOEXEC*)
+        if [ "$MOD_OK" -ne 1 ] && [ -z "$FAIL_WHY" ]; then
+          FAIL_WHY=vermagic_or_crc_enoexec
+          say "EK53361_LOADKO_ENOEXEC=1"
+        fi
+        ;;
     esac
   fi
   # 3) 管理器自己的 capsule：只在“不是签名硬拦”时才试 —— late-load 内部同样走 init_module，
@@ -5286,7 +5353,7 @@ else
 fi
 say "EK53361_PROBE_DYNFILE=$(ls -l /data/adb/ksu/.dynamic_managers 2>&1 | tr -s ' ' | head -n 1)"
 say "EK53361_PROBE_KSQ=$(ls -ldZ /data/adb/ksud 2>&1 | tr -s ' ')"
-echo "EK53361_PROBE_SU=$(/data/adb/ksu/bin/su -c 'id -u' 2>&1 | head -n 1)" >> "$L" 2>/dev/null
+say "EK53361_PROBE_SU=$(/data/adb/ksu/bin/su -c 'id -u' 2>&1 | head -n 1)"
 
 # ---- 2.1) 9.66x：这里原本是 mgrreg 证书写盘之后的 ksud manager add 兜底 ----
 #   注册改成管理器自己的 late-load 之后，这段 CLI 已经没有前置数据（REG_CS/REG_HASH 不再产生），
@@ -5294,7 +5361,7 @@ echo "EK53361_PROBE_SU=$(/data/adb/ksu/bin/su -c 'id -u' 2>&1 | head -n 1)" >> "
 
 if [ "$MOD_OK" -ne 1 ]; then
   say "EK53361_LOADKO_FAILED=1"
-  say "EK53361_LOADKO_WHY=${FAIL_WHY:-unknown}"
+  say "EK53361_LOADKO_WHY=${FAIL_WHY:-${BIND_WHY:-unknown}}"
   say "EK53361_LOADKO_HINT=sig_enforce=$SIG_ENF mode=$SIG_MODE state=$SIGN_STATE lockdown=$LOCKDOWN modules_disabled=$MODS_DIS module_blacklist=$MBL：装载前置判定已确定这颗内核的模块签名策略。state=force/0444 或 lockdown 时任何未签名 ko（含管理器自己的 capsule）都会被内核拒，只能 1) 用内核私钥重签 ko（bindko/patchko 之后签，签完勿再改字节）2) 刷内置 KSU 的内核 3) 只用 uid0 不提模块。state=allow/toggleable 仍失败则按 LOADKO_OUT 的 errno 判：ENOENT=符号未绑定、ENOEXEC=vermagic/CRC 不符。"
   finish
 fi
@@ -5363,7 +5430,11 @@ if [ "$SETUP_OK" -eq 1 ] && [ -n "$MGR" ]; then
     OUT=$(/system/bin/timeout 60 "$SU" -c "export LD_LIBRARY_PATH='$LDP'; $KSUD late-load --kmi '$KSU_KMI' --package-name '$MGR'$LL_ALLOW; echo EK53361_LATELOAD_RC=\$?" 2>&1)
     printf '%s\n' "$OUT" | tail -10 | sed 's/^/[lateload] /' >> "$L" 2>/dev/null
     case "$OUT" in
-      *"EK53361_LATELOAD_RC=0"*) LATELOAD=ok; break ;;
+      # 9.74e: late-load 是 daemonize 的（父进程 fork 后 _exit(0)，真正装载在孙进程里），
+      #   所以 rc=0 只代表「命令起来了」，不含任何装载信息。这里必须再问一次 /proc/modules。
+      *"EK53361_LATELOAD_RC=0"*)
+        if module_live; then LATELOAD=ok; else LATELOAD=rc0_module_absent; fi
+        break ;;
       *) LATELOAD=fail ;;
     esac
   done
@@ -5438,12 +5509,12 @@ case "$MGR" in
         printf '%s\n' "$DYN_OUT" | tail -n 5 | sed 's/^/[dynsetuid] /' >> "$L" 2>/dev/null
       else
         DYNREG=setuid_accepted
-        DYN_BEFORE=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d '[:space:]')
+        DYN_BEFORE=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d ' \t')
         case "$DYN_BEFORE" in ''|*[!0-9]*) DYN_BEFORE=0 ;; esac
         DYN_AFTER=$DYN_BEFORE
         DYN_I=0
         while [ "$DYN_I" -lt 6 ]; do
-          DYN_AFTER=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d '[:space:]')
+          DYN_AFTER=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d ' \t')
           case "$DYN_AFTER" in ''|*[!0-9]*) DYN_AFTER=0 ;; esac
           if [ "$DYN_AFTER" -gt "$DYN_BEFORE" ]; then DYN_EVIDENCE=dmesg_new_line; DYNREG=registered; break; fi
           DYN_I=$((DYN_I+1))

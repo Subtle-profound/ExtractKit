@@ -108,7 +108,11 @@ if [ -f "$D/post.sh" ]; then
   chmod 755 "$D/post.sh" 2>/dev/null
   chmod 0777 "$D" 2>/dev/null   # 9.463: post.sh runs as uid0 without CAP_DAC_OVERRIDE; $D must be world-writable
   export EK53361_POST="$D/post.sh"
-  rm -f "$D/ksu.done" "$D/post.log" /data/local/tmp/postexec_*.txt 2>/dev/null
+  # 9.74（sc-kotlin 审计）：fallback 日志也必须清 —— post.sh 在 $D 不可写时会把日志落到
+  #   /data/local/tmp/ek53361_post.log(.pid.log)，这两个名字全树没人删，上一轮的 OK 行会留着。
+  rm -f "$D/ksu.done" "$D/post.log" /data/local/tmp/ek53361_post.log \
+        /data/local/tmp/ek53361_post.pid.log /data/local/tmp/postexec_*.txt 2>/dev/null
+  TS0=$(date +%s 2>/dev/null)
   echo "EK53361_POST=$EK53361_POST"
 fi
 ENF=$(cat /sys/fs/selinux/enforce 2>/dev/null)
@@ -222,8 +226,27 @@ if [ -z "$SL" ]; then
     if [ -s "$f" ]; then SL=$(tr -d '[:space:]' < "$f"); break; fi
   done
 fi
+# 9.73y（2026-12-18 00:21 App 日志）：上一轮已经出现过「SLIDE_FILE 打印了值，post 里仍是 absent」——
+#   post 的 _slide_pick 只判 [ -s ]，tr 读失败（或内容全空白）也算成功返回，于是拿到空值、连 WAIT 行都没有。
+#   这里先校验再落盘，并同时写两个位置 + 导出 env，post 侧三条通道任取其一。
+# 9.74f: 两个日志是 post 侧第三条取值通道（grep EK53361_SLIDE=0x…），它们是 uid2000 + umask 077
+#   落出来的 0600。post 的 uid0 子进程 cap_bset 没铺满 CAP_DAC_OVERRIDE，DAC 照常生效 ⇒ 打不开。
+#   这里一并放开读权限，三条通道才真的都在。
+chmod 0644 "$D/capwrite.log" "$D/safegate.log" 2>/dev/null
+case "$SL" in
+  0x[0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) : ;;
+  *) SL="" ;;
+esac
 if [ -n "$SL" ]; then
-  printf '%s\n' "$SL" > "$D/slide"
+  printf '%s\n' "$SL" > "$D/slide" 2>/dev/null
+  chmod 0644 "$D/slide" 2>/dev/null
+  printf '%s\n' "$SL" > /data/local/tmp/ek53361_slide 2>/dev/null
+  chmod 0644 /data/local/tmp/ek53361_slide 2>/dev/null
+  # 9.74：这里 export 没用 —— 引擎在 :141/:201 就 fork 完了，之后新增的 env 到不了 credchild。
+  #   真正生效的是上面两个文件（$D/slide 与 /data/local/tmp/ek53361_slide）；post 侧仍读 env 只当先手。
+  # 9.74g: 写者身份已知（uid2000），写完立刻自己回读一次；对不上就当场报，别等 post 侧塌成 absent。
+  _rb=$(cat "$D/slide" 2>/dev/null)
+  [ "$_rb" = "$SL" ] && echo "EK53361_SLIDE_READBACK=ok" || echo "EK53361_SLIDE_READBACK=fail (wrote $SL read back ${_rb:-none})"
   echo "EK53361_SLIDE_FILE=$D/slide $SL"
 else
   echo "EK53361_SLIDE_FILE=none"
@@ -323,7 +346,12 @@ if [ -s "$CHF" ]; then
     # slide 已在 go marker 之前落盘（见上面 9.73x）。这里只在缺失时补一次，绝不覆盖已有值。
     if [ ! -s "$D/slide" ]; then
       SL=$(grep -h -o 'EK53361_SLIDE=0x[0-9a-f]*' "$D/safegate.log" "$D/capwrite.log" 2>/dev/null | tail -n 1 | sed 's/.*=//')
-      if [ -n "$SL" ]; then printf '%s\n' "$SL" > "$D/slide"; echo "EK53361_SLIDE_FILE=$D/slide late $SL"; else echo "EK53361_SLIDE_FILE=none"; fi
+      if [ -n "$SL" ]; then
+        printf '%s\n' "$SL" > "$D/slide" 2>/dev/null
+        chmod 0644 "$D/slide" 2>/dev/null
+        chmod 0644 "$D/capwrite.log" "$D/safegate.log" 2>/dev/null
+        echo "EK53361_SLIDE_FILE=$D/slide late $SL"
+      else echo "EK53361_SLIDE_FILE=none"; fi
     fi
 echo "EK53361_STAGE=ksud"
     k=0
@@ -336,7 +364,7 @@ echo "EK53361_STAGE=ksud"
       # 9.73x：post.log 是 post.sh（uid0）写的，落 ksu.done 之前一直是 0600 —— 直接重定向
       #   会让 shell 打一串 "can't open …: Permission denied"（2026-12-17 23:59 真机日志里 24 行）。
       #   用 -r 先判可读，读不到就当本轮还没产出。
-      if [ -r "$D/post.log" ]; then
+      if [ -r "$D/post.log" ] && grep -q 'EK53361_POST_START ts=' "$D/post.log" 2>/dev/null; then
         grep -q 'EK53361_KSU_RESULT=' "$D/post.log" 2>/dev/null && break
         sz=$(wc -c < "$D/post.log" 2>/dev/null)
       else
@@ -349,7 +377,7 @@ echo "EK53361_STAGE=ksud"
         stall=0
         last=$sz
       fi
-      if [ "$stall" -ge 300 ]; then
+      if [ "$stall" -ge 900 ]; then   # 9.74: 90 s；post.sh 的 late-load 单步就有 60 s，30 s 会误杀慢但正常的一轮
         echo "EK53361_POSTLOG_STALL_STOP=$stall ticks size=$sz"
         break
       fi
@@ -393,6 +421,12 @@ echo "EK53361_STAGE=ksud"
     fi
     if [ ! -f "$EP" ]; then
       echo "EK53361_RESULT=R7 ok=0 why=post_never_ran"
+      exit 1
+    fi
+    # 9.74：跨轮假 OK 的最后一道闸 —— 认不到本轮的身份行，就不许把任何 KSU_RESULT 当本轮结论。
+    if ! grep -q "EK53361_POST_START ts=" "$PL" 2>/dev/null; then
+      echo "EK53361_POSTLOG_STALE=1 pl=$PL ts0=${TS0:-none}"
+      echo "EK53361_RESULT=R13 ok=0 why=postlog_not_from_this_run"
       exit 1
     fi
     KRES=$(grep -h 'EK53361_KSU_RESULT=' "$PL" 2>/dev/null | tail -n 1)
