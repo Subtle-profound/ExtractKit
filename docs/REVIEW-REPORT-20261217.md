@@ -217,3 +217,34 @@
 - 98937 非 live 路径 `RunModel.run` 未传 `opsHex/initTaskOffHex/baseHex`，会命中 `EK98937_UNVERIFIED_ABI`，而 UI `adaptLabel` 可凭内核/lkm 资产标“已适配”；`Ek98937Root.patch` 对 GATE_PATCHED 内核硬拒（安全收紧）。是否调整文案或显式传入来源参数需真机与契约确认。
 - 98937 其余低优先：sh 中 `case "$BASE" in 0x*)` 对无前缀 `/proc/kallsyms` 近似死分支；`as_root policy.sh || true` 吞失败可能刻意；`kptr.sh` 未设 `set -eu`。`tools/gen-config.py` 的旧 preset 名 `dada` 为兼容故意保留。
 - §8.3 的 53361 真机参数契约、符号资产缺口与 §4/§7.3 的低优先项维持原状；本轮离线验证不能替代真机链路测试。
+
+## 10. 链路隔离 / 降噪 / 提速专项（同日 21:37）
+
+用户诉求：确保每条链路不相互影响、尽可能简化链路噪声与过度诊断日志、保证每次提权速度最快。八个子智能体（s98937 / scalib / s53361 / s99235 / swacom / sshared / srouting / sscripts）只读审查并交付带行号结论；lead 逐条核对后统一落地，代码提交 `f27298d review: isolate chains, cut log noise, minimize root latency`（3 文件，45 insertions / 182 deletions），本报告随后单独提交。
+
+### 10.1 已修
+
+1. **删除死代码 lateLoadTail 及其专属辅助（ExtractEngine.kt）**：全工程 grep 确认 `lateLoadTail` 只有定义、无任何调用点；`stageEnv/appVersion/managerUid/managerState/ksuParams` 五个 helper 与 `KSU_STAGE_OUT`、`KSU_PARAMS_FILE` 两个常量只被它引用。整段删除约 8.9 KB / 168 行，其中包含一次读 200 行 stage 日志的 `lines.take(40) + takeLast(160)`；`quoteArg` 作为 internal 工具保留。同时删掉 wacom 段 `if (stored != branch) log(...)` 恒等死日志（stored 归一为 tracefs 后永假）。
+2. **驻留 payload 日志采样（ExtractEngine.kt `stream()`）**：原 `persistOnSuccess=false` 时把 payload 每一行原样 `log()`，wacom/98260 驻留链几万行诊断洪泛落盘（`RunModel.log()` 每次都 `store.append`）。改为成功标记前保留全部行用于排障，命中之后只记录含 fail/error/park/ready/ksu/uid=0/oracle 的证据行，失败与成功判据不变。
+3. **start 重置 rooted、refresh 单飞与守卫（RunModel.kt）**：`start()` 置 `busy=true` 时同步 `rooted=false`，杜绝上一轮残留 true 让 finally 的 `if (!settledThisRun && !rooted) refresh()` 失真；`refresh()` 增加 `refreshJob` 单飞（ON_RESUME / 授权回调连发只探测一次）；清理 `lastFail` 加 `!busy && runSeq == gen` 守卫，链路运行中的授权回调不再抹掉本轮失败证据。各链成功裁决仍只由 `settleOnModule` 读 /proc/modules 决定。
+4. **安全模式清理白名单化（RunModel.kt `cleanupTmpAfterRoot()`）**：原 `rm -rf /data/local/tmp/* /data/local/tmp/.[!.]*` 无差别清空，会删掉他链正在使用的 harness、profile 与驻留 payload 的 token 文件（98937 relay、98937/99235/53361 工作目录、ksu_stage.sh）。改为只删本 App 明确拥有的具体文件/证据文件（ksu_stage.out、rooted、credchild、credinfo、slide、root_uid/ksu_params/device.cfg/mgr_registered），且只删文件不删链目录；`Shell.execRoot()` 已对整条命令做 shQuote，路径保持裸写避免双重转义。
+5. **提速（RunModel.kt / Shell.kt）**：`/proc/modules` 轮询间隔 300ms→150ms；`settleOnModule` 默认等待 10s→2s（失败链不再每条白等 10s，成功线仍由 payload 输出确认后即刻落定）；`probeSuDirectly` 的 `waitFor(3s)`→800ms；Shizuku 授权等待由固定 2.5s sleep 改为 250ms×10 轮询、拿到授权立即返回；pushFile 换代重连显式 `connect(ctx, 3_000)`，不再走 6/12/20s 三级预算最坏 38s。
+6. **常态噪声删除（RunModel.kt / Shell.kt）**：busy 重复点击、safe_mode off 两条常态日志删除；Shizuku connect 的每枪 binder/uid/attempt 明细与每枪失败日志删除，只保留成功一行与末尾汇总一行（失败原因仍完整保留在汇总里）。
+
+### 10.2 本轮验证
+
+| 项 | 结果 |
+| --- | --- |
+| `testDebugUnitTest --rerun-tasks assembleRelease --no-daemon --console=plain` | **BUILD SUCCESSFUL in 1m 5s**，128 tasks executed |
+| 单测统计 | 98 XML，**452 tests / 0 failures / 0 errors / 14 skipped**（映射裁决与链路不回归） |
+| 发布产物 | `app/build/outputs/apk/release/app-release.apk` **28,613,734 B**（2026-12-17 21:36:55） |
+| 编译警告 | 0 条 Kotlin `w:`；仅 2 条 R8 class-resource async parsing 工具链诊断（历史固有） |
+| 空白检查 | `git diff --check` 无输出 |
+| 完整日志 | `D:/deepseek work/_isolation-review-build.log` |
+
+### 10.3 未处理（保留，需真机或产品决策）
+
+- `Shell.kt` 的 `rootPrefix/rootProbed` 仍是全局 su 缓存，按 backend 分键会改变共享 Channel 语义；`refresh` 单飞 + `busy` 守卫已在调度层避免并发探测互相顶掉，本轮未动缓存实现。
+- `ek98937_chain.sh` 的 `MARK=/data/local/tmp/rooted` 仍为全局 marker，cleanup 现在只精确删除该文件；改成 `$D/rooted` 需同步 Kotlin `Ek98937.kt` 与脚本两侧契约，留作后续真机验证。
+- `ek99235_chain.sh:10` 的 `STAGE=/data/local/tmp/extract-kit/ksu_stage.sh` 与 53361/主链共用（内容一致、ManagerAudit 每次覆盖推送），互斥或分路径需改 payload 侧脚本与资产哈希，本轮未动。
+- `ek53361_post.sh` 的 `flock`/私有 token 路径、98937 `case 0x*` 死分支、`ksu_stage.sh` 的 enforce 全局恢复等 A 类建议涉及资产二进制哈希同步与真机多链并发验证，离线单测无法覆盖，详见 §8.3 / §9.3，维持原状。
