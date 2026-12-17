@@ -81,7 +81,7 @@ class ZstdChunksTest {
         assertTrue("kernelSize=" + info.kernelSize, info.kernelSize > 0 && info.kernelOffset + info.kernelSize <= raw.length())
         val kernel = ByteArray(info.kernelSize)
         java.io.RandomAccessFile(raw, "r").use { raf ->
-            raf.seek(info.kernelOffset.toLong())
+            raf.seek(info.kernelOffset)
             raf.readFully(kernel)
         }
         val rel = BootImage.kernelRelease(kernel)

@@ -1432,8 +1432,8 @@ internal fun DrawScope.drawVividBackdrop(
         )
     }
 
-    val w1 = (0.5f + 0.5f * kotlin.math.sin(t)).toFloat()
-    val w2 = (0.5f + 0.5f * kotlin.math.sin(t + 2.1f)).toFloat()
+    val w1 = (0.5f + 0.5f * kotlin.math.sin(t))
+    val w2 = (0.5f + 0.5f * kotlin.math.sin(t + 2.1f))
 
     if (!dark) {
         // 白天：冬季冷色调，冰白 ↔ 雪青 ↔ 淡蓝，12 秒一轮

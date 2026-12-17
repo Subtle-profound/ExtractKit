@@ -91,7 +91,7 @@ class EkProfileForgeTest {
         assertEquals("0x0", parsed["cred_usage"])
         assertEquals("0x4", parsed["cred_uid"])
         assertEquals("0x20", parsed["cred_fsgid"])
-        assertTrue(parsed!!.containsKey("cred_cap_amb"))
+        assertTrue(parsed.containsKey("cred_cap_amb"))
         assertEquals("0x838", parsed["task_cred"])
         assertEquals("0x78", parsed["cred_security"])
         assertEquals("0x18", parsed["tpf_stride"])

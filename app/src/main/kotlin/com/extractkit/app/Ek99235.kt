@@ -141,7 +141,7 @@ internal object Ek99235 {
         log("· ek99235: 已就位 $DIR")
 
         // 手动 slideHex 走 EK99235_SLIDE 环境变量；否则脚本用已就位的随包/锻造 kaslr profile 跑 kaslrleak。
-        val slideEnv = if (manualSlide) "EK99235_SLIDE=" + shellWord(slideHex!!) + " " else ""
+        val slideEnv = if (manualSlide) "EK99235_SLIDE=" + shellWord(slideHex) + " " else ""
         val session = Shell.stream(slideEnv + "EK99235_MGR=" + shellWord(managerPkg) + " sh $SCRIPT", tracked = true)
             ?: return Outcome(false, "EK99235_NO_SHELL", Shell.error() ?: "UserService 未连接")
         val queue = LinkedBlockingQueue<Any>()
@@ -205,7 +205,7 @@ internal object Ek99235 {
         }
 
         // reader 异常不吞：正常结束标记未到达时原样抛出（其余清理异常仍在 finally 内消化）。
-        if (readerError != null) throw readerError!!
+        if (readerError != null) throw readerError
 
         if (result.isEmpty()) {
             val why = if (timedOut) "timeout after $DEADLINE_SEC s (session terminated)" else "no EK99235_RESULT line"

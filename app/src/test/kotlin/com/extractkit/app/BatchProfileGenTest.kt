@@ -58,7 +58,7 @@ class BatchProfileGenTest {
         fun sym(n: String) = r.symbols[n]?.let { "0x" + java.lang.Long.toHexString(it).uppercase() + "uL.toLong()" } ?: "null"
         out.appendLine("// ---- " + s.label + " ----")
         out.appendLine("// release=" + release + " base=" + java.lang.Long.toHexString(r.relativeBase) + " syms=" + r.numSyms +
-                " cs=" + (if (cs == null) "null" else "timer=" + h(cs.timerOffset) + " cred=" + h(cs.credLow21) + " task=" + h(cs.taskLow21)))
+                " cs=" + ("timer=" + h(cs.timerOffset) + " cred=" + h(cs.credLow21) + " task=" + h(cs.taskLow21)))
         out.appendLine(
             "        Profile(\n" +
             "            name = \"" + s.label + "\",\n" +

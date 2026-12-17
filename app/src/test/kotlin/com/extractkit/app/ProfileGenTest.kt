@@ -98,7 +98,7 @@ class ProfileGenTest {
                     timerSiteOffset = ${h(cs.timerOffset)},
                     credSiteLow21 = ${h(cs.credLow21)},
                     taskAllocLow21 = ${h(cs.taskLow21)},
-                    taskAllocBytes = ${h(btf?.sizeOf("task_struct") ?: 0x12C0)},
+                    taskAllocBytes = ${h(btf.sizeOf("task_struct") ?: 0x12C0)},
                     credReq = ${h(off.credSize)},
                     credAlloc = ${h(ConfigGen.credSlabObjectBytes(off.credSize))},
                 ),
@@ -209,7 +209,7 @@ class ProfileGenTest {
         val cs = CallSiteFinder.find(img, r.symbols, r.relativeBase)
             ?: throw IllegalStateException("call-site calibration returned cs=null; refusing guessed offsets")
         println("// offsets: itimer=${off.itimerSize} node=${off.itimerNode} taskCred=${off.taskCred} comm=${off.taskComm} cred=${off.credSize} uid=${off.credUid} sec=${off.credSecurity} user=${off.credUser} ns=${off.credUserNs} ucounts=${off.credUcounts} groups=${off.credGroups}")
-        println("// callsites: timer=${cs?.timerOffset} timerLow21=${cs?.timerLow21} credLow21=${cs?.credLow21} taskLow21=${cs?.taskLow21}")
+        println("// callsites: timer=${cs.timerOffset} timerLow21=${cs.timerLow21} credLow21=${cs.credLow21} taskLow21=${cs.taskLow21}")
         for (n in listOf("do_timer_create","selinux_state","panic_on_warn","root_user","init_user_ns","init_ucounts","init_groups","prepare_creds","copy_process")) {
             println("// sym $n = ${r.symbols[n]?.let { java.lang.Long.toHexString(it) }}")
         }
@@ -231,7 +231,7 @@ class ProfileGenTest {
         val cs = CallSiteFinder.find(img, r.symbols, r.relativeBase)
             ?: throw IllegalStateException("call-site calibration returned cs=null; refusing guessed offsets")
         println("// offsets: itimer=${off.itimerSize} node=${off.itimerNode} taskCred=${off.taskCred} comm=${off.taskComm} cred=${off.credSize} uid=${off.credUid} sec=${off.credSecurity} user=${off.credUser} ns=${off.credUserNs} ucounts=${off.credUcounts} groups=${off.credGroups}")
-        println("// callsites: timer=${cs?.timerOffset} timerLow21=${cs?.timerLow21} credLow21=${cs?.credLow21} taskLow21=${cs?.taskLow21}")
+        println("// callsites: timer=${cs.timerOffset} timerLow21=${cs.timerLow21} credLow21=${cs.credLow21} taskLow21=${cs.taskLow21}")
         println("// taskAllocBytes=${off.itimerHead}")
         for (n in listOf("do_timer_create","selinux_state","panic_on_warn","root_user","init_user_ns","init_ucounts","init_groups","prepare_creds","copy_process","cred_init","fork_init","exit_creds","init_posix_timers")) {
             println("// sym $n = ${r.symbols[n]?.let { java.lang.Long.toHexString(it) }}")

@@ -252,7 +252,7 @@ object ImageUnpack {
             null
         }
         if (info != null) {
-            return info.kernelOffset.toLong() + info.kernelSize.toLong() <= f.length()
+            return info.kernelOffset + info.kernelSize.toLong() <= f.length()
         }
         // 裸 Image：ARM64 魔数在 0x38
         return n >= 0x3C && head[0x38] == 0x41.toByte() && head[0x39] == 0x52.toByte() &&

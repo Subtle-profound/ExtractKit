@@ -22,7 +22,6 @@ android {
     versionName = "9.668"
         // 9.651：所有运行链路只认 /proc/modules 中是否存有 ksud/kernelsu 模块。
         // 9.668：修复第 23 行注释吞掉换行导致资源语言限定失效的问题。
-        resourceConfigurations += listOf("zh", "en")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -51,6 +50,7 @@ android {
         getByName("main").java.srcDirs("src/main/kotlin")
     }
     androidResources {
+        localeFilters += listOf("zh", "en")
         noCompress += listOf("ek98260", "ek98260-6.6", "ek98260-6.12")
     }
     lint {

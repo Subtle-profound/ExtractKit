@@ -381,7 +381,7 @@ class Ek98260AdaptiveRouteTest {
         assertEquals(m.victimIdx.toLong(), f(34))
         assertEquals((m.paddingSlabs * m.objectsPerSlab).toLong(), f(35))
         assertEquals(m.lockers.toLong(), f(36))
-        assertEquals(m.vmaCount.toLong(), f(37))
+        assertEquals(m.vmaCount, f(37))
 
         // ev[5] follows the 38 u64 fields.
         val evBase = 12 + count * 8

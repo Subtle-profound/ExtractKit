@@ -329,7 +329,7 @@ class Ek53361AdaptiveTest {
     }
 
     private fun refPlan(b: ByteArray): Ref {
-        if (b.size < 64 || b[0].toInt() != 0x7F || b[1].toInt() != 'E'.code.toInt() || b[2].toInt() != 'L'.code.toInt() || b[3].toInt() != 'F'.code.toInt() || b[4].toInt() != 2 || b[5].toInt() != 1) return Ref(-1, "not_elf64_le")
+        if (b.size < 64 || b[0].toInt() != 0x7F || b[1] != 'E'.code.toByte() || b[2] != 'L'.code.toByte() || b[3] != 'F'.code.toByte() || b[4].toInt() != 2 || b[5].toInt() != 1) return Ref(-1, "not_elf64_le")
         if (r16(b, 16) != 1 || r16(b, 18) != 0xB7) return Ref(-1, "not_aarch64_rel")
         val shoff = r64(b, 0x28); val shnum = r16(b, 0x3C); val shstrndx = r16(b, 0x3E); val shentsize = r16(b, 0x3A)
         if (shnum == 0 || shnum > 4096 || shstrndx >= shnum || shentsize != 64 || shoff < 0 || shoff + shnum * 64L > b.size) return Ref(-1, "bad_shdr_table")

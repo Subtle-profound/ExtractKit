@@ -14,7 +14,6 @@ android {
     }
     kotlin {
         compilerOptions {
-            freeCompilerArgs.add("-Xcontext-parameters")
             // 9.286: 本模块原先没设 jvmTarget，Kotlin 会跟随运行 Gradle 的 JDK（本机 21），
             // 而 javac 固定 17 -> "Inconsistent JVM-target compatibility"。钉到 17。
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)

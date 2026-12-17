@@ -30,7 +30,7 @@ class Calib612ImgTest {
         built.problems.forEach { println("[!] " + it) }
         built.notes.forEach { println("[.] " + it) }
         val out = File("D:/deepseek work/refdata/calib/" + release + ".json")
-        out.parentFile.mkdirs()
+        out.parentFile?.mkdirs()
         out.writeText(built.json)
         println("[p] wrote " + out.length() + " -> " + out.path)
     }

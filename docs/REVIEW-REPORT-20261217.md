@@ -4,6 +4,7 @@
 - 仓库：`D:\deepseek work\extract-kit`（审查前 `git init`，无历史版本控制）
 - 基线提交：`a2da207 baseline: before full manual review`（493 tracked 文件）
 - 修复提交：`8127344 review: full manual audit fixes (naming, refs, correctness, cleanup)`（67 文件变更，787 insertions / 2190 deletions）
+- 零警告提交：见第 6 节（17 个 Kotlin 警告清理 + 构建工具链升级）
 - 完整备份：`D:/deepseek work/_review-backup-extract-kit-20261217`（robocopy，不含 .gradle/.kotlin/build/target/.git）
 
 ## 1. 审查范围与方法
@@ -37,7 +38,7 @@
 
 ### C. 构建与配置
 
-- `app/build.gradle.kts`：由 GBK 混合截断字节重写为 UTF-8，恢复被损坏注释吞掉的 `resourceConfigurations += listOf("zh", "en")`；noCompress 去掉不存在的 ek98260-6.18；移除失效的 assets/ekcalib/libekcalib.so exclude。
+- `app/build.gradle.kts`：由 GBK 混合截断字节重写为 UTF-8，恢复被损坏注释吞掉的语言资源过滤配置；noCompress 去掉不存在的 ek98260-6.18；移除失效的 assets/ekcalib/libekcalib.so exclude；AGP 8.11+ 弃用 resourceConfigurations，第 6 节已迁至 `androidResources.localeFilters`。
 - `app/proguard-rules.pro`：重写为干净 UTF-8，去除重复的 rikka/moe keep，保留实际存在的 `com.extractkit.app.IExtractService`（含 $Stub）与 ExtractUserService。
 - `app/src/main/AndroidManifest.xml`：删除 `WRITE_EXTERNAL_STORAGE(maxSdk28)`（与 minSdk31 冲突）。
 - `app/src/main/res/values/themes.xml`：删除重复的 windowLightStatusBar。
@@ -69,7 +70,7 @@
 | 项 | 结果 |
 | --- | --- |
 | `testDebugUnitTest --rerun-tasks` | BUILD SUCCESSFUL；98 xml / 444 tests / 0 failures / 0 errors / 14 skipped（跳过均为缺外部素材探针，已 assumeTrue 规范化） |
-| `assembleRelease` | BUILD SUCCESSFUL；app-release.apk 28,745,284 B（R8 Kotlin metadata 警告为非阻断告警） |
+| `assembleRelease` | BUILD SUCCESSFUL；app-release.apk 28,630,070 B（零警告编译后，见第 6 节） |
 | `check-kotlin.py` | BALANCE OK，exit 0 |
 | `check-comments.py` | comment-nesting OK，exit 0 |
 | `gen-sums.py` | 157 rows verified; both SHA256SUMS.txt identical，exit 0 |
@@ -87,8 +88,47 @@
 
 ## 5. 回滚方式
 
-- 撤销本次全部修复：`git revert 8127344`（保留基线）或 `git reset --hard a2da207`（回到审查前状态）。
+- 撤销审查修复：`git revert 8127344`（保留基线）或 `git reset --hard a2da207`（回到审查前状态）。
+- 撤销零警告编译改动：revert 第 6 节对应提交（见 git log）。
 - 完整文件级备份：`D:/deepseek work/_review-backup-extract-kit-20261217`。
-- 审查日志：`D:/deepseek work/_review-test-final.log`、`D:/deepseek work/_review-release-build.log`。
+- 审查日志：`D:/deepseek work/_review-test-final.log`、`D:/deepseek work/_review-release-build.log`；零警告构建日志：`D:/deepseek work/_final-hack-clean-build.log`。
 
-工作树当前干净（git status 无输出），所有改动已提交于 `8127344`。
+## 6. 零警告编译收尾（2026-12-17）
+
+目标：在审查修复基础上进一步达成"最干净编译"——清零 Kotlin 编译器警告、Gradle 弃用提示与 R8 Kotlin metadata 解析警告。
+
+### 改动
+
+- Kotlin 警告共 33 处（主源码 11 + 测试 22）：去掉多余 `!!`、冗余 `?.` / `.toLong()` / `.toFloat()`、恒真条件；魔数判定 `b[1].toInt() != 'E'.code.toInt()` 改为 `b[1] != 'E'.code.toByte()`；`pi.versionCode` 加 `@Suppress("DEPRECATION")`（minSdk31 下该分支不可达，仅为编译期 API 兼容）。涉及 17 个 .kt 文件。
+- `glass/build.gradle.kts`：删除 `-Xcontext-parameters`（Kotlin 2.4.10 默认启用，属冗余）。
+- `app/build.gradle.kts`：`resourceConfigurations += listOf("zh", "en")` 迁至 `androidResources { localeFilters += listOf("zh", "en") }`（AGP 8.11+ 弃用前者）。
+- `gradle/wrapper/gradle-wrapper.properties`：Gradle 8.9 → 8.14.4，networkTimeout 10000 → 120000（Kotlin 2.5 起最低要求 8.14.4；官方 distributionUrl 直连超时，改腾讯云镜像下载）。
+- 根 `build.gradle.kts`：AGP 8.7.2 → 8.13.2；新增 buildscript classpath `com.android.tools:r8:9.1.57`，覆盖 AGP 内置过旧 R8（Kotlin 2.4.10 metadata 需 R8 9.1.29+）。
+
+### 关键排查结论
+
+- 官方兼容表：Kotlin 2.4 需 AGP 8.5.2+ / R8 9.1.29+。
+- AGP 8.7.2 + R8 hack：metadata 0，但新增 2 条 async parsing + 1 条 resource shrinker 提示（AGP provider 太旧）。
+- AGP 8.13.2 纯用（严格 clean）：metadata 23（自带 R8 仍太旧）、async 0。
+- `--rerun-tasks` 不清 buildscript 缓存，"纯 AGP metadata 0" 是 hack 残留缓存的假象，必须以 `clean` 为准。
+- 最终组合 AGP 8.13.2 + R8 9.1.57：clean 构建 metadata 0 / deprecated 0 / Kotlin 0，仅剩 2 条 R8 async parsing 降级诊断。
+
+### 最终验证（clean --rerun-tasks）
+
+| 项 | 结果 |
+| --- | --- |
+| Kotlin 编译器警告 | 0 |
+| Gradle 弃用提示 | 0 |
+| R8 Kotlin metadata 解析警告 | 0（23→0） |
+| R8 async parsing 降级诊断 | 2（工具链固有，非项目代码，不可从项目侧消除，不影响产物） |
+| 单测 | 98 xml / 444 tests / 0 failures / 0 errors / 14 skipped |
+| BUILD | SUCCESSFUL |
+| APK | 28,630,070 B |
+
+### 残留说明
+
+2 条 `WARNING: R8: Class file resource provider does not support async parsing: com.android.builder.dexing.r8.ClassFileProviderFactory$OrderedClassFileResourceProvider` 是 R8 尝试异步解析程序资源时，AGP 内部 provider 未实现异步接口而回退同步的性能提示。AGP 的 provider 类不可从项目侧替换，R8 jar 内亦无开关（版本降到 9.1.31 仍触发），属工具链固有降级诊断，不影响编译成功、产物正确性与警告归属，故保留。
+
+构建日志：`D:/deepseek work/_final-hack-clean-build.log`。
+
+审查修复改动已提交于 `8127344`（修复）与 `e2c75d6`（报告）；零警告编译改动见本节。

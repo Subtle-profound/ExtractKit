@@ -72,7 +72,7 @@ class ConfigOptionalSymbolTest {
         assertTrue("在 cfg 里找不到 panic_on_warn 地址", at != null)
         assertEquals("缺符号时 panic_on_warn 槽位应写 0（未知）", 0L, byteAt(without, at!!))
         for (off in 0 until withIt.size) {
-            if (off in at!! until at + 8) continue
+            if (off in at until at + 8) continue
             assertEquals(
                 "cfg 偏移 $off 的字节被意外改动",
                 withIt[off].toInt() and 0xff,

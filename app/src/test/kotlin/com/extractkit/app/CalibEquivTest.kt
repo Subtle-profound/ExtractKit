@@ -30,7 +30,7 @@ class CalibEquivTest {
 
         val btfBytes = BootImage.extractBtf(k)
         check(btfBytes != null) { "no BTF" }
-        val parsed = Btf.parse(btfBytes!!)
+        val parsed = Btf.parse(btfBytes)
         val off = ConfigGen.offsetsFromBtf(parsed)
         out.appendLine("itimerSize=" + Integer.toHexString(off.itimerSize))
         out.appendLine("itimerNode=" + Integer.toHexString(off.itimerNode) + " itimerHead=" + Integer.toHexString(off.itimerHead) +
@@ -44,14 +44,14 @@ class CalibEquivTest {
 
         val ks = KallsymsFinder.find(k) { }
         check(ks != null) { "kallsyms not found" }
-        out.appendLine("kallsyms=" + ks!!.symbols.size + " base=" + java.lang.Long.toHexString(ks.relativeBase))
+        out.appendLine("kallsyms=" + ks.symbols.size + " base=" + java.lang.Long.toHexString(ks.relativeBase))
         val names = listOf("do_timer_create", "selinux_state", "panic_on_warn", "root_user", "init_user_ns",
             "init_ucounts", "init_groups", "init_task", "init_cred")
         for (n in names) out.appendLine("sym " + n + "=" + java.lang.Long.toHexString(ks.symbols[n] ?: 0L))
 
         val site = CallSiteFinder.find(k, ks.symbols, ks.relativeBase)
         check(site != null) { "call sites not found" }
-        site!!.detail.forEach { out.appendLine("site " + it) }
+        site.detail.forEach { out.appendLine("site " + it) }
         out.appendLine("timerOffset=" + Integer.toHexString(site.timerOffset) +
             " credLow21=" + Integer.toHexString(site.credLow21) +
             " taskLow21=" + Integer.toHexString(site.taskLow21))

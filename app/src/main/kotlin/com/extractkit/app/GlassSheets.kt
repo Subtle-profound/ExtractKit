@@ -691,14 +691,14 @@ private fun saveQrToGallery(ctx: android.content.Context) {
             uri = ctx.contentResolver.insert(
                 android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
             ) ?: error("insert failed")
-            val ok = ctx.contentResolver.openOutputStream(uri!!)?.use { out ->
+            val ok = ctx.contentResolver.openOutputStream(uri)?.use { out ->
                 bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
             } ?: false
             if (!ok) error("compress failed")
             val done = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
             }
-            ctx.contentResolver.update(uri!!, done, null, null)
+            ctx.contentResolver.update(uri, done, null, null)
             uri = null
             UiStore.toast("已保存到相册 · Pictures/ExtractKit")
         } finally {

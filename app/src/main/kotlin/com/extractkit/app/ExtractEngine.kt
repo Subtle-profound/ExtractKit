@@ -867,7 +867,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
 
     private fun appVersion(): String = runCatching {
         val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-        val code = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
         pi.versionName + " (code=" + code + ")"
     }.getOrNull() ?: "?"
 
@@ -1229,7 +1229,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         log(
             "\u00b7 root channel: " + when {
                 externalStage -> "external (stage ran as uid=0 inside the payload child; no resident su)"
-                root != null -> root!!
+                root != null -> root
                 else -> "none (no payload su found)"
             },
         )
@@ -1246,7 +1246,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             val envLine = stageEnv(mgr, mgrUid, fallback, probeOnly, registerOnly)
             val inner = "rm -f " + KSU_STAGE_OUT + "; " + envLine + " /system/bin/sh " + stage +
                 " > " + KSU_STAGE_OUT + " 2>&1; echo LATE_EXIT=\$?"
-            val rr = if (root != null) Shell.exec(root!! + " " + quoteArg(inner)) else Shell.exec(inner)
+            val rr = if (root != null) Shell.exec(root + " " + quoteArg(inner)) else Shell.exec(inner)
             val out2 = one("cat " + KSU_STAGE_OUT + " 2>/dev/null")
             exitLine = Regex("LATE_EXIT=(\\d+)").find(out2)?.groupValues?.get(1)
                 ?: Regex("LATE_EXIT=(\\d+)").find(rr.second)?.groupValues?.get(1).orEmpty()

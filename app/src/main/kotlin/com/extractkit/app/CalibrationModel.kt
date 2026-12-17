@@ -276,7 +276,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                     log("解压后认出 boot 头，继续解析")
                 }
                 val totalSize = withContext(Dispatchers.IO) {
-                    if (unpacked != null) unpacked!!.length() else fileSize(resolver, uri)
+                    if (unpacked != null) unpacked.length() else fileSize(resolver, uri)
                 }
                 val info = try {
                     BootImage.parseHeader(header, totalSize)

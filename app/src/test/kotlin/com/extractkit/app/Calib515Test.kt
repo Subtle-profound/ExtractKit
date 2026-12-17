@@ -15,7 +15,7 @@ class Calib515Test {
     out.appendLine("release=" + BootImage.kernelRelease(img))
     val btf = BootImage.extractBtf(img)
     out.appendLine("btf=" + btf?.size)
-    if (btf != null) { val b = Btf.parse(btf); out.appendLine("Btf parsed=" + (b != null)); if (b != null) { runCatching { out.appendLine("offBtf=" + ConfigGen.offsetsFromBtf(b)) }.onFailure { out.appendLine("offBtf FAIL " + it) } } }
+    if (btf != null) { val b = Btf.parse(btf); runCatching { out.appendLine("offBtf=" + ConfigGen.offsetsFromBtf(b)) }.onFailure { out.appendLine("offBtf FAIL " + it) } }
     runCatching { out.appendLine("offCode=" + ConfigGen.offsetsFromCode(img, syms, r.relativeBase)) }.onFailure { out.appendLine("offCode FAIL " + it.stackTraceToString()) }
     val cs = CallSiteFinder.find(img, syms, r.relativeBase)
     if (cs == null) out.appendLine("callfinder null") else { out.appendLine("cs=" + cs); cs.detail.forEach { out.appendLine("  $it") } }
