@@ -410,7 +410,10 @@ if [ -z "$KS" ] || [ ! -s "$KS" ]; then
   KS=""
   mkdir -p "$D/ksyms" 2>/dev/null
   if [ -r /proc/kallsyms ] && ! head -n 1 /proc/kallsyms 2>/dev/null | grep -q '^0000000000000000'; then
-    cat /proc/kallsyms > "$D/ksyms/runtime.ksyms" 2>/dev/null
+    # 9.74h: 引擎的符号表文法是「NAME 0xADDR」（按空格切词、先到先得），而 /proc/kallsyms
+    #   是「ADDR TYPE NAME」——原样传进去等于把地址当名字，bindko 只会绑到 0 个（sc-engine 反汇编确认）。
+    #   这里就地转成引擎文法；地址是链接期地址，由 bindko 的 slide 参数搬到本 boot。
+    awk 'NF>=3 {printf "%s 0x%s\n", $3, $1}' /proc/kallsyms > "$D/ksyms/runtime.ksyms" 2>/dev/null
     if [ -s "$D/ksyms/runtime.ksyms" ]; then
       KS="$D/ksyms/runtime.ksyms"
       say "EK53361_SYMS=runtime count=$(wc -l < "$KS" 2>/dev/null)"
@@ -452,7 +455,7 @@ else
   #   内核 finit_module 会回 -ENOENT，最终 LOADKO_WHY 若只写 unknown 就白丢一条链路证据。
   BIND_WHY=bindko_${_bindwhy}
   [ "${BIND_PARTIAL:-0}" = "1" ] && BIND_WHY=bindko_partial_missing_syms
-  say "EK53361_BIND_SKIPPED=1 no-slide-or-ksyms why=${_bindwhy} slide=${SLIDE:-none} syms=${SYMS:-none}"
+  say "EK53361_BIND_SKIPPED=1 no-slide-or-ksyms why=${_bindwhy} slide=${SLIDE:-none} syms=${KS:-none}"
 fi
 
 # ---- 1.5) 上游 145-151：patchko 不 gating，失败就走旧的 permissive 兜底行为 ----
@@ -5296,14 +5299,25 @@ else
       #   ENOENT 只有在 ko 真不存在时才算文件问题；文件在则一定是未绑定符号（bindko 被跳过/缺表）。
       *"os error 2"*|*ENOENT*)
         if [ "$MOD_OK" -ne 1 ] && [ -z "$FAIL_WHY" ]; then
-          if [ -f "$KO" ]; then FAIL_WHY=unbound_symbol_enoent; say "EK53361_LOADKO_ENOENT=1 why=symbol"
-          else FAIL_WHY=ko_file_missing; say "EK53361_LOADKO_ENOENT=1 why=file"; fi
+          # 9.74i: 引擎里 ENOENT 有两个来源（sc-engine 反汇编）：openat 层打 "LOADKO=open_fail"（路径/文件问题，
+          #   脚本侧可修），finit_module 层打 "LOADKO=rc="（内核 simplify_symbols 找不到符号，即 bindko 没绑全）。
+          #   只靠 [ -f "$KO" ] 猜是启发式，前缀才是判别器。
+          case "$LOAD_OUT" in
+            *"EK53361_LOADKO=open_fail"*)
+              FAIL_WHY=ko_open_enoent; say "EK53361_LOADKO_ENOENT=1 why=open ko=$KO" ;;
+            *)
+              if [ -f "$KO" ]; then FAIL_WHY=unbound_symbol_enoent; say "EK53361_LOADKO_ENOENT=1 why=symbol"
+              else FAIL_WHY=ko_file_missing; say "EK53361_LOADKO_ENOENT=1 why=file"; fi ;;
+          esac
         fi
         ;;
       *"os error 8"*|*ENOEXEC*)
         if [ "$MOD_OK" -ne 1 ] && [ -z "$FAIL_WHY" ]; then
           FAIL_WHY=vermagic_or_crc_enoexec
           say "EK53361_LOADKO_ENOEXEC=1"
+          # 9.74j: 引擎的 bindko/patchko 都不碰 vermagic 与 __versions（sc-engine 反汇编：只改 .symtab 与 4 字节指令），
+          #   所以 ENOEXEC 只有两个可能——vermagic 串不符或 CRC 不符，两者都必须换 ko 才能解。
+          say "EK53361_LOADKO_ENOEXEC_WHY ko_vermagic=${KO_VM:-unknown} kernel=${REL:-unknown}"
         fi
         ;;
     esac

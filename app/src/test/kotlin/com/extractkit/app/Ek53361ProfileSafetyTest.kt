@@ -248,4 +248,25 @@ class Ek53361ProfileSafetyTest {
         assertTrue(post.contains("why=\${_bindwhy}"))
         assertTrue(post.indexOf("_bindwhy=slide_missing") < post.indexOf("EK53361_BIND_SKIPPED="))
     }
+
+    @Test
+    fun theEngineSideFailureModesAreNamedInsteadOfGuessed() {
+        // 引擎事实（sc-engine 反汇编）：bindko 只按表把 .symtab 的 UND 钉成绝对地址，patchko 只翻 4 字节
+        // （tbz→tbnz），两者都不碰 vermagic/__versions；ENOENT 在 openat 层打 "LOADKO=open_fail"，
+        // 在 finit_module 层打 "LOADKO=rc="，前缀才是判别器。
+        val post = asset("payload/ek53361/ek53361_post.sh").readText()
+        assertTrue(post.contains("\"EK53361_LOADKO=open_fail\""))
+        assertTrue(post.contains("FAIL_WHY=ko_open_enoent"))
+        assertTrue(
+            post.indexOf("EK53361_LOADKO_ENOENT=1 why=open") <
+                post.indexOf("EK53361_LOADKO_ENOENT=1 why=symbol")
+        )
+        assertTrue(post.contains("EK53361_LOADKO_ENOEXEC_WHY ko_vermagic="))
+        assertTrue(post.contains("kernel=\${REL:-unknown}"))
+        // 表文法：引擎要「NAME 0xADDR」，/proc/kallsyms 是「ADDR TYPE NAME」，必须就地转序。
+        assertTrue(post.contains("awk 'NF>=3 {printf \"%s 0x%s\\n\", $3, $1}' /proc/kallsyms"))
+        assertFalse(post.contains("cat /proc/kallsyms > "))
+        // 变量名笔误（SYMS 从未定义）会把诊断行打成 none。
+        assertTrue(post.contains("syms=\${KS:-none}"))
+    }
 }
