@@ -1,0 +1,24 @@
+# 9.525 generated: stock_boot_b.img（用户 m20926）离线解出，五处锚点按公式取得，未真机验证。
+#   kernel 段 sha256 84de5b000c4ef936…（39,574,016 B），kallsyms 106609 条，base=0xffffffc008000000
+release=6.1.157-android14-11-g2646292297b1
+token=g2646292297b1
+worker_cfi_link=0xffffffc008e9c790
+worker_cfi_link_alt=0x0
+selinux_link=0xffffffc00a6fca00
+cred_alloc_link=0xffffffc0080e6c6c
+cred_site_low21=0
+skbdata_link=0xffffffc00812fe6c
+skbdata_site_low21=0x0
+cred_req=176
+cred_uid_off=0x24
+cred_fsuid_off=0x2c
+cred_caps_off=0x3c
+target_link=0xffffffc00a4932a4
+uhid_waitq_off=0x1178
+uhid_input_data_off=0x56
+uhid_read_base_off=0x58
+uhid_worker_off=0x2400
+skb_data_off=0xe0
+skb_head_off=0xd8
+sig_enforce_link=0xffffffc00a45dc60
+skb_users_off=0xec
