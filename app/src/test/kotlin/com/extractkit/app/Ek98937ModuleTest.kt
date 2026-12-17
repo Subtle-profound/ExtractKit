@@ -107,4 +107,15 @@ class Ek98937ModuleTest {
         assertNull(Ek98937Module.adapt(badOffset, "6.6.127"))
         assertNull(Ek98937Module.vermagicOf(badOffset))
     }
+
+    @Test fun wrappingSectionOffsetIsRejectedBeforeIndexing() {
+        val src = read("6.6"); val zero = src.copyOf(); zero[0x3c] = 0; zero[0x3d] = 0
+        // shoff = 0x7fff_ffff_ffff_ffd0: the old `shoff + 40` and `(shoff + 32).toInt()` wrap,
+        // turning the header read into a negative array index. The subtraction check must reject first.
+        val wrap = zero.copyOf()
+        val shoff = longArrayOf(0xd0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f)
+        for (i in 0..7) wrap[0x28 + i] = shoff[i].toByte()
+        assertNull(Ek98937Module.adapt(wrap, "6.6.127"))
+        assertNull(Ek98937Module.vermagicOf(wrap))
+    }
 }

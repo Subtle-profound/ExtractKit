@@ -126,7 +126,8 @@ def main() -> int:
     sym.write_text(KALLSYMS, encoding="utf-8")
     tool = pathlib.Path(__file__).with_name("gen-config.py")
 
-    env = dict(**__import__("os").environ, PYTHONIOENCODING="utf-8")
+    env = dict(__import__("os").environ)
+    env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.run(
         [sys.executable, str(tool), "--kallsyms", str(sym), "--btf", str(btf), "--print"],
         capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
@@ -153,6 +154,7 @@ def main() -> int:
         "CRED_OFF_USER_NS": 0x90,
         "CRED_OFF_UCOUNTS": 0x98,
         "CRED_OFF_GROUPS": 0xA0,
+        "CRED_BLOB_OFF": 0x1f00,
     }
     bad = 0
     for macro, want in expect.items():
@@ -173,6 +175,11 @@ def main() -> int:
     m = re.search(r"#define TIMER_SITE_LOW21 (0x[0-9a-f]+)UL", out)
     if not m or int(m.group(1), 16) != (0xFFFFFFC0803AFC58 + 0x94) & 0x1FFFFF:
         print("FAIL: TIMER_SITE_LOW21 不对:", m.group(1) if m else None)
+        bad += 1
+
+    baseline_release = "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"
+    if f"kernel_release : {baseline_release}" not in out:
+        print("FAIL: kernel_release 头注释不是内置基线")
         bad += 1
 
     for macro, want in {

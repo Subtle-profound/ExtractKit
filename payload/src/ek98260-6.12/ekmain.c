@@ -273,9 +273,16 @@ static int ek_prep_ksu(const char *wd)
     } else if (strstr(krel, "-gdf8d34") != 0) {
         symdata = EK_SYMS_DF8D34;
         snprintf(syms, sizeof(syms), "%s/ko-syms-6.12.58-df8d34.txt", wd);
-    } else {
+    } else if (strstr(krel, "-g3a7ac") != 0) {
+        /* EK_SYMS_61258 was recovered from g3a7ac1674240 only.  Another
+         * 6.12.58 build (g42fcf008ff5c and friends) must not get a ko
+         * patched with this build's addresses; fall back to the plain
+         * uid-0 shell instead (ksu_prep_ok stays 0, no KSU_LOADED). */
         symdata = EK_SYMS_61258;
         snprintf(syms, sizeof(syms), "%s/ko-syms-6.12.58.txt", wd);
+    } else {
+        eklog("[!] 98260: no kernel symbol map for %s; using the plain uid-0 shell\n", krel);
+        return -1;
     }
     if (ek_write_file(syms, symdata, strlen(symdata), 0644) != 0)
         return -1;

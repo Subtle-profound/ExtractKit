@@ -52,7 +52,12 @@ object EkCalib {
                 log("! no usable device.cfg (uncalibrated / kernel not listed); wrong slide, stop")
                 return@withContext null
             }
-            Shell.pushFile("$WORK/device.cfg", cfg)
+            val (crc, cerr) = Shell.pushFile("$WORK/device.cfg", cfg, executable = false)
+            if (crc != 0) {
+                // 没落盘时标定器会读旧 cfg 或 C 端编译期默认值 → 算出错的 slide，必须停。
+                log("! device.cfg push failed (rc=$crc) ${cerr.take(160)}")
+                return@withContext null
+            }
             log("· device.cfg pushed (${cfg.size} B) for calibration anchors")
             val (prc, _) = Shell.pushFile("$WORK/ekcalib-calib", bytes, executable = true)
             if (prc != 0) {
@@ -61,8 +66,9 @@ object EkCalib {
             }
             // tracefs 的 enable 对 uid=2000 一律 EACCES；有 su 就用 su 跑
             // （Shizuku 以 root 启动时 user service 是 uid 0）。
-            val (_, idOut) = Shell.exec("su -c id 2>&1")
-            val useSu = idOut.contains("uid=0")
+            val (idRc, idOut) = Shell.exec("su -c id 2>&1")
+            // 只看返回码 0 且整行 uid=0："uid=2000" 之类不会命中；报错文本里的 uid=0 也不算数。
+            val useSu = idRc == 0 && Regex("(?:^|\\s)uid=0(?=\\s|\\()").containsMatchIn(idOut)
             log(if (useSu) "· calibration via su (root)" else "· calibration via shell (uid=2000); event channel may be denied, perf still tried")
             val cmd = if (useSu) {
                 "su -c 'cd $WORK && EK_CALIB_HOME=/data/local/tmp ./ekcalib-calib 2>&1'"
@@ -109,7 +115,7 @@ object EkCalib {
      * - holder   = 借 `events/kmem/rss_stat/enable` 写 `enable_event:kmem:<e>`
      * - instance = 在 `instances/ek/` 下开关（独立缓冲区，权限检查不同）
      *
-     * 三个都是 0 才算真的能收到；全非 0 时 EK-CALIB 的注入路径不可用，
+     * 三种写法任一种返回 0 即该事件有可用通道（三选一即可）；全非 0 时 EK-CALIB 的注入路径不可用，
      * 但**标定**仍能靠 perf 通道完成。
      */
     suspend fun preflight(ctx: Context, log: (String) -> Unit): Boolean = withContext(Dispatchers.IO) {

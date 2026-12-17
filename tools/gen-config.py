@@ -40,10 +40,10 @@ import time
 MAGIC_BTF = 0xEB9F
 
 # ---------------------------------------------------------------- 实测默认值
-# 这些是 dada（小米 15 / 6.6.118 android15-8 GKI）上的实测结果，仅作基线：
+# 这些是内置基线（HONOR PPG-AN00 / 6.6.118-android15-8-g554929766a0d）的实测结果，仅作基线：
 # 换机型/换固件必须重新测，尤其 EV_* 和三个 call site。
 DEFAULTS: dict = {
-    "kernel_release": "6.6.118-android15-8-g93e223c276e7-abogki500782043-4k",
+    "kernel_release": "6.6.118-android15-8-g554929766a0d-abogki544555896-4k",
     "ev": {
         "cache_alloc": 269,
         "cache_free": 272,
@@ -70,6 +70,7 @@ DEFAULTS: dict = {
     "vma_count": 50000,
     "selinux_blob_off": 0x8,
     "selinux_sid_kernel": 1,
+    "cred_blob_off": 0x1f00,
 }
 
 # 需要从 kallsyms 里解析的符号 → 生成的宏名
@@ -404,7 +405,7 @@ def render(syms, btf, m, args) -> tuple[str, list[str], list[str]]:
 #define CRED_OFF_USER_NS {h(cred_ns)}ULL
 #define CRED_OFF_UCOUNTS {h(cred_uc)}ULL
 #define CRED_OFF_GROUPS {h(cred_grp)}ULL
-#define CRED_BLOB_OFF 0x1f00UL
+#define CRED_BLOB_OFF {h(int(m['cred_blob_off']))}UL
 #define SELINUX_BLOB_OFF {h(int(m['selinux_blob_off']))}ULL
 #define SELINUX_SID_KERNEL {int(m['selinux_sid_kernel'])}U
 #define FULLCAP 0x1ffffffffffULL

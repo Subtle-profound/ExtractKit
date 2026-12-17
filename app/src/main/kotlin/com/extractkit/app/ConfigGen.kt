@@ -404,6 +404,8 @@ object ConfigGen {
         ext.forEach { v ->
             buf.clear(); buf.putLong(v); out.write(buf.array())
         }
+        // 这里不抛错：CalibrationModel.kt:649 直接调用本函数写盘/下发且未包 runCatching。
+        // 合法性由标定链路入口 cfgBytesForCurrentKernel() 的 takeIf { cfgBlobValid } 把关。
         return out.toByteArray()
     }
 
@@ -2995,29 +2997,88 @@ data class Known(
             val raw = runCatching { file.readBytes() }.getOrNull()
             if (raw != null && cfgBlobValid(raw)) return raw
         }
-        val p = profileFor(cur) ?: ProfileStore.match(ctx, cur) ?: return null
-        return runCatching { emitCfgBlob(p.symbols, p.offsets, p.measured, p.schedAnchors) }.getOrNull()
+        // 内置/导入候选逐个试：排在前面的 profile 拼不出合法 cfg 时，不应让后面的同内核候选陪葬。
+        val candidates = listOfNotNull(profileFor(cur), ProfileStore.match(ctx, cur))
+        return candidates.firstNotNullOfOrNull { p ->
+            runCatching { emitCfgBlob(p.symbols, p.offsets, p.measured, p.schedAnchors) }.getOrNull()
+                ?.takeIf { cfgBlobValid(it) }
+        }
     }
 
     /** Strict wire validation used before reusing a cached device.cfg. */
     fun cfgBlobValid(bytes: ByteArray): Boolean {
-        if (bytes.size < 448 || String(bytes, 0, 8, Charsets.US_ASCII) != "EXKCFG01") return false
+        // 与 payload/src/runtime_cfg.h 的 load_device_cfg() 逐条对齐：这里放行的 blob，
+        // C 端必须同样收下；否则 6.6 会静默跑编译期默认值、6.12 直接无布局可用。
+        if (bytes.size < 12 + 38 * 8 + 5 * 4 || bytes.size > 1024) return false
+        if (String(bytes, 0, 8, Charsets.US_ASCII) != "EXKCFG01") return false
         val b = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val count = b.getInt(8)
         if (count != 38 && count != 39) return false
-        val evEnd = 12 + count * 8 + 20
-        if (evEnd + 4 > bytes.size) return false
-        val anchors = b.getInt(evEnd)
+        if (b.remaining() < count * 8 + 20 + 4) return false   // 字段 + 5 个事件 id + anchors 计数
+        val v2 = count == 39
+        val f = LongArray(count)
+        b.position(12)   // 跳过 8 字节 magic + u32 count，再顺序读字段
+        for (i in 0 until count) f[i] = b.getLong()
+        // v2 在第 29 个字段后多一个重复的 cred_uid，逻辑字段号 i>=29 要整体后移一格。
+        fun field(i: Int): Long = f[if (v2 && i >= 29) i + 1 else i]
+        val itimerSize = field(16)
+        val itimerNode = field(17)
+        val timerObj = field(22)
+        val credUidOff = field(23)
+        val credSecurity = field(24)
+        val selinuxBlobOff = field(30)
+        // 5 个 u32 事件 id：C 端不校验取值，这里同样不校验。
+        b.position(12 + count * 8 + 20)
+        if (b.remaining() < 4) return false
+        val anchors = b.getInt()
         if (anchors !in 0..8) return false
-        val ext = evEnd + 4 + anchors * 8
-        if (ext + 16 + 18 * 8 != bytes.size) return false // magic8 + count4 + reserved4 + fields
-        if (String(bytes, ext, 8, Charsets.US_ASCII) != "EXKEXT01") return false
-        if (b.getInt(ext + 8) != 18 || b.getInt(ext + 12) != 0) return false
-        val stride = b.getLong(ext + 16 + 8 * 2)
-        val rbR = b.getLong(ext + 16 + 8 * 3)
-        val rbL = b.getLong(ext + 16 + 8 * 4)
-        val n = b.getLong(ext + 16 + 8 * 16)
-        return stride == 8L && rbR in 0..63 && rbL in 0..63 && n > 0
+        if (b.remaining() < anchors * 8) return false
+        b.position(b.position() + anchors * 8)
+        if (b.remaining() != 16 + 18 * 8) return false
+        if (String(bytes, b.position(), 8, Charsets.US_ASCII) != "EXKEXT01") return false
+        b.position(b.position() + 8)
+        if (b.getInt() != 18 || b.getInt() != 0) return false
+        val e = LongArray(18) { b.getLong() }
+        val capInheritable = e[0]
+        val capEffective = e[1]
+        val stride = e[2]
+        val rbR = e[3]
+        val rbL = e[4]
+        val osid = e[5]
+        val sid = e[6]
+        val bias = e[7]               // int64，有符号比较
+        val kmemSite = e[8]
+        val kmemPtr = e[9]
+        val kmemReq = e[10]
+        val kmemAlloc = e[11]
+        val pagePfn = e[12]
+        val pageOrder = e[13]
+        val pageGfp = e[14]
+        val pageMigra = e[15]
+        val perSlab = e[16]
+        val recordMin = e[17]
+        // C 端这些字段都是 uint64：用无符号比较，负的 Long 等同超大值，会被拒。
+        fun uGt(x: Long, y: Long) = java.lang.Long.compareUnsigned(x, y) > 0
+        fun uGe(x: Long, y: Long) = java.lang.Long.compareUnsigned(x, y) >= 0
+        if (timerObj == 0L || uGt(timerObj, 1L shl 20)) return false
+        if (itimerSize == 0L || uGt(itimerSize, timerObj)) return false
+        if (uGe(itimerNode, timerObj) || (itimerNode and 7L) != 0L) return false
+        if (stride != 8L) return false
+        if (uGe(credUidOff, credSecurity)) return false
+        if (uGt(capInheritable + 5 * stride, credSecurity)) return false
+        if (uGt(capEffective + 5 * stride, credSecurity)) return false
+        if (uGe(rbR, 64L) || uGe(rbL, 64L) || (rbR and 7L) != 0L || (rbL and 7L) != 0L) return false
+        if (uGt(itimerNode + rbR + 8, timerObj)) return false
+        if (uGt(itimerNode + rbL + 8, timerObj)) return false
+        if (perSlab == 0L || (perSlab and (perSlab - 1)) != 0L) return false
+        if (uGt(selinuxBlobOff, 4096L) || uGt(osid, 64L) || uGt(sid, 64L)) return false
+        if (bias < -128L || bias > 128L) return false
+        if (uGt(kmemSite, 128L) || uGt(kmemPtr, 128L) || uGt(kmemReq, 128L) || uGt(kmemAlloc, 128L)) return false
+        if (uGt(pagePfn, 128L) || uGt(pageOrder, 128L) || uGt(pageGfp, 128L) || uGt(pageMigra, 128L)) return false
+        if (uGt(24L, recordMin) || uGt(recordMin, 128L)) return false
+        if (uGt(pagePfn + 8, pageGfp) || uGt(pageOrder + 4, pageGfp)) return false
+        if (uGt(pageGfp + 8, 128L) || uGt(pageMigra + 4, 128L)) return false
+        return true
     }
 
     /**
@@ -3154,7 +3215,7 @@ data class Known(
             appendLine("#define CRED_OFF_USER_NS ${h(off.credUserNs)}ULL")
             appendLine("#define CRED_OFF_UCOUNTS ${h(off.credUcounts)}ULL")
             appendLine("#define CRED_OFF_GROUPS ${h(off.credGroups)}ULL")
-            appendLine("#define CRED_BLOB_OFF 0x1f00UL")
+            appendLine("#define CRED_BLOB_OFF ${h(m.credBlobOff)}UL")
             appendLine("#define SELINUX_BLOB_OFF ${h(m.selinuxBlobOff)}ULL")
             appendLine("#define SELINUX_SID_KERNEL ${m.selinuxSidKernel}U")
             appendLine("#define FULLCAP 0x1ffffffffffULL")

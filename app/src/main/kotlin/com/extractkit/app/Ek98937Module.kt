@@ -16,11 +16,11 @@ internal object Ek98937Module {
         val shoff = u64(source, 0x28)
         val shentsize = u16(source, 0x3a)
         // ELF64 extended numbering: real count lives in section 0 sh_size when shnum == 0.
-        if (u16(source, 0x3c) == 0 && (shoff < ELF_HEADER.toLong() || shoff + 40 > source.size.toLong())) return null
+        if (u16(source, 0x3c) == 0 && (shoff < ELF_HEADER.toLong() || shoff > source.size.toLong() - 40)) return null
         val shnum = if (u16(source, 0x3c) == 0) u64(source, (shoff + 32).toInt()).let { if (it > 0 && it < 65536) it.toInt() else 0 } else u16(source, 0x3c)
         val shstrndx = u16(source, 0x3e)
         if (shoff < ELF_HEADER.toLong() || shentsize < SECTION_HEADER || shnum < 3 || shstrndx == 0 || shstrndx >= shnum) return null
-        if (shoff + shnum.toLong() * shentsize > source.size.toLong()) return null
+        if (shoff > source.size.toLong() || shnum.toLong() * shentsize > source.size.toLong() - shoff) return null
         val shstr = section(source, shoff, shentsize, shstrndx) ?: return null
         val strOff = shstr.second
         val strSize = shstr.third
@@ -85,10 +85,10 @@ internal object Ek98937Module {
     fun vermagicOf(source: ByteArray): String? {
         if (source.size < ELF_HEADER || u16(source, 16) != 1 || u16(source, 18) != 183) return null
         val shoff = u64(source, 0x28); val shentsize = u16(source, 0x3a); val shstrndx = u16(source, 0x3e)
-        if (u16(source, 0x3c) == 0 && (shoff < ELF_HEADER.toLong() || shoff + 40 > source.size.toLong())) return null
+        if (u16(source, 0x3c) == 0 && (shoff < ELF_HEADER.toLong() || shoff > source.size.toLong() - 40)) return null
         val shnum = if (u16(source, 0x3c) == 0) u64(source, (shoff + 32).toInt()).let { if (it > 0 && it < 65536) it.toInt() else 0 } else u16(source, 0x3c)
         if (shoff < ELF_HEADER.toLong() || shentsize < SECTION_HEADER || shnum < 3 || shstrndx == 0 || shstrndx >= shnum) return null
-        if (shoff + shnum.toLong() * shentsize > source.size.toLong()) return null
+        if (shoff > source.size.toLong() || shnum.toLong() * shentsize > source.size.toLong() - shoff) return null
         val str = section(source, shoff, shentsize, shstrndx) ?: return null
         for (i in 1 until shnum) {
             val h = sectionHeaderOffset(shoff, shentsize, i)

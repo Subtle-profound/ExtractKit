@@ -119,6 +119,7 @@ object ProfileStore {
             kv[t.substring(0, i)] = t.substring(i + 1)
         }
         val prefix = kv["prefix"] ?: return null
+        if (prefix.isBlank()) return null
         val release = kv["release"] ?: prefix
         val name = kv["name"] ?: prefix
 
@@ -129,7 +130,12 @@ object ProfileStore {
             if (v == null || v < Int.MIN_VALUE || v > Int.MAX_VALUE) { badNum = true; return 0 }
             return v.toInt()
         }
-        fun lng(key: String, def: Long = 0L): Long = kv[key]?.let { parseNum(it) } ?: def
+        fun lng(key: String, def: Long = 0L): Long {
+            val raw = kv[key] ?: return def
+            val v = parseNum(raw)
+            if (v == null) { badNum = true; return def }   // 坏值不能静默当默认值（link.* / vmaCount）
+            return v
+        }
 
         val syms = HashMap<String, Long>()
         for ((k, v) in kv) if (k.startsWith("sym.")) {
@@ -155,7 +161,11 @@ object ProfileStore {
             credUcounts = num("off.credUcounts"),
             credGroups = num("off.credGroups"),
         )
-        val ev = (kv["ev"] ?: "269,272,273,275,277").split(',').mapNotNull { it.trim().toIntOrNull() }
+        // 位置有语义：任何一项不是整数就整份拒收。以前 mapNotNull 丢项会把后面的 id 左移错位
+        // （ev=269,272,x,275,277 → pageFree 变成 275）。
+        val evOrNull = (kv["ev"] ?: "269,272,273,275,277").split(',').map { it.trim().toIntOrNull() }
+        if (evOrNull.any { it == null }) return null
+        val ev = evOrNull.filterNotNull()
         val dm = ConfigGen.Measured()
         val credBlobOff = num("meas.ext.credBlobOff", dm.credBlobOff)
         val credCapInheritableOff = num("meas.ext.credCapInheritableOff", dm.credCapInheritableOff)
@@ -182,20 +192,22 @@ object ProfileStore {
             evPageFree = ev.getOrElse(2) { 273 },
             evPageAlloc = ev.getOrElse(3) { 275 },
             evPcpuDrain = ev.getOrElse(4) { 277 },
-            timerSiteOffset = num("meas.timerSiteOffset"),
-            credSiteLow21 = num("meas.credSiteLow21"),
-            credReq = num("meas.credReq"),
-            credAlloc = num("meas.credAlloc"),
-            taskAllocLow21 = num("meas.taskAllocLow21"),
-            taskAllocBytes = num("meas.taskAllocBytes"),
-            objectsPerSlab = num("meas.objectsPerSlab", 31),
-            paddingSlabs = num("meas.paddingSlabs", 150),
-            ntimers = num("meas.ntimers", 4096),
-            victimIdx = num("meas.victimIdx", 2048),
-            lockers = num("meas.lockers", 3),
-            vmaCount = lng("meas.vmaCount", 50000),
-            selinuxBlobOff = num("meas.selinuxBlobOff", 8),
-            selinuxSidKernel = num("meas.selinuxSidKernel", 1),
+            // 缺省回到 Measured 的默认值，而不是 0：手写/旧版 profile 漏写一项，
+            // 以前会变成 timerSiteOffset=0 / taskAllocBytes=0 这种静默错标定。显式写 0x0 仍是 0。
+            timerSiteOffset = num("meas.timerSiteOffset", dm.timerSiteOffset),
+            credSiteLow21 = num("meas.credSiteLow21", dm.credSiteLow21),
+            credReq = num("meas.credReq", dm.credReq),
+            credAlloc = num("meas.credAlloc", dm.credAlloc),
+            taskAllocLow21 = num("meas.taskAllocLow21", dm.taskAllocLow21),
+            taskAllocBytes = num("meas.taskAllocBytes", dm.taskAllocBytes),
+            objectsPerSlab = num("meas.objectsPerSlab", dm.objectsPerSlab),
+            paddingSlabs = num("meas.paddingSlabs", dm.paddingSlabs),
+            ntimers = num("meas.ntimers", dm.ntimers),
+            victimIdx = num("meas.victimIdx", dm.victimIdx),
+            lockers = num("meas.lockers", dm.lockers),
+            vmaCount = lng("meas.vmaCount", dm.vmaCount),
+            selinuxBlobOff = num("meas.selinuxBlobOff", dm.selinuxBlobOff),
+            selinuxSidKernel = num("meas.selinuxSidKernel", dm.selinuxSidKernel),
             credBlobOff = credBlobOff,
             credCapInheritableOff = credCapInheritableOff,
             credCapEffectiveOff = credCapEffectiveOff,

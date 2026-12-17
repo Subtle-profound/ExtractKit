@@ -42,8 +42,8 @@ if [ -r /proc/kallsyms ]; then
   awk 'NR==FNR {want[$1]=1; next} ($3 in want) && length($1)==16 && $1 !~ /^0+$/ {print $3, "0x" $1}' "$D/ek98937_symnames.txt" /proc/kallsyms > "$SYMS"
 fi
 # An empty table is not fatal: the engine falls back to its compiled-in symbol table.
-if ! grep -q "^0x" "$SYMS" 2>/dev/null; then L "runtime kallsyms unavailable; using compiled-in symbol table"; fi
-L "gl3 syms=$(grep -c "^0x" "$SYMS")/233"
+if ! grep -q " 0x" "$SYMS" 2>/dev/null; then L "runtime kallsyms unavailable; using compiled-in symbol table"; fi
+L "gl3 syms=$(grep -c " 0x" "$SYMS")/233"
 SEQF="$RD/seq"; echo 0 > "$SEQF"
 MARK=/data/local/tmp/rooted; rm -f "$MARK" "$RD/done.log"
 # Write plan. No manual calibration: the four GhostLock locks, ext4_fs_type and
@@ -136,7 +136,8 @@ as_root() {
   n=$(cat "$SEQF" 2>/dev/null); case "$n" in *[!0-9]*|"") n=0;; esac; n=$((n+1)); echo "$n" > "$SEQF"
   M="__ek${n}__"; : > "$RD/out"
   # Propagate the step exit status through the relay marker; a marker alone means the shell ran, not that the step succeeded.
-  printf "sh %s > %s/step.log 2>&1; __ek_rc=$?; echo %s=$__ek_rc\n" "$1" "$D" "$M" > "$RD/cmd"
+  # Both $? and $__ek_rc must reach the engine literally: escape them so this shell expands neither.
+  printf "sh %s > %s/step.log 2>&1; __ek_rc=\$?; echo %s=\$__ek_rc\n" "$1" "$D" "$M" > "$RD/cmd"
   j=0
   while [ "$j" -lt 90 ]; do
     if grep -q "^${M}=" "$RD/out" 2>/dev/null; then

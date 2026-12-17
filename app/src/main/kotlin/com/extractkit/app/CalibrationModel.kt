@@ -572,15 +572,16 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val blob = runCatching { ConfigGen.emitCfgBlob(p.symbols, p.offsets, m2, p.schedAnchors) }
-        if (blob.isFailure) {
-            fail("标定失败：cfg 生成失败（" + (blob.exceptionOrNull()?.message ?: "未知") + "）")
+            .getOrNull()?.takeIf { ConfigGen.cfgBlobValid(it) }
+        if (blob == null) {
+            fail("标定失败：cfg 未生成或未通过结构校验")
             return
         }
         val osVer = runCatching { System.getProperty("os.version").orEmpty() }.getOrDefault("")
         val same = osVer.isNotEmpty() && ConfigGen.sameKernel(osVer, p.release)
         verdictOk = true
         verdict = if (same) {
-            "✓ 可提权：已生成 device.cfg（${blob.getOrNull()?.size ?: 0} B），可以直接跑"
+            "✓ 可提权：已生成 device.cfg（${blob.size} B），可以直接跑"
         } else {
             "⚠ 这份 boot.img 的内核是 " + p.release.take(30) +
                 "…，与本机不同；同内核设备可导入后直接跑"
@@ -646,7 +647,12 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         val dir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "config").apply { mkdirs() }
         File(dir, "device_config.h").writeText(header)
 
-        val blob = ConfigGen.emitCfgBlob(syms, off, measured, ConfigGen.schedAnchorsFor(syms))
+        val blob = runCatching { ConfigGen.emitCfgBlob(syms, off, measured, ConfigGen.schedAnchorsFor(syms)) }
+            .getOrNull()?.takeIf { ConfigGen.cfgBlobValid(it) }
+        if (blob == null) {
+            log("! device.cfg 生成失败或未通过校验；未写盘、未下发")
+            return
+        }
         val cfgFile = ConfigGen.cfgFile(ctx)
         cfgFile.writeBytes(blob)
         log("device.cfg: ${blob.size} B → ${cfgFile.absolutePath}")
