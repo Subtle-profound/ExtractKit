@@ -186,3 +186,34 @@
 
 ### 8.4 仍未形成结论的链路
 98260、98937、perf 标定及其余未交付子智能体的专项审查结论本轮仍缺；§4/§7.3 的保留项维持原状。
+## 9. 迟到交付的 98260 / 98937 / calib 收尾（同日 20:37）
+
+`chain-98260`、`chain-98937`、`chain-calib` 在 §8 提交后交付。lead 逐项核对落盘 diff、源码调用关系与资产哈希，补齐回归测试并修订三处过宽路径。代码提交 `3c1550c review: finish late-delivered 98260/98937/calibration fixes`（15 文件，+190 / -1784，其中两份过时源码删除占 1730 行）；本报告随后单独提交。
+
+### 9.1 已修
+
+1. **98260 不混用 6.12.58 符号表（payload/src/ek98260-6.12/ekmain.c）**：`EK_SYMS_61258` 只来自 `6.12.58-g3a7ac1674240`。`ek_prep_ksu` 原来在非命中分支也无条件选 61258，现仅在 `strstr(krel, "-g3a7ac") != 0` 时使用；其它 release 记录 `[!] 98260: no kernel symbol map for %s; using the plain uid-0 shell` 并返回 -1。调用方 `ksu_prep_ok=0` 后仍可完成 uid0 阶段，但 `cve98260_main` 返回 0 时打印 `[-] 98260: uid0 only; KernelSU prep failed` 并返回 2，不再误报 KSU_LOADED。新增回归测试 `ek98260SymbolMapFallsBackToUid0InsteadOfReusing61258ForOtherBuilds`。
+2. **98937 脚本中继与 ELF 节表边界（assets/payload/ek98937/ek98937_chain.sh、Ek98937Module.kt）**：`as_root` 的 `printf` 参数移到单引号中继后，原 `$?` / `$__ek_rc` 会被本机 shell 提前展开（`set -u` 下首次中继即 unbound）；改为远端字面量 `__ek_rc=\$?; echo %s=\$__ek_rc`。符号诊断 awk 产出的列是 `name 0xaddr`，grep 改为匹配带前导空格的 `" 0x"`。Kotlin `adapt/vermagicOf` 的 `shoff + 40`、`shoff + shnum*entsize` 可由负 `shoff` 或 Long 回绕绕过，现拒绝负值并用减法形式比较 `shoff` 与节表总长不越过 `size`；新增 `wrappingSectionOffsetIsRejectedBeforeIndexing`。因资产字节变化，两份 `SHA256SUMS.txt` 同步把该脚本摘要更新为 `5fe1f67c86e584cd0c2559792c166df2071560fd52a955dfc513628f2751b17a`，仍 157 行且逐字节一致。新增测试 `ek98937RelayAndRuntimeSymbolsStayLiteralInTheScript`。
+3. **标定配置 blob 全路径校验（ConfigGen.kt、EkCalib.kt、ProfileStore.kt、CalibrationModel.kt）**：`cfgBytesForCurrentKernel` 对缓存命中仍核 `sameKernel + cfgBlobValid`，重新生成时遍历内建/导入候选，逐项捕获发射异常并仅返回通过结构校验的 blob；`cfgBlobValid` 按 `payload/src/runtime_cfg.h` 的 `load_device_cfg` 重写，核对尺寸 336–1024、magic、count 38/39、v2 字段、18 个 ext 字段的范围/步进/对象围栏（无符号比较），以及 uint64 无符号语义；`emitHeader` 的 `CRED_BLOB_OFF` 改为实际参数。`EkCalib` 的 `pushFile` 检查返回码，su 探测要求 rc=0 且精确匹配 `uid=0`；`ProfileStore` 拒收带前导空白的 prefix、事件数值解析失败整条拒绝、非法整数不冒充 0、缺省 measured 按 `ConfigGen.Measured` 默认而不是硬编码零值。lead 另收紧 `CalibrationModel.evaluate/applyToSoftware`：只在 `emitCfgBlob` 成功且 `cfgBlobValid` 为真后展示可提权/写盘/下发，非法 blob 只记录失败并不更新成功状态。
+4. **配置生成工具与自测（tools/gen-config.py、tools/test-gen-config.py）**：DEFAULTS 的基线内核改为当前 `6.6.118-android15-8-g554929766a0d-abogki544555896-4k`，新增 `cred_blob_off=0x1f00` 并模板化 `CRED_BLOB_OFF`；自测校验新头注释和 `CRED_BLOB_OFF`，并修复环境已有 `PYTHONIOENCODING` 时 `dict` 重复键崩溃。`PYTHONIOENCODING=utf-8 python tools/test-gen-config.py` 为 PASS。
+5. **删除确认过时的重复源码**：`payload/src/ksu_stage.sh`（466 行旧版；实际构建/测试推送的是 `app/src/main/assets/stage/ksu_stage.sh` 945 行新版）和 `payload/src/ek98260-6.12/uid0.c`（1264 行旧副本；实际使用 `ek-core-uid0.c`，`ekmain.c` 仅链接 `cve98260_main/cve98260_wait`，不编译该文件）。全仓无脚本/测试引用旧路径；两份删除已纳入 `3c1550c`，可用 git 恢复。
+
+### 9.2 本轮验证
+
+| 项 | 结果 |
+| --- | --- |
+| `tools/test-gen-config.py` | PASS（新基线头注释、CRED_BLOB_OFF 及合成配置全项） |
+| NDK C 语法检查 | `aarch64-linux-android31-clang -fsyntax-only -std=gnu11 -Wall -Wextra -I. -I.. ekmain.c` 返回 0，无输出 |
+| `testDebugUnitTest --rerun-tasks assembleRelease --no-daemon --console=plain` | **BUILD SUCCESSFUL in 1m 7s**，128 tasks executed |
+| 单测统计 | 98 XML，**452 tests / 0 failures / 0 errors / 14 skipped**；新增的 98260、98937 脚本与 ELF 节表边界用例均通过，`sha256SumsMatchesEveryAssetOnDisk` 通过 |
+| 发布产物 | `app/build/outputs/apk/release/app-release.apk` **28,630,118 B**（2026-12-17 20:36:26）；仅 2 条 R8 class-resource async parsing 工具链诊断，0 条 Kotlin `w:` 编译警告 |
+| 空白/编码 | `git diff HEAD --check` 无输出；新增测试源码的 Kotlin `$` 转义已修，生成器 LF 换行已统一 |
+| 最终日志 | `D:/deepseek work/_chain-review-late3.log`（中途两次红：新增测试 `$` 未转义、修改脚本后未同步清单，均已修正；失败日志 `_chain-review-late2.log` 留档） |
+
+### 9.3 仍未处理（保留，不阻塞本轮提交）
+
+- `payload/src/runtime_cfg.h` 的 `load_device_cfg` 读取失败仍静默返回 0 使用默认配置；暂未改共享 C 解释器，调用方 Kotlin 现已保证只下发通过校验的 blob。
+- `RunModel.kt` 的 `runCalib` 在 `EkCalib.calibrateOwn` 返回 null 时仍以 `allowUnmatched=true` 进入注入并只以最终 `settleOnModule` 裁决；`ExtractEngine` 的缺 cfg 拦截仅在 `!allowUnmatched` 时生效。该分支可能是有意的注入兜底，需产品语义决策，未盲改。
+- 98937 非 live 路径 `RunModel.run` 未传 `opsHex/initTaskOffHex/baseHex`，会命中 `EK98937_UNVERIFIED_ABI`，而 UI `adaptLabel` 可凭内核/lkm 资产标“已适配”；`Ek98937Root.patch` 对 GATE_PATCHED 内核硬拒（安全收紧）。是否调整文案或显式传入来源参数需真机与契约确认。
+- 98937 其余低优先：sh 中 `case "$BASE" in 0x*)` 对无前缀 `/proc/kallsyms` 近似死分支；`as_root policy.sh || true` 吞失败可能刻意；`kptr.sh` 未设 `set -eu`。`tools/gen-config.py` 的旧 preset 名 `dada` 为兼容故意保留。
+- §8.3 的 53361 真机参数契约、符号资产缺口与 §4/§7.3 的低优先项维持原状；本轮离线验证不能替代真机链路测试。
