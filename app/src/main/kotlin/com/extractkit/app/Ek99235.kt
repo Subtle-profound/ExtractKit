@@ -9,7 +9,8 @@ import java.util.concurrent.TimeUnit
 /**
  * 9.542: EK-99235（tracefs hist field_var UAF）独立链路。
  * 五写拿 uid0 + selinux permissive → harness cmd 模式在该窗口里跑 99491 那套
- * ksu_stage.sh（App 下发 + 管理器自家 ksud late-load），KSU_LOADED 是最终判据。
+ * ksu_stage.sh（App 下发 + 管理器自家 ksud late-load）；成功只认 /proc/modules 里出现
+ * kernelsu/ksu/ksud 模块（脚本 module_live），KSU_LOADED 仅用于排查。
  * 装管理器不再走 53361 post.sh，日志里不再有旧 post.sh 的 EK53361_* 前缀。
  *
  * 9.644：KASLR 开箱前置 —— 只有三种 slide 来源之一成立才继续（手动 slideHex /
@@ -64,13 +65,14 @@ internal object Ek99235 {
                 return Outcome(
                     false, "EK99235_NO_KERNEL",
                     "99235 内置表有 " + Ek99235Table.ENTRIES.size + " 条 per-build profile，这台（$kernel）不在表内；" +
-                        "先在「标定」里导入本机镜像（含 kallsyms 与 BTF），标定成功后会现场生成 7 个链接和 26 个结构键",
+                        "先在「标定」里导入本机镜像（含 kallsyms 与 BTF），标定成功后会现场生成 7 个链接和 58 个结构键（47 布局字段 + 9 cred 身份槽 + tpf_stride + cred_off）",
                 )
             }
             EkProfileForge.forge99235(ctx, kernel, localKs) ?: return Outcome(
                 false, "EK99235_NO_KERNEL",
                 "本机已标定，但 99235 布局生成失败：需符号表含全部 7 个链接（trace_event_reg/global_trace/…），" +
-                    "且标定镜像的 BTF 含 task_struct/cred/trace_event_*/event_trigger_data/hist_trigger_data 等 25 个字段",
+                    "且标定镜像的 BTF 含 task_struct/cred/trace_event_*/event_trigger_data/hist_trigger_data 等 47 个布局字段，" +
+                    "并能解析 9 个 cred 身份槽、tpf_stride 与 cred_off",
             )
         } else null
         val prof: ByteArray
@@ -105,7 +107,7 @@ internal object Ek99235 {
         if (gate != null) return gate
         log(
             if (hit != null) "· ek99235: 内核 $kernel → $tok（release ${hit.release}，${Ek99235Table.supportLabel(hit.support)}）"
-            else "· ek99235: 内核 $kernel 不在内置表 · 本机标定现场生成 7 链接 + 25 BTF 结构偏移 + cred 槽",
+            else "· ek99235: 内核 $kernel 不在内置表 · 本机标定现场生成 7 链接 + 58 结构键（47 布局字段 + 9 cred 身份槽 + tpf_stride + cred_off）",
         )
         log(
             "· ek99235: slide 来源 = " + when {
@@ -212,7 +214,8 @@ internal object Ek99235 {
             return Outcome(false, "EK99235_NO_VERDICT", why + "\n" + notes.toString().takeLast(1200))
         }
         val layers = ChainVerdict.parse(result)
-        val ok = layers.root
+        // 脚本唯一成功判据是 /proc/modules 的 module_live（成功行不含 root=1），不能用 layers.root
+        val ok = layers.ok
         // 9.588: 管理器是否就绪统一由 RunModel 按 /proc/modules 判，这里不再自报注册态
         val detail = buildString {
             appendLine("ek99235 verdict: $result")

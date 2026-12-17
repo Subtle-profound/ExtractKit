@@ -10,11 +10,13 @@ package com.extractkit.app
  *
  * 判定顺序：
  *   1. `su -c id` 里出现 `uid=0` —— 最硬的证据；
- *   2. payload 自报 `child report uid=0`（内部已经 `setresuid(0,0,0)=0`、
- *      读回 `resuid=0/0/0`）**且** `/proc/modules` 里有 `kernelsu` 模块 ——
- *      说明 cred 改写已经生效、KernelSU 也已加载；此时 `su` 不可用只是
- *      管理器还没给 shell 授权，属于“提权成功、管理器未授权”；
+ *   2. payloadOk 且成功标记含 `child report uid=0`（payload 自报已经
+ *      `setresuid(0,0,0)=0` 并读回 `resuid=0/0/0`）—— 此时 `su` 不可用只是
+ *      管理器还没给 shell 授权，属于“extract 层已改 cred、su 未授权”；
  *   3. 其余一律不算成功。
+ *
+ * 注意：本对象只看 extract 层的 cred 证据，不读 `/proc/modules`；最终是否成功
+ * 由 `RunModel.settleOnModule` 以实时 ksud/kernelsu 模块是否存在裁决（9.588）。
  */
 object Verdict {
 
@@ -27,8 +29,9 @@ object Verdict {
 
     /** 给界面用的一句话说明。 */
     /**
-     * 9.292: cred really changed and kernelsu really loaded, even when su is not authorized yet.
-     * The marker alone is never enough - "kernelsu" also matches "kernelsu ->(none)".
+     * 9.292: payload 自报 cred 已改（child report uid=0），即使 su 尚未授权也算 extract 层 rooted。
+     * 仅凭 payloadOk 不够：裸 "kernelsu" 会误命中 "kernelsu ->(none)"，必须匹配完整 child report 标记。
+     * 模块是否加载由 RunModel.settleOnModule 另行判定，不在本函数内。
      */
     fun rooted(verifyLines: List<String>, marker: String?, payloadOk: Boolean): Boolean {
         if (suUid0(verifyLines)) return true

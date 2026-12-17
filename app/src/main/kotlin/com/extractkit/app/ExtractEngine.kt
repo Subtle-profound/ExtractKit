@@ -597,10 +597,13 @@ class ExtractEngine(
         } else mode.target
         // 只有自己解析 device.cfg 的字节（通用 UID0、6.6 族）才需要 cfg 门；
         // 6.12 旧族常量编死在二进制里不依赖 cfg；9.654 adaptive 候选与通用 UID0 一样必须吃 cfg。
+        val armPrefs = ctx.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE)
+        // 99491 链走自己的 profile/标定（deployProfile），不消费 device.cfg，不能被 CFG 门提前挡死。
+        val wantsWacom = armPrefs.getBoolean("useEk99491tracefs", false)
         val needsCfg = pickedPayload === Payloads.UID0 || pickedPayload.name == "ek98260-6.6" ||
             pickedPayload === Payloads.ADAPTIVE_612
         log("[cfg] gate=hasCfg hasCfg=$hasCfg level=${env.match.level} allow=$allowUnmatched needsCfg=$needsCfg")
-        if (needsCfg && !hasCfg && !allowUnmatched) {
+        if (!wantsWacom && needsCfg && !hasCfg && !allowUnmatched) {
             return@withContext Outcome(
                 false, "NO_CFG",
                 """这台内核（${env.kernel}）没有可用的 device.cfg：
@@ -628,8 +631,6 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         // 常量按 build 编死，只跑 payload/ek99491tracefs/<已标定 build>，名单外直接拒跑。
         // 9.324：cred 补丁 + AVC permissive 窗口把 uid=0 交给它自己的 root 子进程，模块加载
         // 与管理器注册都在那个进程里完成（in-process finit_module），--exec 只跑 ksu_stage.sh 复核。
-        val armPrefs = ctx.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE)
-        val wantsWacom = armPrefs.getBoolean("useEk99491tracefs", false)
         if (wantsWacom) {
             val fam = ReleaseMatrix.familyOf(env.kernel) ?: ""
             // 9.408：不再按家族拦。99491 是全数据驱动的（偏移来自 profile、符号来自
@@ -734,7 +735,8 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             else -> log("! no success marker (${res.reason})")
         }
         if (res.ok && mode.persists) {
-            // 98260: child report 先到，ksud 在同一驻留进程里继续装载；等模块落定再判成功/刷新 UI。
+            // 98260: child report 先到，ksud 在同一驻留进程里继续装载；这里只等模块并记诊断日志，
+            // 不作为 Outcome.ok 的依据 —— 最终成功由 RunModel.settleOnModule 读 /proc/modules 裁决。
             onStageUpdate("ksud module after uid0")
             val moduleState = observeKsudModule(20_000L)
             log(when (moduleState) {
@@ -746,9 +748,10 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
 
         onStageUpdate("verify result")
         var verify = verify()
-        // 成功只认 root（su -c id / id / kernelsu 已加载）。
-        // 标记只说明 payload 自己认为跑完了，不能当证据 ——
+        // 本层 Outcome.ok 只表示 extract 层 uid：su -c id 显示 uid=0，或 payload 自报 cred 已改。
+        // 标记只说明 payload 自己认为跑完了，不能单独当证据 ——
         // 之前 marker="kernelsu" 被 "kernelsu →（无）" 命中，直接把失败报成成功。
+        // 模块是否加载（最终成功）由 RunModel.settleOnModule 另行读 /proc/modules 裁决。
         var rooted = isRooted(verify)
         var tries = 0
         while (!rooted && tries < 4) {
@@ -758,15 +761,17 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             tries++
         }
         verify.forEach { log("  $it") }
-        // su 不可用但「payload 自报 child uid=0 + kernelsu 已加载」时也算提权成功：
-        // 那种情况是管理器还没给 shell 授权，不是 exploit 没成功（见 Verdict 的注释）。
+        // su 不可用但 payload 自报 child uid=0 时，本层也算 rooted（extract 层 cred 已改）：
+        // 那种情况是管理器还没给 shell 授权，不是 exploit 没成功（见 Verdict 的注释）；
+        // 注意这里只说明 cred 已改，不代表内核模块已加载。
         if (!rooted && Verdict.rooted(verify, res.marker, res.ok)) {
             rooted = true
-            log("· su unauthorized, but cred changed and kernelsu loaded; counting as rooted")
+            log("· su unauthorized, but payload reported child uid=0 (cred changed); extract-layer rooted")
         }
         if (res.ok && !rooted) log("! marker hit without root: fail (marker is not evidence)")
 
         // fatal（内核异常特征）必须让整轮判失败，否则会误报成功；取 streaming 结果里的标志。
+        // 注意：persists 模式 ok 只按本层 rooted 判定，最终成功仍由 RunModel.settleOnModule 裁决。
         val ok = !res.fatal && if (mode.persists) rooted else res.ok
         Outcome(
             ok = ok,
@@ -1407,7 +1412,9 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         // root-shell grep was itself a binder call: when the service went away just
         // after the payload armed root, its DeadObjectException was logged as a
         // non-numeric ready count and turned a loaded KSU back into failure.
-        val late = res.marker == "[+] ksu ready" && res.failed == null && !res.fatal
+        // 成功线只由 stream 的最终结果决定：marker 后若超时、被 parked 或出现失败证据都不算 ready。
+        val late = res.ok && res.marker == "[+] ksu ready" && res.failed == null && !res.fatal &&
+            !res.timedOut && !res.parked
         log("\u00b7 late-load: " + (if (late) "ksu ready -> rooted" else "not ready") +
             " (marker=" + (res.marker ?: "none") + ", reason=" + res.reason + ")")
         val ok = late
@@ -1494,6 +1501,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         var eof = false
         var exit: Int? = null
         var keepAlive = false
+        var lastStageLabel: String? = null
         try {
         while (true) {
             // 每轮 poll 前响应取消：CancellationException 不进普通 catch，由 finally 清理后继续上抛。
@@ -1526,7 +1534,8 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             if (marker == null || !persistOnSuccess) log(line)
             val hit = StageMap.classify(line)
             if (hit != null) {
-                val (stage, label) = StageMap.nextLabel(null, hit.stage)
+                val (nextLabel, label) = StageMap.nextLabel(lastStageLabel, hit.stage)
+                lastStageLabel = nextLabel
                 if (label != null) onStageUpdate(label)
                 if (hit.fatal) {
                     log("!! kernel fault signature (panic/oops) in log; device may reboot")
@@ -1548,7 +1557,8 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
                     }
                 }
             }
-            if (marker == null && failed == null) {
+            // 失败标记与成功标记独立判定：成功行之后的 PARKED / forged cred 等失败证据不能被吞掉。
+            if (failed == null) {
                 val f = failMarkers.firstOrNull { line.contains(it) }
                 if (f != null) {
                     failed = f
@@ -1580,7 +1590,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             else -> "read interrupted"
         }
         return StreamOutcome(
-            marker != null && clean, marker, timedOut, reason, parked, fatal, failed, exit,
+            streamOutcomeOk(marker, clean, failed, fatal, parked), marker, timedOut, reason, parked, fatal, failed, exit,
             leftRunning = keepAlive && clean && !eof,
         )
     }

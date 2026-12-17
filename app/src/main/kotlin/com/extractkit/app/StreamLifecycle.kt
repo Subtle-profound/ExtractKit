@@ -291,3 +291,7 @@ internal fun streamEndAction(eof: Boolean, parked: Boolean, keepAlive: Boolean =
 /** 驻留型 payload 只在真正命中成功标记后才脱离读取，失败/超时仍走原有回收路径。 */
 internal fun detachPersistentSuccess(persistOnSuccess: Boolean, marker: String?): Boolean =
     persistOnSuccess && marker != null
+
+/** 流式结果的唯一成功判据：命中成功标记、正常结束，且之后没有出现任何失败证据（含 parked/fatal）。 */
+internal fun streamOutcomeOk(marker: String?, clean: Boolean, failed: String?, fatal: Boolean, parked: Boolean = false): Boolean =
+    marker != null && clean && failed == null && !fatal && !parked

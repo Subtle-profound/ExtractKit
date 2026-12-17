@@ -313,4 +313,15 @@ class StreamLifecycleTest {
             streamEndAction(eof = false, parked = false, keepAlive = false),
         )
     }
+
+    @Test fun streamOutcomeOk_requiresCleanFinishAndNoFailureEvidence() {
+        assertTrue(streamOutcomeOk(marker = "[+] ksu ready", clean = true, failed = null, fatal = false))
+        // 成功行之后又出现 PARKED / forged cred 等失败证据：即使正常 EOF 也不能算成功。
+        assertFalse(streamOutcomeOk(marker = "[+] ksu ready", clean = true, failed = "PARKED", fatal = false))
+        assertFalse(streamOutcomeOk(marker = "[+] ksu ready", clean = false, failed = null, fatal = false))
+        assertFalse(streamOutcomeOk(marker = "[+] ksu ready", clean = true, failed = null, fatal = true))
+        assertFalse(streamOutcomeOk(marker = null, clean = true, failed = null, fatal = false))
+        // parked 也是失败证据：即使 marker 命中且 EOF 干净，也不能算成功。
+        assertFalse(streamOutcomeOk(marker = "[+] ksu ready", clean = true, failed = null, fatal = false, parked = true))
+    }
 }

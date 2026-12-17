@@ -152,10 +152,11 @@ internal fun backendOf(
     when {
         ek98937 -> "CVE-2026-98937 · GhostLock 自适应引擎"
         ek99491TracefsRaw -> "CVE-2026-99491 · 99491 tracefs raw 分支"
+        // 与 start() 的路由顺序保持一致：98937 > raw(已禁用) > CALIB > 53361 > 99235 > wacom > 默认。
+        prefCalib -> "CVE-2026-98937 · perf 标定"
         ek -> "CVE-2026-53361 · 内核提权链"
         ek99235 -> "CVE-2026-99235 · tracefs hist UAF"
         wacom -> "CVE-2026-99491 · tracefs 分支"
-        prefCalib -> "CVE-2026-98937 · perf 标定"
         else -> "CVE-2026-98260 · posix timer UAF"
     }
 
@@ -218,38 +219,45 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun moduleObservation(waitMs: Long = 0L): ModuleObservation = observeKsudModule(waitMs)
 
-/**
- * Final verdict shared by every running chain. Engine markers, uid, manager registration and
- * cmd exit codes are diagnostic only. Always probe the module list, even after an engine failure.
- */
-private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L): Boolean {
-    val state = moduleObservation(waitMs)
-    val loaded = ksudModuleIsSuccess(state)
-    rooted = loaded
-    lastFail = ksudModuleFailureReason(state)
-    if (loaded) {
-        cleanupTmpAfterRoot()
-        if (!managerPkg.isNullOrBlank()) openManager = managerPkg
-        // 9.668: 所有链路共用同一成功判据，也在同一处落盘 boot 级成功记录；
-        // 之前只有通用链 / EK-CALIB 写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
-        val app = getApplication<Application>()
-        val bootId = ExtractEngine.localBootId()
-        if (bootId.isNotEmpty()) {
-            val editor = app.getSharedPreferences("run", Context.MODE_PRIVATE).edit()
-                .putString("last_ok_boot", bootId)
-            if (!managerPkg.isNullOrBlank()) editor.putString("last_ok_manager", managerPkg)
-            editor.apply()
+    /**
+     * Final verdict shared by every running chain. Engine markers, uid, manager registration and
+     * cmd exit codes are diagnostic only. Always probe the module list, even after an engine failure.
+     */
+    private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L): Boolean {
+        val state = moduleObservation(waitMs)
+        // 每次落定裁决都推进代次：并发中的 refresh() 只能写比它更早的观测。
+        verdictSeq++
+        settledThisRun = true
+        val loaded = ksudModuleIsSuccess(state)
+        rooted = loaded
+        lastFail = ksudModuleFailureReason(state)
+        if (loaded) {
+            cleanupTmpAfterRoot()
+            if (!managerPkg.isNullOrBlank()) openManager = managerPkg
+            // 9.668: 所有链路共用同一成功判据，也在同一处落盘 boot 级成功记录；
+            // 之前只有通用链 / EK-CALIB 写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
+            val app = getApplication<Application>()
+            val bootId = ExtractEngine.localBootId()
+            if (bootId.isNotEmpty()) {
+                val editor = app.getSharedPreferences("run", Context.MODE_PRIVATE).edit()
+                    .putString("last_ok_boot", bootId)
+                if (!managerPkg.isNullOrBlank()) editor.putString("last_ok_manager", managerPkg)
+                editor.apply()
+                okManagerPkg = managerPkg?.takeIf { it.isNotBlank() } ?: okManagerPkg
+                succeededThisBoot = true
+            }
+        } else {
+            log("! module check: $lastFail")
         }
-    } else {
-        log("! module check: $lastFail")
+        return loaded
     }
-    return loaded
-}
 
 
     /** 探测一次环境；从管理器/标定页回来、授权回调后都要调。 */
     fun refresh() {
         viewModelScope.launch {
+            val gen = runSeq
+            val vgen = verdictSeq
             val state = withContext(Dispatchers.IO) {
                 when {
                     !Shell.alive() -> ShellState.ABSENT
@@ -272,24 +280,30 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
             // 9.668: 链路运行期间 refresh() 可能与 start() 并发，不能用一次 su 探测覆盖
             // 本轮刚得出的 rooted 判定（成功后 Shell 断开时会把已提权翻回未就绪）。
             if (!busy) {
-                rooted = if (shellState == ShellState.CONNECTED) {
+                val probed = if (shellState == ShellState.CONNECTED) {
                     withContext(Dispatchers.IO) { runCatching { engine.hasRootNow() }.getOrDefault(false) }
                 } else {
                     // Shizuku 不可用时退回直接问 su（KSU 已接管的情况）
                     withContext(Dispatchers.IO) { runCatching { probeSuDirectly() }.getOrDefault(false) }
                 }
+                // 探测期间可能已有 start() 开跑或跑完（runSeq 变化）；只有代次未变才允许写 rooted。
+                // 若期间 settleOnModule 已给出本轮裁决（verdictSeq 变化），不得用探测值覆盖。
+                if (!busy && runSeq == gen && verdictSeq == vgen) rooted = probed
             }
             // 9.384：boot 级成功记录。直接读 /proc（不经 Shizuku），这样 Shizuku
             // 没启动/没授权时首页也不再喊「环境受限」，而是显示这次开机已经提权。
             val prefs = getApplication<Application>()
                 .getSharedPreferences("run", android.content.Context.MODE_PRIVATE)
             val okBoot = prefs.getString("last_ok_boot", null)
-            okManagerPkg = prefs.getString("last_ok_manager", null)?.takeIf { it.isNotBlank() }
             val nowBoot = withContext(Dispatchers.IO) { ExtractEngine.localBootId() }
-            succeededThisBoot = !okBoot.isNullOrBlank() && okBoot == nowBoot
-            if (succeededThisBoot && !bootSuccessLogged) {
-                bootSuccessLogged = true
-                log("\u00b7 this boot is already rooted (boot_id=" + nowBoot.take(8) + "); no Shizuku needed")
+            // 只有期间没有新的落定裁决才用这次读取覆盖 boot 成功态，否则会盖掉刚写入的成功记录。
+            if (verdictSeq == vgen) {
+                okManagerPkg = prefs.getString("last_ok_manager", null)?.takeIf { it.isNotBlank() }
+                succeededThisBoot = !okBoot.isNullOrBlank() && okBoot == nowBoot
+                if (succeededThisBoot && !bootSuccessLogged) {
+                    bootSuccessLogged = true
+                    log("\u00b7 this boot is already rooted (boot_id=" + nowBoot.take(8) + "); no Shizuku needed")
+                }
             }
             // 注意：不要因为「su 现在能用」就把刚才的失败擦掉（那是上一次诊断的证据）
             if (AppState.needsReprobe) {
@@ -345,6 +359,12 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
     }
 
     private var runSeq = 0
+
+    /** settleOnModule 的代次：refresh() 捕获后若已推进，就不得覆盖本轮裁决写下的状态。 */
+    private var verdictSeq = 0
+
+    /** 本轮 start() 是否已经由 settleOnModule 落定裁决；落定后 finally 不再用 su 探测去 refresh。 */
+    private var settledThisRun = false
 
     /** 9.644：当前提权运行的 Job，取消入口与 onCleared 都靠它真正 cancel 协程。 */
     private var runJob: Job? = null
@@ -408,9 +428,10 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
         persistLogs = true
         lastFail = null
         busy = true
+        settledThisRun = false
         stage = "准备"
         val rid = ++runSeq
-        log("· run#$rid start (busy=false)")
+        log("· run#$rid start")
         // 9.644: LAZY 保证 runJob 先赋值再启动协程体，cancelCurrentRun/onCleared 不会漏掉它。
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -440,39 +461,28 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
                     return@launch
                 }
                 if (native98937) {
-                    runEk98937()
+                    runEk98937(managerPkg)
                     return@launch
                 }
                 if (managerPkg.isNullOrBlank()) return@launch
-                val useCALIB = getApplication<Application>()
+                // 路由顺序与 backendOf() 的标签顺序一致：98937 > CALIB > 53361 > 99235 > 默认。
+                // 99491 tracefs raw 分支已固定禁用（Ek99491TracefsRaw 结构上恒失败），旧 prefs 里残留的
+                // raw 开关不再读取，避免把用户送进必然失败的链路。
+                val backendPrefs = getApplication<Application>()
                     .getSharedPreferences("backend", Context.MODE_PRIVATE)
-                    .getBoolean("useCALIB", false)
-                // 9.579: tracefs_raw 是用户在执行链路面板选中的独立链路（useEk99491TracefsRaw）。
-                // 9.619：用户选它只走 ExtractKit 品牌化两段原生自装载链；符号表可由内置表或本机标定提供，不再按版本号拒跑（原生两段仍为 6.1 构建）。
-                // 每颗 release 独立 syms 表；Ek99491TracefsRaw.run 读 uname -r 选附件官方 KO 的重定位表。
-                val useEk99491TracefsRaw = getApplication<Application>()
-                    .getSharedPreferences("backend", Context.MODE_PRIVATE)
-                    .getBoolean("useEk99491TracefsRaw", false)
-                if (useEk99491TracefsRaw) {
-                    runEk99491TracefsRaw(managerPkg)
-                    return@launch
-                }
+                val useCALIB = backendPrefs.getBoolean("useCALIB", false)
                 if (useCALIB) {
                     runCalib(managerPkg)
                     return@launch
                 }
-                val useEk99235 = getApplication<Application>()
-                    .getSharedPreferences("backend", Context.MODE_PRIVATE)
-                    .getBoolean("useEk99235", false)
-                if (useEk99235) {
-                    runEk99235(managerPkg)
-                    return@launch
-                }
-                val useEk53361 = getApplication<Application>()
-                    .getSharedPreferences("backend", Context.MODE_PRIVATE)
-                    .getBoolean("useEk53361", false)
+                val useEk53361 = backendPrefs.getBoolean("useEk53361", false)
                 if (useEk53361) {
                     runEk53361(managerPkg)
+                    return@launch
+                }
+                val useEk99235 = backendPrefs.getBoolean("useEk99235", false)
+                if (useEk99235) {
+                    runEk99235(managerPkg)
                     return@launch
                 }
                 val safeMode = getApplication<Application>()
@@ -514,29 +524,27 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
                 persistLogs = false          // 下一轮 start() 再打开，避免常驻写盘
                 // 不要无条件 refresh：它会用 hasRootNow() 覆盖本轮判定
                 // （成功后 Shell 断开时会把「已提权」翻回「未就绪」）。
-                if (!rooted) refresh()
+                // 本轮已由 settleOnModule 裁决（含提前返回的“模块已在”分支）就不再探测覆盖。
+                if (!settledThisRun && !rooted) refresh()
             }
         }
         runJob = job
         job.start()
     }
 
-    /** 99235（tracefs hist UAF）独立链路：五写拿 uid0+permissive，再用 53361 引擎 kaslrleak 算 slide 装管理器。 */
-    private suspend fun runEk98937() {
+    /** EK-98937（GhostLock 原生引擎）独立链路：提权与 ksud 装载由原生引擎完成，成败统一由 /proc/modules 判定。 */
+    private suspend fun runEk98937(managerPkg: String?) {
         val app = getApplication<Application>()
-        busy = true
         log("==== start: EK-98937 (GhostLock native engine) ====")
         val kernel = withContext(Dispatchers.IO) { runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("") }
         val outcome = withContext(Dispatchers.IO) { Ek98937.run(app, kernel, ::log, ::stage) }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg = null)) log("✓ /proc/modules 已有 ksud")
-        busy = false
+        if (settleOnModule(managerPkg)) log("✓ /proc/modules 已有 ksud；open manager")
     }
 
     private suspend fun runEk99235(managerPkg: String) {
         val app = getApplication<Application>()
-        busy = true
         log("==== start: EK-99235 (tracefs hist UAF -> five writes -> 99491 stage) ====")
         log("· manager: " + managerPkg)
         val kernel = withContext(Dispatchers.IO) {
@@ -551,11 +559,9 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
         if (settleOnModule(managerPkg)) log("✓ /proc/modules 已有 ksud；open manager")
-        busy = false
     }
     private suspend fun runEk53361(managerPkg: String) {
         val app = getApplication<Application>()
-        busy = true
         log("==== start: EK-53361 (manager so -> extractko -> loadko) ====")
         log("· manager: $managerPkg")
         val kernel = withContext(Dispatchers.IO) {
@@ -570,23 +576,8 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
         if (settleOnModule(managerPkg)) log("✓ /proc/modules 已有 ksud；open manager")
-        busy = false
     }
 
-    /** 9.619: 用户选定的 tracefs raw 独立链 —— 两段原生自装载（新官方 KO），符号表支持内置表或本机标定，不设版本号门。 */
-    private suspend fun runEk99491TracefsRaw(managerPkg: String) {
-        val app = getApplication<Application>()
-        busy = true
-        log("==== start: 99491 tracefs raw 独立链路（用户选定）====")
-        log("· manager: " + managerPkg)
-        val outcome = withContext(Dispatchers.IO) {
-            Ek99491TracefsRaw.run(app, ::log, ::stage)
-        }
-        log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
-        if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg)) log("✓ /proc/modules 已有 ksud；open manager")
-        busy = false
-    }
     private suspend fun runCalib(managerPkg: String) {
         val app = getApplication<Application>()
         log("==== start: CVE-2026-98937 calibrate -> CVE-2026-98260 inject ====")
@@ -601,7 +592,6 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
         val lastOk = prefs.getString("last_ok_boot", null)
         if (bootId.isNotEmpty() && bootId == lastOk) {
             log("[guard] already succeeded this boot (boot_id=${bootId.take(8)}); refuse repeat run")
-            busy = false
             lastFail = "already rooted once this boot; one run per kernel, reboot to retry"
             return
         }
@@ -611,7 +601,8 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
         log("· tracefs check: ${if (allowed) "ok" else "restricted (calibration uses perf)"}")
 
         stage = "CVE-2026-98937 · 事件自检"
-        EkCalib.preflight(app, ::log)
+        val preflightOk = EkCalib.preflight(app, ::log)
+        log("· preflight: ${if (preflightOk) "tracefs events available" else "tracefs events denied (calibration falls back to perf)"}")
 
         stage = "CVE-2026-98937 · 标定（自有）"
         val own = EkCalib.calibrateOwn(app, ::log)
@@ -626,7 +617,7 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
         }
 
         stage = "CVE-2026-98937 · 注入（CVE-2026-98260 判据）"
-        withContext(Dispatchers.IO) {
+        val outcome = withContext(Dispatchers.IO) {
             engine.run(
                 Modes.byId("chain_uid0"),
                 allowUnmatched = true,
@@ -637,11 +628,13 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
                 pfnBaseHex = own?.second?.ifBlank { null },
             )
         }
+        log("---- result: ${outcome.stage} ok=${outcome.ok} ----")
+        if (outcome.detail.isNotBlank()) log(outcome.detail)
         // Only the live module counts. Neither the flow's report nor a second su probe is a verdict.
+        // settleOnModule 已经统一把 last_ok_boot / last_ok_manager 落盘，这里只补一条日志。
         if (settleOnModule(managerPkg)) {
             log("✓ /proc/modules 已有 ksud；open manager")
             if (bootId.isNotEmpty()) {
-                prefs.edit().putString("last_ok_boot", bootId).apply()
                 log("[guard] recorded success for this boot (boot_id=${bootId.take(8)})")
             }
         }

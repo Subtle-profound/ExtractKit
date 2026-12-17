@@ -158,7 +158,7 @@ internal object Ek53361 {
             val gz = if (hit == null) null else asset(ctx, "$KSYMS_ASSET_DIR/full/$gzName")
             if (gz != null) {
                 pushes.add(Triple("$KSYMS_DIR/full-" + tok + ".ksg", gz, false))
-                log("· ek53361: 全量 kallsyms " + gz.size + " B（gz）-> $KSYMS_DIR/full-" + tok + ".ksyms.gz")
+                log("· ek53361: 全量 kallsyms " + gz.size + " B（gz）-> $KSYMS_DIR/full-" + tok + ".ksg（post.sh 解压并改名为 .ksyms）")
             } else if (localKs != null) {
                 // 9.520: 本机标定已经产出了这颗内核的全量表（通常 3~4 MB，比随包 gz 更全且同 build），
                 // 这时缺的只是 apk 内的副本，不该再提示用户去标定。

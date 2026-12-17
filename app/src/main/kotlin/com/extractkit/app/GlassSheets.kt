@@ -168,7 +168,8 @@ internal fun BackendSheet(onClose: () -> Unit) {
     var useEk53361 by remember { mutableStateOf(prefs.getBoolean("useEk53361", false)) }
     var useEk99235 by remember { mutableStateOf(prefs.getBoolean("useEk99235", false)) }
     var wacomMode by remember { mutableStateOf(prefs.getString("wacomMode", "tracefs") ?: "tracefs") }
-    var useEk99491TracefsRaw by remember { mutableStateOf(prefs.getBoolean("useEk99491TracefsRaw", false)) }
+    // 该分支固定禁用：不把旧 prefs 残留当作可选中状态；任一次 pick 都会把它写回 false。
+    var useEk99491TracefsRaw by remember { mutableStateOf(false) }
     var useEk98937 by remember { mutableStateOf(prefs.getBoolean("useEk98937", false)) }
 
     // 9.328：默认那条 98260 posix timer 链保留。9.527（m21649）：99491 只保留 tracefs 一支，
@@ -218,6 +219,13 @@ internal fun BackendSheet(onClose: () -> Unit) {
             null,
         )
         RowItem(
+            "CVE-2026-98937 · perf 标定",
+            "自有标定 → 98937 注入（CVE-2026-98260 判据）",
+            if (useCALIB) SheetOk else SheetSub,
+            { pick(true) },
+            null,
+        )
+        RowItem(
             "CVE-2026-53361 · 内核提权链",
             "环境闸门 → 泄漏 cred → 写权限 → uid0 → 装模块",
             if (useEk53361) SheetOk else SheetSub,
@@ -238,9 +246,8 @@ internal fun BackendSheet(onClose: () -> Unit) {
             null,
         )
         RowItem(
-            "CVE-2026-99491 · tracefs raw 分支", "符号表泄露 slide 并装载管理器 · 标定后可用",
-            if (useEk99491TracefsRaw) SheetOk else SheetSub,
-            { pick(false, ek99491TracefsRaw = true) },
+            "CVE-2026-99491 · tracefs raw 分支", "结构上不受支持 · 9.624 起固定禁用（fail-closed）",
+            SheetSub, null,
             null,
         )
     }

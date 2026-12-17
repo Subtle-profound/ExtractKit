@@ -58,9 +58,11 @@ class PayloadChainRegressionTest {
     @Test fun tracefsVerdictComesFromTheObservedStreamNotASecondDeadBinder() {
         val source = text("kotlin/com/extractkit/app/ExtractEngine.kt")
         assertTrue(source.contains("markers = listOf(\"[+] ksu ready\")"))
-        assertTrue(source.contains("res.marker == \"[+] ksu ready\" && res.failed == null && !res.fatal"))
+        // 只认 stream 的最终成功：marker 之外还要求 ok（clean 收尾、无失败证据）、未超时、未 parked。
+        assertTrue(source.contains("val late = res.ok && res.marker == \"[+] ksu ready\" && res.failed == null && !res.fatal &&"))
+        assertTrue(source.contains("!res.timedOut && !res.parked"))
         assertFalse(source.contains("[+] ksu ready' \" + runLog"))
         assertFalse(source.contains("val lateLines = one("))
-        assertTrue(source.contains("val late = res.marker == \"[+] ksu ready\""))
+        assertTrue(source.contains("streamOutcomeOk(marker, clean, failed, fatal, parked)"))
     }
 }

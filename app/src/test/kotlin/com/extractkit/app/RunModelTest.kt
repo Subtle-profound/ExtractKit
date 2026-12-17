@@ -186,9 +186,12 @@ class RunModelTest {
         // One preflight read, one probe in the shared helper; every branch uses that helper.
         assertEquals(3, Regex("moduleObservation\\(").findAll(src).count())
         assertTrue(src.contains("if (moduleObservation() == ModuleObservation.LOADED)"))
-        assertEquals(8, Regex("settleOnModule\\(").findAll(src).count())
+        assertEquals(7, Regex("settleOnModule\\(").findAll(src).count())
         assertEquals(5, Regex("settleOnModule\\(managerPkg\\)").findAll(src).count())
-        assertTrue(src.contains("settleOnModule(managerPkg = null)"))
+        // 99491 tracefs raw 已固定禁用：RunModel 不再读取旧的 raw 开关，也不再有 raw 分支。
+        assertFalse(src.contains("useEk99491TracefsRaw"))
+        assertFalse(src.contains("runEk99491TracefsRaw"))
+        assertFalse(src.contains("settleOnModule(managerPkg = null)"))
         assertTrue(src.contains("rooted = loaded"))
         assertTrue(src.contains("val state = moduleObservation(waitMs)"))
         assertFalse(src.contains("rooted = outcome.ok"))
@@ -198,6 +201,28 @@ class RunModelTest {
         // Diagnostics may still contain outcome.ok; never assign or branch the verdict on it.
         assertFalse(src.contains("if (outcome.ok)"))
         assertFalse(src.contains("out.ok"))
+        // 提前返回路径同样落定裁决：finally 不能再因 !rooted 去 refresh 覆盖。
+        assertTrue(src.contains("if (!settledThisRun && !rooted) refresh()"))
+        assertTrue(src.contains("if (!busy && runSeq == gen && verdictSeq == vgen) rooted = probed"))
+    }
+
+    @Test
+    fun startRoutingOrderMatchesBackendLabelPriority() {
+        val src = java.io.File("src/main/kotlin/com/extractkit/app/RunModel.kt").readText()
+        val start = src.substringAfter("fun start(").substringBefore("private suspend fun runEk98937")
+        val iCalib = start.indexOf("val useCALIB =")
+        val i53361 = start.indexOf("val useEk53361 =")
+        val i99235 = start.indexOf("val useEk99235 =")
+        // CALIB > 53361 > 99235；98937 在最前提前返回，默认链路兜底。
+        assertTrue(iCalib >= 0 && i53361 > iCalib && i99235 > i53361)
+        assertTrue(start.indexOf("if (native98937)") in 0 until iCalib)
+        assertTrue(start.contains("val outcome = engine.run(mode, false, ::stage, managerPkg, safeMode)"))
+        // 本轮落定后 finally 不得再 refresh 覆盖。
+        assertTrue(start.contains("settledThisRun = false"))
+        assertTrue(start.contains("if (!settledThisRun && !rooted) refresh()"))
+        // 标签侧同序：CALIB 优先于 53361，53361 优先于 99235。
+        assertEquals("CVE-2026-98937 · perf 标定", backendOf(prefCalib = true, ek = true, ek99235 = true))
+        assertEquals("CVE-2026-53361 · 内核提权链", backendOf(prefCalib = false, ek = true, ek99235 = true))
     }
 
     @Test

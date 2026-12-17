@@ -179,7 +179,8 @@ class GlassMainActivity : ComponentActivity() {
             var backendCALIB by remember { mutableStateOf(backendPrefs.getBoolean("useCALIB", false)) }
             var backendEk99491tracefs by remember { mutableStateOf(backendPrefs.getBoolean("useEk99491tracefs", false)) }
             var backendEk99235 by remember { mutableStateOf(backendPrefs.getBoolean("useEk99235", false)) }
-            var backendEk99491TracefsRaw by remember { mutableStateOf(backendPrefs.getBoolean("useEk99491TracefsRaw", false)) }
+            // 99491 tracefs raw 已固定禁用：忽略旧 prefs 残留，界面/路由都不再进入该分支。
+            var backendEk99491TracefsRaw by remember { mutableStateOf(false) }
     var backendEk by remember { mutableStateOf(backendPrefs.getBoolean("useEk53361", false)) }
             var backendEk98937 by remember { mutableStateOf(backendPrefs.getBoolean("useEk98937", false)) }
             var backendEk99491tracefsMode by remember {
@@ -199,12 +200,8 @@ class GlassMainActivity : ComponentActivity() {
             // 53361 链的驱动只能由「装活即接管」的管理器提供（Nova / SukiSU / KowSU）。
             // 9.532: 不再强制成 SukiSU —— 用户手选了本表里的另一家就按他的跑，
             // 否则驱动注册到别的包名下，管理器一打开还是「未安装」。
-            // 99491 tracefs raw 是官方 KernelSU 独立链：只认官方管理器，旧的手动包名也不得透传。
-            val runChoice = remember(backendEk, backendEk99491TracefsRaw, backendEk98937, sheet, model.rooted) {
+            val runChoice = remember(backendEk, sheet, model.rooted) {
                 when {
-                    backendEk99491TracefsRaw || backendEk98937 -> ManagerChooser.forTracefsRaw(
-                        installedPkgs(), MANAGERS, managerOverride(),
-                    )
                     backendEk -> ManagerChooser.forEk53361(
                         installedPkgs(), MANAGERS.keys.toList(), MANAGERS, managerOverride(),
                     ) ?: choice
@@ -275,8 +272,7 @@ class GlassMainActivity : ComponentActivity() {
                 onTheme = { EkTheme.toggle(this) },
                 device = device,
                 kernel = kernel,
-                manager = if ((backendEk98937 || backendEk99491TracefsRaw) && runChoice.pkg == null)
-                    "仅支持 KernelSU · 点这里选择" else runChoice.summary,
+                manager = runChoice.summary,
                 managerLocked = false,
                 backendLabel =
             backendOf(backendCALIB, backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235, backendEk99491TracefsRaw, backendEk98937),
@@ -404,7 +400,7 @@ class GlassMainActivity : ComponentActivity() {
                         backendEk99491tracefs = backendPrefs.getBoolean("useEk99491tracefs", false)
                         backendEk99235 = backendPrefs.getBoolean("useEk99235", false)
             backendEk = backendPrefs.getBoolean("useEk53361", false)
-                        backendEk99491TracefsRaw = backendPrefs.getBoolean("useEk99491TracefsRaw", false)
+                        backendEk99491TracefsRaw = false
                         backendEk98937 = backendPrefs.getBoolean("useEk98937", false)
                         backendEk99491tracefsMode = backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs"
                         AppState.lastBackendCalib = backendCALIB
