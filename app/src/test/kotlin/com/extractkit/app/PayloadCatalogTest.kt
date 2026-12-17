@@ -62,6 +62,43 @@ class PayloadCatalogTest {
     }
 
     @Test
+    fun sha256SumsMatchesEveryAssetOnDisk() {
+        val root = assetsRoot()
+        val sums = File(root, "SHA256SUMS.txt")
+        assertTrue("SHA256SUMS.txt 不存在", sums.isFile)
+        val listed = sums.readLines()
+            .filter { it.isNotBlank() }
+            .associate { line ->
+                val idx = line.indexOf("  ")
+                require(idx > 0) { "SHA256SUMS 行格式不对: $line" }
+                line.substring(idx + 2).trim() to line.substring(0, idx).trim().lowercase()
+            }
+        val failures = mutableListOf<String>()
+        for ((rel, expected) in listed) {
+            val f = File(root, rel)
+            if (!f.isFile) {
+                failures += "清单中的 $rel 不存在"
+                continue
+            }
+            val actual = sha256(f)
+            if (actual != expected) failures += "$rel: 清单=${expected.take(16)} 实际=${actual.take(16)}"
+        }
+        val onDisk = root.walkTopDown()
+            .filter { it.isFile }
+            .map { it.relativeTo(root).invariantSeparatorsPath }
+            .filter { it != "SHA256SUMS.txt" && it != "payload/SHA256SUMS.txt" }
+            .toList()
+        for (rel in onDisk) {
+            if (rel !in listed) failures += "磁盘资产 $rel 未列入 SHA256SUMS.txt"
+        }
+        assertTrue("SHA256SUMS 与磁盘资产不一致：\n" + failures.joinToString("\n"), failures.isEmpty())
+        val copy = File(root, "payload/SHA256SUMS.txt")
+        if (copy.isFile) {
+            assertEquals("payload/SHA256SUMS.txt 与根清单漂移", sums.readText(), copy.readText())
+        }
+    }
+
+    @Test
     fun sha256SumsCoversEveryAssetPayload() {
         val root = assetsRoot()
         // 权威清单是 build_payload.py / build_fam.py 共同维护的 assets/SHA256SUMS.txt；

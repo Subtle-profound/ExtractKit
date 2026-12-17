@@ -173,13 +173,16 @@ static int vuln_precheck(const char *who, int argc, char **argv,
         }
     }
 
-    if (known && !blocked) {
+    if (known && !blocked && cve98260_active_profile->verified) {
         static char vbuf[128];
 
         snprintf(vbuf, sizeof(vbuf), "profile match: %s",
                  cve98260_active_profile->label);
         verdict = vbuf;
         ok = 1;
+    } else if (known && !blocked) {
+        verdict = "unverified profile (runtime validation pending); --force required";
+        ok = force;
     } else if (known) {
         verdict = "known profile but environment check failed";
         ok = force;

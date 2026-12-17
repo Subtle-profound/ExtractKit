@@ -123,6 +123,7 @@ object ImageUnpack {
         log: (String) -> Unit,
     ): File? {
         resolver.openInputStream(uri)?.use { rawIn ->
+            var targetName: String? = null
             ZipInputStream(BufferedInputStream(rawIn, 1 shl 16)).use { zin ->
                 var exact: ZipEntry? = null
                 var fallback: ZipEntry? = null
@@ -139,12 +140,28 @@ object ImageUnpack {
                     log("! zip 里没有 .img 条目（可能只有 payload.bin 的整包 OTA），请用 payload-dumper-go 抽 boot.img")
                     return null
                 }
-                log("zip 里挑中 " + pick.name + "（" + pick.size / 1024 / 1024 + " MiB）")
+                targetName = pick.name
+            }
+            if (targetName == null) return@use null
+            // 重新开流按名字定位：fallback 命中后上一轮循环不会 break，
+            // 如果沿用同一 zin 会从 fallback 条目之后开始读。
+            val raw2 = resolver.openInputStream(uri) ?: return@use null
+            ZipInputStream(BufferedInputStream(raw2, 1 shl 16)).use { zin2 ->
+                var e2: ZipEntry? = null
+                while (true) {
+                    val e = zin2.nextEntry ?: break
+                    if (e.name == targetName) { e2 = e; break }
+                }
+                if (e2 == null) {
+                    log("! 二次定位 zip 条目失败：" + targetName)
+                    return null
+                }
+                log("zip 里挑中 " + targetName + "（" + e2.size / 1024 / 1024 + " MiB）")
                 var total = 0L
                 out.outputStream().use { os ->
                     val buf = ByteArray(1 shl 16)
                     while (true) {
-                        val n = zin.read(buf)
+                        val n = zin2.read(buf)
                         if (n <= 0) break
                         total += n
                         if (total > MAX_UNPACK) {
@@ -183,9 +200,13 @@ object ImageUnpack {
         log: (String) -> Unit,
     ): File? {
         val a = File(context.cacheDir, "boot-unpacked.single.img").apply { delete() }
-        val one = pump(resolver, uri, a, "zstd", log) { i ->
-            io.airlift.compress.zstd.ZstdInputStream(BufferedInputStream(i, 1 shl 16))
-        }
+        // 32 MiB 分块的多帧文件让单流解码读到帧间零填充时抛 IOException；
+        // 这里必须吞掉并按“单流失败”处理，否则异常越过 unpack() 直接 null，chunked 分支永远轮不到。
+        val one = runCatching {
+            pump(resolver, uri, a, "zstd", log) { i ->
+                io.airlift.compress.zstd.ZstdInputStream(BufferedInputStream(i, 1 shl 16))
+            }
+        }.getOrNull()
         if (one != null && bootComplete(one)) {
             if (!one.renameTo(out)) {
                 one.copyTo(out, true)

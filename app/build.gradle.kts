@@ -20,7 +20,9 @@ android {
         targetSdk = 35
     versionCode = 857
     versionName = "9.668"
-        // 9.651：所有运行链路只�?/proc/modules 中存�?ksud/kernelsu 模块判成功�?        resourceConfigurations += listOf("zh", "en")
+        // 9.651：所有运行链路只认 /proc/modules 中是否存有 ksud/kernelsu 模块。
+        // 9.668：修复第 23 行注释吞掉换行导致资源语言限定失效的问题。
+        resourceConfigurations += listOf("zh", "en")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -49,7 +51,7 @@ android {
         getByName("main").java.srcDirs("src/main/kotlin")
     }
     androidResources {
-        noCompress += listOf("ek98260", "ek98260-6.6", "ek98260-6.12", "ek98260-6.18")
+        noCompress += listOf("ek98260", "ek98260-6.6", "ek98260-6.12")
     }
     lint {
  // AGP 8.7 lint crashes on Kotlin 2.4; release lint is disabled
@@ -60,8 +62,7 @@ android {
     packaging {
         jniLibs.useLegacyPackaging = false
         resources {
- // keep the unpacked native lib out; assets carry it as .gz
-            excludes += "assets/ekcalib/libekcalib.so"
+            // 9.668：移除失效的 assets/ekcalib/libekcalib.so 排除项（该路径与 .gz 资产均已不存在）。
             excludes += setOf(
                 "META-INF/*.version",
                 "META-INF/*.kotlin_module",

@@ -47,10 +47,15 @@ static int wr(const char *path, const char *val)
 	int fd = open(path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0)
 		return -errno;
-	ssize_t n = write(fd, val, strlen(val));
+	size_t len = strlen(val);
+	ssize_t n = write(fd, val, len);
 	int e = errno;
 	close(fd);
-	return n < 0 ? -e : 0;
+	if (n < 0)
+		return -e;
+	if ((size_t)n != len)
+		return -EIO;
+	return 0;
 }
 
 static long long rd_ll(const char *path, long long dflt)

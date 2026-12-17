@@ -1,6 +1,7 @@
 package com.extractkit.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -17,7 +18,7 @@ class Boot612ProbeTest {
 
     @Test
     fun sites() {
-        val raw = img() ?: return
+        val raw = img().also { assumeTrue("fixture boot.img absent", it != null) }!!
         val info = BootImage.parseHeader(raw.copyOfRange(0, 4096))!!
         println("[p] kernel at " + info.kernelOffset + " size " + info.kernelSize)
         val image = raw.copyOfRange(info.kernelOffset.toInt(), info.kernelOffset.toInt() + info.kernelSize)
@@ -26,10 +27,7 @@ class Boot612ProbeTest {
         // 9.533：Downloads/boot.img 是用户随时会替换的文件。这份断言只对 6.12.58-gdf8d34 成立
         //   （三处 low21 是该 build 的代码布局常量）；换了别的内核就该跳过，而不是把别人的镜像
         //   当成本 build 判失败。
-        if (rel == null || !rel.contains("6.12.58-gdf8d34")) {
-            println("[p] skip: 该镜像不是 6.12.58-gdf8d34（release=" + rel + "）")
-            return
-        }
+        assumeTrue("image not 6.12.58-gdf8d34: $rel", rel != null && rel.contains("6.12.58-gdf8d34"))
         val found = KallsymsFinder.find(image)!!
         println("[p] syms=" + found.symbols.size)
         val r = CallSiteFinder.find(image, found.symbols, found.relativeBase)!!

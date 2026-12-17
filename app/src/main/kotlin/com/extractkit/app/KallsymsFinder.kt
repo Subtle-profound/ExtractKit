@@ -340,9 +340,14 @@ object KallsymsFinder {
         return true
     }
 
-    private fun plausibleAddr(v: Long): Boolean {
+    /**
+     * 内核 VA 必须落在高 16 位全 1 的半区（0xFFFF_0000_0000_0000 起，上界 2^64）。
+     * 这里旧实现写成 "u < 0x1000000000000uL"（2^48），与下界交集为空，
+     * 导致 absoluteLayout 的地址表校验恒失败（老内核无 relative_base 的布局永远解不出）。
+     */
+    internal fun plausibleAddr(v: Long): Boolean {
         val u = v.toULong()
-        return u >= 0xFFFF000000000000uL && u < 0x1000000000000uL
+        return u >= 0xFFFF000000000000uL
     }
 
     private fun buildSymbolsAbs(

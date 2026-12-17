@@ -397,6 +397,8 @@ class ExtractEngine(
                 allOk = false
             }
         } else {
+            // 9.668: 没有可用 cfg 时必须删掉上一轮残留的 device.cfg，否则 payload 会读到旧标定。
+            Shell.exec("rm -f $target 2>/dev/null")
             log("· no matching device.cfg; payload uses builtin constants")
         }
         allOk
@@ -524,12 +526,20 @@ class ExtractEngine(
         val done = last ?: Outcome(false, "CHAIN", "empty chain")
         // 只有本轮真的拿到 uid=0（不是开机前就有 root）才记 last_ok_boot。
         if (done.ok && !rootAtStart && bootId.isNotEmpty()) {
-            // 9.384：连同这次用的管理器包名一起记，Shizuku 不在时首页也能点开它。
-            prefs.edit()
-                .putString("last_ok_boot", bootId)
-                .putString("last_ok_manager", managerPkg.orEmpty())
-                .apply()
-            log("[guard] recorded success for this boot (boot_id=${bootId.take(8)})")
+            // 9.668: 单步链的成功判据是 uid0；开机级成功记录必须与模型层一致——
+            // 只有 ksud/kernelsu 模块真的出现在 /proc/modules 里才落盘，避免把
+            // 「拿到 uid0 但模块没加载」记成整次开机已成功。
+            val moduleLoaded = observeKsudModule(20_000L) == ModuleObservation.LOADED
+            if (moduleLoaded) {
+                // 9.384：连同这次用的管理器包名一起记，Shizuku 不在时首页也能点开它。
+                prefs.edit()
+                    .putString("last_ok_boot", bootId)
+                    .putString("last_ok_manager", managerPkg.orEmpty())
+                    .apply()
+                log("[guard] recorded success for this boot (boot_id=${bootId.take(8)})")
+            } else {
+                log("[guard] uid0 seen but ksud module not loaded; not recording boot success")
+            }
         }
         done
     }

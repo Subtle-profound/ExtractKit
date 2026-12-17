@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "ekassets.h"
@@ -238,6 +239,7 @@ static int ek_prep_ksu(const char *wd)
             }
             if (ek_copy_file(lib, ksud, 0755) != 0)
                 continue;
+            setenv("EXTRACTKIT_MGR", pkgs[i], 1);
             ++i;
             break;
         }
@@ -325,6 +327,7 @@ int main(int argc, char **argv)
 {
     char wd[PATH_MAX];
     int rc;
+    int ksu_prep_ok = 1;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 0 && argv[0] && argv[0][0] == '\0')
@@ -337,17 +340,23 @@ int main(int argc, char **argv)
     if (!getenv("CVE_KSU_MODE")) {
         if (ek_workdir(wd, sizeof(wd)) != 0)
             snprintf(wd, sizeof(wd), "/data/local/tmp");
-        if (ek_prep_ksu(wd) != 0)
+        if (ek_prep_ksu(wd) != 0) {
+            ksu_prep_ok = 0;
             eklog("[!] 98260: KernelSU prep failed; the chain continues and "
                   "yields the plain uid-0 shell\n");
+        }
     }
     if (argc > 1 && !strcmp(argv[1], "fake"))
         argc = 1;
 
     rc = cve98260_main(argc, argv);
-    if (rc == 0) {
+    if (rc == 0 && ksu_prep_ok) {
         eklog("[+] ksu ready\n");
         eklog("KSU_LOADED\n");
+    } else if (rc == 0) {
+        /* prep failed: the chain only yields a plain uid0 shell, never KSU ready */
+        eklog("[-] 98260: uid0 only; KernelSU prep failed\n");
+        rc = 2;
     } else {
         eklog("[-] 98260 chain rc=%d\n", rc);
     }

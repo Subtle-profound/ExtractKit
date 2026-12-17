@@ -10,7 +10,7 @@ class WacomProbe401Test {
     @Test
     fun buildProfile() {
         val f = File("C:/Users/Admin/Downloads/boot.img")
-        if (!f.isFile) return
+        assumeTrue("fixture absent: " + f.path, f.isFile)
         val raw = f.readBytes()
         val info = BootImage.parseHeader(raw.copyOfRange(0, 4096))!!
         val image = raw.copyOfRange(info.kernelOffset.toInt(), info.kernelOffset.toInt() + info.kernelSize)

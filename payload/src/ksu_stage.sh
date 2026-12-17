@@ -339,9 +339,13 @@ LAST_RC=1
 try_load() {
   TRY_N=$((TRY_N + 1))
   echo "[ksu] late-load try=$TRY_N flags=$*"
-  "$KSUD" late-load "$@" 2>&1 | tail -n 6
-  LAST_RC=${PIPESTATUS[0]:-$?}
-  # busybox/ash 没有 PIPESTATUS 时退化成命令自身的退出码
+  # 不套管道：/system/bin/sh（mksh/busybox ash）没有 PIPESTATUS，套 tail 只能拿到
+  # tail 的 0，会把失败的 late-load 记成成功并跳过 /data/adb 后的诊断。
+  _out=${TMPDIR:-/data/local/tmp}/extract-kit-late-load.$$
+  "$KSUD" late-load "$@" > "$_out" 2>&1
+  LAST_RC=$?
+  tail -n 6 "$_out"
+  rm -f "$_out"
   echo "[ksu] late-load try=$TRY_N rc=$LAST_RC"
   # 模块 init 有延迟：立刻 grep 往往还是空的（9.200 真机上就是这样，
   # 四条全报 rc=0 失败、结尾又打 KSU_LOADED）。这里等 0.3s，最多查 3 次。
@@ -424,17 +428,15 @@ if [ -n "$SIGV" ]; then
   echo "$SIGV" > "$SIGF" 2>/dev/null && echo "[ksu] sig_enforce restored=$SIGV"
 fi
 if [ "$RC" != 0 ]; then
-  KO=$(ls /data/adb/ksu/lib/*kernelsu*.ko 2>/dev/null | head -n1)
-  if [ -n "$KO" ]; then
-    echo "[ksu] fallback=insmod $KO"
-    insmod "$KO" 2>&1 | tail -n 3
-  fi
+  # 本脚本采用 package-local 策略（见文件头 2/3/4 条）：不借用其他管理器在
+  # /data/adb 里留下的旧 ko。late-load 失败时只以 /proc/modules 的最终事实判定。
+  echo "[ksu] no fallback: package-local policy; not touching /data/adb"
   if ! grep -q '^kernelsu ' /proc/modules; then
     safe_restore
     echo "[ksu] FATAL: late-load failed rc=$RC (no ladder level worked; this ksud rejects every flag set we detected)"
     exit 3
   fi
-  echo "[ksu] insmod ok; waiting for module ready"
+  echo "[ksu] module present; waiting for module ready"
 fi
 i=0
 while [ $i -lt 50 ]; do

@@ -18,12 +18,12 @@ class KoSymsGenTest {
 
     @Test
     fun generate() {
-        if (!boot.isFile) return
-        val names = if (upFile.isFile) upFile.readLines()
+        assumeTrue("fixture boot.img absent: " + boot.path, boot.isFile)
+        assumeTrue("upstream ko_syms absent: " + upFile.path, upFile.isFile)
+        val names = upFile.readLines()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
             .map { it.substringBeforeLast(' ') }
-        else return
         val raw = boot.readBytes()
         val info = BootImage.parseHeader(raw.copyOfRange(0, 4096))!!
         val image = raw.copyOfRange(info.kernelOffset.toInt(), info.kernelOffset.toInt() + info.kernelSize)

@@ -14,14 +14,14 @@ import java.nio.ByteOrder
 class G142ParserSyncTest {
 
     private fun fixture(name: String): File {
-        var d: File? = File(System.getProperty("user.dir")).absoluteFile
+        var d: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(8) {
-            if (d == null) return@repeat
-            val f = File(d, "analysis/k61258/$name")
+            val cur = d ?: return@repeat
+            val f = File(cur, "analysis/k61258/$name")
             if (f.isFile) return f
-            d = d.parentFile
+            d = cur.parentFile
         }
-        throw AssertionError("找不到 fixture analysis/k61258/$name（user.dir=${System.getProperty("user.dir")}）")
+        throw org.junit.AssumptionViolatedException("fixture absent: analysis/k61258/$name（user.dir=${System.getProperty("user.dir")}）")
     }
 
     private fun readSymtoolSyms(): Map<String, Long> {

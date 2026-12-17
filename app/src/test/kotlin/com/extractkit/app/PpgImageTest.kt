@@ -34,7 +34,7 @@ class PpgImageTest {
 
     @Test
     fun kallsymsMatchesVendorExport() {
-        val img = loadImage() ?: return
+        val img = loadImage().also { assumeTrue("fixture image absent", it != null) }!!
         val json = File("$dir/kallsyms_6689.json")
         assumeTrue("没有官方导出，跳过", json.isFile)
 
@@ -62,7 +62,7 @@ class PpgImageTest {
 
     @Test
     fun callSitesCanBeDerived() {
-        val img = loadImage() ?: return
+        val img = loadImage().also { assumeTrue("fixture image absent", it != null) }!!
         val r = KallsymsFinder.find(img) { } ?: return
         val cs = CallSiteFinder.find(img, r.symbols, r.relativeBase)
         assertNotNull("call site 应能解析", cs)

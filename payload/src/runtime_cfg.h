@@ -7,7 +7,8 @@
  *
  * 文件格式（小端，与 App 的 ConfigGen.emitCfgBlob 一一对应）：
  *   char magic[8] = "EXKCFG01"
- *   u32  count    = 39            // u64 字段个数（38 = 旧格式，cred_uid_off 默认 8）
+ *   u32  count    = 38            // u64 字段个数；与 ConfigGen.emitCfgBlob 一致，含 cred_uid_off
+ *                                 // （39 = 早期 v2 格式，多写一个重复的 cred_uid，读取时跳过）
  *   u64  field[count]             // 顺序见下面的 load_device_cfg()
  *   u32  ev[5]                    // cache_alloc/cache_free/page_free/page_alloc/pcpu_drain
  *   u32  anchor_count; u64 anchors[anchor_count]
@@ -92,7 +93,8 @@ struct device_cfg {
 	uint64_t trace_kmem_record_min;
 };
 
-/* 1 = device.cfg 是 39 字段的新格式（带 cred_uid_off） */
+/* 1 = device.cfg 是早期 v2 的 39 字段格式（多一个重复 cred_uid，读取时跳过一项）；
+ * 0 = 当前的 38 字段格式（同样包含 cred_uid_off，第 24 个 u64） */
 static int g_cfg_v2;
 
 #ifndef EKCFG_NO_DEFAULTS

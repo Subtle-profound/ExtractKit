@@ -9,9 +9,6 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- 查询固件包要访问荣耀的下载服务 -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 找包页把 boot.img 下载到公共 Download/，需要写外部存储（仅旧机型） -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />

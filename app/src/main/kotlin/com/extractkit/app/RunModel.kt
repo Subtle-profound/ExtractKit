@@ -230,6 +230,16 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
     if (loaded) {
         cleanupTmpAfterRoot()
         if (!managerPkg.isNullOrBlank()) openManager = managerPkg
+        // 9.668: 所有链路共用同一成功判据，也在同一处落盘 boot 级成功记录；
+        // 之前只有通用链 / EK-CALIB 写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
+        val app = getApplication<Application>()
+        val bootId = ExtractEngine.localBootId()
+        if (bootId.isNotEmpty()) {
+            val editor = app.getSharedPreferences("run", Context.MODE_PRIVATE).edit()
+                .putString("last_ok_boot", bootId)
+            if (!managerPkg.isNullOrBlank()) editor.putString("last_ok_manager", managerPkg)
+            editor.apply()
+        }
     } else {
         log("! module check: $lastFail")
     }
@@ -259,11 +269,15 @@ private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 10_000L):
                 withContext(Dispatchers.IO) { runCatching { Shell.connect(getApplication()) } }
                 if (Shell.connected()) shellState = ShellState.CONNECTED
             }
-            rooted = if (shellState == ShellState.CONNECTED) {
-                withContext(Dispatchers.IO) { runCatching { engine.hasRootNow() }.getOrDefault(false) }
-            } else {
-                // Shizuku 不可用时退回直接问 su（KSU 已接管的情况）
-                withContext(Dispatchers.IO) { runCatching { probeSuDirectly() }.getOrDefault(false) }
+            // 9.668: 链路运行期间 refresh() 可能与 start() 并发，不能用一次 su 探测覆盖
+            // 本轮刚得出的 rooted 判定（成功后 Shell 断开时会把已提权翻回未就绪）。
+            if (!busy) {
+                rooted = if (shellState == ShellState.CONNECTED) {
+                    withContext(Dispatchers.IO) { runCatching { engine.hasRootNow() }.getOrDefault(false) }
+                } else {
+                    // Shizuku 不可用时退回直接问 su（KSU 已接管的情况）
+                    withContext(Dispatchers.IO) { runCatching { probeSuDirectly() }.getOrDefault(false) }
+                }
             }
             // 9.384：boot 级成功记录。直接读 /proc（不经 Shizuku），这样 Shizuku
             // 没启动/没授权时首页也不再喊「环境受限」，而是显示这次开机已经提权。

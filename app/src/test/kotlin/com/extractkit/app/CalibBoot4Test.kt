@@ -1,5 +1,6 @@
 package com.extractkit.app
 
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
@@ -9,7 +10,7 @@ class CalibBoot4Test {
     @Test
     fun build() {
         val f = File("C:/Users/Admin/Downloads/boot (4).img")
-        if (!f.isFile) { println("[p] missing " + f.path); return }
+        assumeTrue("fixture absent: " + f.path, f.isFile)
         val raw = f.readBytes()
         val info = BootImage.parseHeader(raw.copyOfRange(0, 4096))
         if (info == null) { println("[p] header null"); return }

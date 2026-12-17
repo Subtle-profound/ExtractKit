@@ -35,6 +35,11 @@ static int run_cfg(const char *name, int type, uint64_t cfg, int pid, int cpu,
         return -1;
     }
     long pg = sysconf(_SC_PAGESIZE);
+    if (pg <= 0) {
+        printf("[%-28s] sysconf(_SC_PAGESIZE) errno=%d\n", name, errno);
+        close(fd);
+        return -1;
+    }
     size_t len = (size_t)pg * (1 + PAGES);
     void *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (m == MAP_FAILED) {
@@ -43,8 +48,12 @@ static int run_cfg(const char *name, int type, uint64_t cfg, int pid, int cpu,
         return -1;
     }
     struct perf_event_mmap_page *meta = m;
-    ioctl(fd, PERF_EVENT_IOC_RESET, 0);
-    ioctl(fd, PERF_EVENT_IOC_ENABLE, 0);
+    if (ioctl(fd, PERF_EVENT_IOC_RESET, 0) != 0 || ioctl(fd, PERF_EVENT_IOC_ENABLE, 0) != 0) {
+        printf("[%-28s] ioctl enable errno=%d\n", name, errno);
+        munmap(m, len);
+        close(fd);
+        return -1;
+    }
 
     struct timespec t0, t1;
     volatile uint64_t acc = 1;

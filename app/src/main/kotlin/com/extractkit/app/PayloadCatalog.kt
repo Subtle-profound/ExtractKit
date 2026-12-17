@@ -182,9 +182,9 @@ object Modes {
             "② 信息泄漏 · uid0 leak",
             Payloads.UID0,
             args = "leak",
-            successMarkers = listOf(
-                "leak-only run complete; 9.345 removes the three diagnostics that were quietly spending blind fires in the grab stage (the EV_ABS selftest, the per-round anchor probe and the control read all go through pc_write, so each cost a full spray round): the grab loop is upstream again and the only added output is a stderr copy of the got/want line",
-            ),
+            // 成功标记必须与 payload 实际打印行一致：payload/src/*.c 只输出 "[+] leak-only run complete"
+            //（9.345 的变更说明不是 stdout 内容，原长串标记永远不命中，leak 模式恒判失败）。
+            successMarkers = listOf("[+] leak-only run complete"),
             timeoutSec = 180,
             note = "9.374 rebuilds the payload from the published sources verbatim (exp.c, ko_patch.c, profile.h untouched) and replaces exactly one step, the module bootstrap: ksu_load_module_at no longer runs debug extract-binary + ko_patch + finit_module on a .ko we patched ourselves, it stages the ksud that ships inside the selected manager package and runs late-load --post-magica --package-name, so the module is loaded by the manager own loader and no ko offsets or slide reach it. The staged ksud comes from the profile lib path, or from the largest *.so in lib/arm64 when the manager renamed it, and a failed .ko extract no longer aborts the load. 129,408 B stripped.",
         ),

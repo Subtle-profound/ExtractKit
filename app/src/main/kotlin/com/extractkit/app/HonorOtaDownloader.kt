@@ -114,9 +114,11 @@ internal object HonorOtaDownloader {
         meter: SpeedMeter, cb: Callback,
     ): ByteArray {
         val c = open(url, range)
-        if (c.responseCode !in listOf(200, 206)) {
+        // 这里发的是带 Range 的 CDN 请求：只接受 206（分段）。200 意味着服务端忽略了 Range，
+        // 会把整个 7.7GiB OTA 当分段读，必须拒绝而不是继续消费。
+        if (c.responseCode != 206) {
             c.disconnect()
-            throw FetchException("HTTP ${c.responseCode} @ $url")
+            throw FetchException("HTTP ${c.responseCode}（期望 206 分段） @ $url")
         }
         val expected = c.contentLength
         val out = ByteArrayOutputStream(if (expected > 0) expected else 1 shl 20)
@@ -184,6 +186,8 @@ internal object HonorOtaDownloader {
             val mLen = bb.long
             val sLen = bb.int.toLong() and 0xffffffffL
             val absDataOff = pOff + 24 + mLen + sLen
+            if (mLen < 0 || mLen > meta.size - 24)
+                throw FetchException("CrAU manifest 长度越界 mLen=$mLen meta=${meta.size}")
             val manifest = parsePb(meta.copyOfRange(24, 24 + mLen.toInt()))
             val bs = (manifest[3]?.firstOrNull() as? Long ?: 4096L).toInt()
 
@@ -226,10 +230,26 @@ internal object HonorOtaDownloader {
                 val extRaw = op[6]?.firstOrNull() as? ByteArray
                     ?: throw FetchException("op 缺 ext 字段")
                 val ext = parsePb(extRaw)
-                val dstOff = (ext[1]?.firstOrNull() as? Long ?: 0L) * bs
+                val dstBlock = ext[1]?.firstOrNull() as? Long ?: 0L
                 val numBlocks = ext[2]?.firstOrNull() as? Long ?: 0L
+                // 远端清单字段可用于把镜像写到 1 GiB 之外：先校验目标块范围再 seek/写零。
+                if (dstBlock < 0 || numBlocks < 0 || bs <= 0)
+                    throw FetchException("非法 AIM 目标范围 dstBlock=$dstBlock numBlocks=$numBlocks bs=$bs")
+                val span = try { Math.multiplyExact(numBlocks, bs.toLong()) } catch (e: ArithmeticException) {
+                    throw FetchException("AIM 目标范围溢出")
+                }
+                val dstOff = try { Math.multiplyExact(dstBlock, bs.toLong()) } catch (e: ArithmeticException) {
+                    throw FetchException("AIM 目标偏移溢出")
+                }
+                val endOff = try { Math.addExact(dstOff, span) } catch (e: ArithmeticException) {
+                    throw FetchException("AIM 目标范围溢出")
+                }
+                if (endOff > MAX_DOWNLOAD)
+                    throw FetchException("解出的镜像超过 ${MAX_DOWNLOAD} 字节上限（目标结束偏移 $endOff）")
                 raf.seek(dstOff)
-                if (dLen == 0L) { writeZeros(raf, numBlocks * bs.toLong()); continue }
+                if (dLen == 0L) { writeZeros(raf, span); continue }
+                if (dLen < 0 || endOff - dstOff > MAX_DOWNLOAD)
+                    throw FetchException("AIM 目标范围超过上限")
                 val from = (dOff - minOff).toInt()
                 if (from < 0 || from + dLen.toInt() > blob.size)
                     throw FetchException("blob 偏移越界 from=$from len=$dLen size=${blob.size}")
@@ -241,7 +261,7 @@ internal object HonorOtaDownloader {
                         readAll(XZCompressorInputStream(ByteArrayInputStream(chunk)))
                     else -> throw FetchException("未知 op_type=$opType")
                 }
-                if (raf.length() > MAX_DOWNLOAD) throw FetchException("解出的镜像超过 ${MAX_DOWNLOAD} 字节上限")
+                if (dstOff + data.size > MAX_DOWNLOAD) throw FetchException("解出的镜像超过 ${MAX_DOWNLOAD} 字节上限")
                 raf.write(data)
             }
             } catch (e: Exception) {
