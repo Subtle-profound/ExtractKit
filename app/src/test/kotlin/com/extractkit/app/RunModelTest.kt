@@ -98,15 +98,6 @@ class RunModelTest {
     }
 
     @Test
-    fun autoOpenNeedsRootAndPackage() {
-        assertTrue(shouldAutoOpenManager(ok = true, rooted = true, pkg = "io.milksu.manager"))
-        assertFalse(shouldAutoOpenManager(ok = true, rooted = false, pkg = "io.milksu.manager"))
-        assertFalse(shouldAutoOpenManager(ok = false, rooted = true, pkg = "io.milksu.manager"))
-        assertFalse(shouldAutoOpenManager(ok = true, rooted = true, pkg = null))
-        assertFalse(shouldAutoOpenManager(ok = true, rooted = true, pkg = "  "))
-    }
-
-    @Test
     fun backendLabelFollowsPref() {
         // 9.323: the chain list shows the vulnerability number plus its principle, so the
         // backend label carries the CVE id instead of the internal chain id.
@@ -219,10 +210,18 @@ class RunModelTest {
         assertTrue(i53361 >= 0 && i99235 > i53361 && i99491 > i99235)
         // 门口（用户 m01283 第 1/7 条）：Shizuku 三态 → 可跑判据 → 才 beginRun。
         val pre = src.substringAfter("private suspend fun preflight(").substringBefore("private fun selectedChain(")
-        assertTrue(pre.indexOf("ShellState.ABSENT") >= 0)
-        assertTrue(pre.indexOf("ShellState.NO_PERM") >= 0)
-        assertTrue(pre.indexOf("ShellState.ABSENT") < pre.indexOf("ChainGate.block"))
-        assertTrue(pre.indexOf("ShellState.NO_PERM") < pre.indexOf("ChainGate.block"))
+        // 9.673（用户第 1 条）：授权不再是起跑门 —— 门口没有 ABSENT / NO_PERM 的拒绝分支了，
+        // 没授权也照样把文件推上去，失败原因由链自己报（比门口一句「未授权」更好诊断）。
+        assertFalse(pre.contains("ShellState.ABSENT"))
+        assertFalse(pre.contains("ShellState.NO_PERM"))
+        // 已授权但服务还没连上时只做一次 best-effort 连接，连不上也不拦。
+        assertTrue(pre.contains("runCatching { engine.ensureShell() }"))
+        // 读不到内核版本只记一行，不拦：链拿到空串会自己报错。
+        val blankKernel = pre.substring(pre.indexOf("if (kernel.isBlank())"), pre.indexOf("ChainGate.block"))
+        assertTrue(pre.contains("if (kernel.isBlank())"))
+        assertFalse(blankKernel.contains("refuse("))
+        assertFalse(blankKernel.contains("return null"))
+        assertTrue(pre.indexOf("if (kernel.isBlank())") < pre.indexOf("ChainGate.block"))
         assertTrue(pre.indexOf("Chain.alive()") < 0)  // 不是在门口再造一个探测层
         assertTrue(pre.contains("shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())"))
         val start = src.substringAfter("fun start(").substringBefore("private suspend fun preflight")

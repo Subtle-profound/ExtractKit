@@ -218,25 +218,13 @@ class GlassMainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
             }
 
-            // 成功后自动打开管理器
             // 一点「开始提权」就把运行日志推上来，进度直接可见
             LaunchedEffect(model.busy) {
                 if (model.busy) UiStore.openSheet(UiSheet.LOG)
             }
 
-            LaunchedEffect(model.openManager) {
-                val pkg = model.consumeOpenManager() ?: return@LaunchedEffect
-                val intent = packageManager.getLaunchIntentForPackage(pkg)
-                if (intent == null) {
-                    model.log("! cannot open $pkg (no launcher activity)")
-                    return@LaunchedEffect
-                }
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                // 9.395: open it once, right away - no 900 ms step-back and no five restarts.
-                val okOpen = runCatching { startActivity(intent) }.isSuccess
-                model.log("· manager open " + (if (okOpen) "ok" else "failed") + " ($pkg)")
-                if (!okOpen) model.log("! open the manager by hand")
-            }
+            // 9.673（用户第 5 条）：成功之后不再自动拉起管理器 —— 管理器自己会弹，
+            // 或者用户点状态栏进去；App 只管把 ksud 装好并把结论写清楚。
 
             // 9.338: 点「需要授权」时真的把 Shizuku 拉到前台（binder 没起来 / 弹窗没出来）
             LaunchedEffect(model.openApp) {
@@ -254,10 +242,6 @@ class GlassMainActivity : ComponentActivity() {
             // 日志随时可开：面板自己会去读落盘历史（默认最新一份 = 上次提权），
             // 没提权过也能开，里面提示"还没有日志"。
             val openLog: () -> Unit = { UiStore.openSheet(UiSheet.LOG) }
-            // 9.671：授权在不在决定首页两颗钮谁长谁圆；refresh() 在 ON_RESUME / 授权回调后都会刷新它。
-            val shizukuReady = model.shellState == ShellState.GRANTED ||
-                model.shellState == ShellState.CONNECTED
-
             val runPrefs = remember { getSharedPreferences("run", MODE_PRIVATE) }
             val safeMode = ui.safeMode
             LaunchedEffect(Unit) { UiStore.setSafeMode(runPrefs.getBoolean("safe_mode", false)) }
@@ -280,17 +264,12 @@ class GlassMainActivity : ComponentActivity() {
                 adaptLabel = adapt,
                 banner = model.banner,
                 busy = model.busy,
-                shizukuReady = shizukuReady,
                 safeMode = safeMode,
                 onSafeMode = { on ->
                     UiStore.setSafeMode(on)
                     runPrefs.edit().putBoolean("safe_mode", on).apply()
                 },
                 onLog = openLog,
-                onShizukuMissing = {
-                    // 圆钮点一下就抖：提示走 toast，去授权仍然只有横幅那一条路
-                    UiStore.toast("Shizuku 未就绪：先授权再开始提权")
-                },
                 onBanner = {
                     when (model.banner.action) {
                         BannerAction.INSTALL_SHIZUKU -> {
@@ -647,12 +626,9 @@ private fun GlassHome(
     adaptLabel: String,
     banner: Banner,
     busy: Boolean,
-    /** Shizuku 已授权（GRANTED/CONNECTED）：决定两颗钮谁长谁圆 */
-    shizukuReady: Boolean,
     safeMode: Boolean,
     onSafeMode: (Boolean) -> Unit,
     onBanner: () -> Unit,
-    onShizukuMissing: () -> Unit,
     onRun: () -> Unit,
     onLog: () -> Unit,
     onBackend: () -> Unit,
@@ -694,7 +670,7 @@ private fun GlassHome(
         when (tab) {
             MainTab.HOME -> GlassHomeContent(
                 entered, onTheme, device, kernel, manager, managerLocked, backendLabel, adaptLabel,
-                banner, busy, shizukuReady, safeMode, onSafeMode, onBanner, onShizukuMissing, onRun, onLog,
+                banner, busy, safeMode, onSafeMode, onBanner, onRun, onLog,
                 onBackend, onManager, onSupport, onKernel, pageBackdrop,
             )
              MainTab.CALIB -> {
@@ -745,11 +721,9 @@ private fun GlassHomeContent(
     adaptLabel: String,
     banner: Banner,
     busy: Boolean,
-    shizukuReady: Boolean,
     safeMode: Boolean,
     onSafeMode: (Boolean) -> Unit,
     onBanner: () -> Unit,
-    onShizukuMissing: () -> Unit,
     onRun: () -> Unit,
     onLog: () -> Unit,
     onBackend: () -> Unit,
@@ -815,8 +789,8 @@ private fun GlassHomeContent(
                 ClickRow("支持开发", "您的细微打赏 都是对开发者的支持", onSupport, divider = false)
             }
 
-            // 9.671：两颗钮互换形态 —— 授权在就「胶囊 + 圆形日志」，不在就「圆形闪电 + 日志胶囊」。
-            // 长胶囊保持原来的 0.66 幅面；圆钮是 56dp 正圆，所以宽度只能从可用宽度算出来。
+            // 9.673（用户第 1 条）：开始提权不再检查 Shizuku 授权，点下去就开始推 ——
+            // 所以「开始提权」固定是左边的长胶囊，「日志」固定是右边的 56dp 圆钮。
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val longWidth = maxWidth * 0.66f
                 Row(
@@ -828,21 +802,20 @@ private fun GlassHomeContent(
                     Box(Modifier.collideEnter(fromLeft = true, skip = entered)) {
                         // 9.425：回到上游 —— armed 之后退出就是 panic 的来源，所以运行中不可停，只显示状态。
                         GlassMorphButton(
-                            expanded = shizukuReady,
+                            expanded = true,
                             glyph = MorphGlyph.BOLT,
                             label = if (busy) "执行中…" else "开始提权",
                             longWidth = longWidth,
                             backdrop = backdrop,
                             enabled = !busy,
                             onClick = onRun,
-                            onDenied = onShizukuMissing,
                         )
                     }
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.collideEnter(fromLeft = false, skip = entered)) {
-                        // 与左边同步互换：授权在就缩成圆，不在就是「日志」长胶囊。圆着也能点开日志。
+                        // 固定圆钮：一个图标就把入口说清，位置也和上一版授权后的样子一致。
                         GlassMorphButton(
-                            expanded = !shizukuReady,
+                            expanded = false,
                             glyph = MorphGlyph.LOG,
                             label = "日志",
                             longWidth = longWidth,

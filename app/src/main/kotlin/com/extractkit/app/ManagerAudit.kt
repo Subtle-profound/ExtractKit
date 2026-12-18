@@ -47,37 +47,21 @@ object ManagerAudit {
     /**
      * 把脚本推上去。
      *
-     * 热路径（设备上已是最新）只花 **1 次 exec**：同一条命令里建目录、读设备 sha256、
-     * 读执行位，三项都对就直接返回。不命中才走完整下发 —— pushVerified 内部已经核过
-     * 长度、sha256 与 chmod/test -x（Shell.kt），所以原先事后的 `wc -c` 与 `test -x`
-     * 两次额外往返属于纯重复，已删掉（9.272 要防的「设备上留旧脚本」由 sha256 覆盖）。
+     * 9.673（用户第 2 条）：不再先比设备上的 sha256 决定是否跳过，也不再推完复核 ——
+     * 一律 rm -f 后直写同一路径（覆盖旧脚本就靠这一下），推完立刻用。
+     * 写入失败时把 rc、错误文本与 lastPushInfo 一并写进 logcat，便于审计台定位。
      */
     suspend fun deploy(ctx: Context): Boolean = withContext(Dispatchers.IO) {
         val bytes = runCatching { ctx.assets.open(ASSET).use { it.readBytes() } }.getOrNull()
             ?: return@withContext false
-        val want = Shell.sha256HexOf(bytes)
-        val q = StreamLifecycle.quote(SCRIPT)
-        val probe = Shell.exec(
-            "mkdir -p $DIR 2>/dev/null; " +
-                "sha256sum " + q + " 2>/dev/null; " +
-                "test -x " + q + " && echo EXOK || echo EXNO",
-        ).second
-        val got = probe.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.length > 64 && it[64] == ' ' }
-            ?.substringBefore(' ')
-            .orEmpty()
-        val execOk = probe.lineSequence().any { it.trim() == "EXOK" }
-        if (execOk && got.equals(want, ignoreCase = true)) {
-            Shell.recordPushInfo("stage=current sha256=$want")
-            return@withContext true
-        }
-        // 9.644: 失败时把 rc、错误文本与 lastPushInfo 一并写进日志，
-        // 方便审计台直接定位是写入失败还是 chmod/exec 位没生效。
-        val push = Shell.pushVerified(SCRIPT, bytes, executable = true)
+        Shell.exec("mkdir -p $DIR 2>/dev/null; rm -f " + StreamLifecycle.quote(SCRIPT) + " 2>/dev/null")
+        val push = Shell.pushFile(SCRIPT, bytes, executable = true)
         if (push.first != 0) {
-            android.util.Log.w("ExtractKit", "stage deploy: push failed rc=" + push.first +
-                " err=" + push.second + " info=" + Shell.lastPushInfo)
+            android.util.Log.w(
+                "ExtractKit",
+                "stage deploy: push failed rc=" + push.first +
+                    " err=" + push.second + " info=" + Shell.lastPushInfo,
+            )
             return@withContext false
         }
         android.util.Log.i("ExtractKit", "stage deploy: pushed " + Shell.lastPushInfo)

@@ -91,9 +91,6 @@ internal fun bannerFor(
     else -> Banner("就绪", "点下方按钮开始", 0xFF12A150, BannerAction.NONE)
 }
 
-internal fun shouldAutoOpenManager(ok: Boolean, rooted: Boolean, pkg: String?): Boolean =
-    ok && rooted && !pkg.isNullOrBlank()
-
 /**
  * 一次 binder 探测的三个结果 → 四态（纯函数，便于单测）。
  * 点「开始提权」的门口判据与 refresh() 共用这一份逻辑，避免两处判得不一样。
@@ -131,6 +128,13 @@ internal fun classifyProcModulesRead(exitCode: Int, output: String): ModuleObser
 
 /** The one success verdict for every chain: a ksud/kernelsu module is present in /proc/modules. */
 internal fun ksudModuleIsSuccess(state: ModuleObservation): Boolean = state == ModuleObservation.LOADED
+
+/** 9.673：裁决窗口 1s、间隔 500ms —— 加上起手 0ms 那次，一共只查 3 次。 */
+internal const val MODULE_WAIT_MS = 1_000L
+
+/** 9.673（用户第 4 条）：日志分段线。 */
+internal const val DASH_SEPARATOR = "-------"
+internal const val MODULE_POLL_MS = 500L
 
 /** ABSENT and UNKNOWN are both uncertified; neither a chain marker nor another root probe replaces the module read. */
 /**
@@ -212,10 +216,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
 
     val logs = mutableStateListOf<String>()
 
-    /** 成功后要打开的包名；Activity 消费后置空。 */
-    var openManager by mutableStateOf<String?>(null)
-        private set
-
     val banner: Banner
         get() = bannerFor(shellState, rooted, busy, stage, lastFail, succeededThisBoot, okManagerPkg, notice)
 
@@ -228,9 +228,14 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     /** ON_RESUME / 授权回调会连发 refresh；单飞去重，避免重复探测与日志洪泛。 */
     private var refreshJob: Job? = null
 
+    /**
+     * 9.673（用户第 3 条）：日志文件保留全量，屏幕只留关键、可诊断的行。
+     * 先落盘再过滤 —— 导出/回看日志里仍是每条命令与 rc，屏幕上只剩结论、失败原因与 payload 标记。
+     */
     fun log(line: String) {
-        ringAppend(logs, line, 600)
         if (persistLogs) store.append(line)
+        if (!LogFmt.visible(line)) return
+        ringAppend(logs, line, 600)
     }
 
     /** 当前三段中的哪一段（推文件 / 跑链 / 查模块）。引擎与链只上报细粒度进度，段由这里加前缀。 */
@@ -240,19 +245,26 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         stage = phase?.let { it.label + " · " + text } ?: text
     }
 
-    /** 段只往前走，不回退：引擎在 ② 里先跑预热再跑主链，标签不能被拽回 ①。 */
+    /**
+     * 段只往前走，不回退：引擎在 ② 里先跑预热再跑主链，标签不能被拽回 ①。
+     * 9.673（用户第 4 条）：换段时打一条 ------- 加段名，日志里每段自成一块。
+     */
     private fun markPhase(p: RunPhase) {
         val cur = phase
         if (cur != null && p.ordinal < cur.ordinal) return
+        if (cur == p) return
         phase = p
         stage = p.label
+        log(DASH_SEPARATOR)
+        log("[" + p.label + "]")
     }
 
     /**
      * 9.588：Model 层统一成功判据 —— 直接读 /proc/modules 看 ksud/kernelsu 模块在不在。
      * 所有链路共用；不再依赖内核 package_name / mgr_registered 回读。
      */
-    private suspend fun moduleObservation(waitMs: Long = 0L): ModuleObservation = observeKsudModule(waitMs)
+    private suspend fun moduleObservation(waitMs: Long = 0L): ModuleObservation =
+        observeKsudModule(waitMs, MODULE_POLL_MS)
 
     /**
      * Final verdict shared by every running chain. Engine markers, uid, manager registration and
@@ -262,7 +274,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         managerPkg: String?,
         /** 链自己交回的结果：它失败了就把它的原因当原因，不能让「/proc/modules 没 ksud」顶替。 */
         chain: Outcome? = null,
-        waitMs: Long = 2_000L,
+        waitMs: Long = MODULE_WAIT_MS,
     ): Boolean {
         markPhase(RunPhase.CHECK)
         val state = moduleObservation(waitMs)
@@ -286,7 +298,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         lastFail = fail?.first
         if (loaded) {
             cleanupTmpAfterRoot()
-            if (!managerPkg.isNullOrBlank()) openManager = managerPkg
+            // 9.673（用户第 5 条）：不再自动拉起管理器 —— 管理器自己会弹，或用户点状态栏进。
+            log("✓ 提权成功：/proc/modules 里有 ksud（本次提权成功）")
             // 9.668: 所有链路共用同一成功判据，也在同一处落盘 boot 级成功记录；
             // 之前只有通用链写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
             val app = getApplication<Application>()
@@ -398,12 +411,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             }
             refresh()
         }
-    }
-
-    fun consumeOpenManager(): String? {
-        val pkg = openManager
-        openManager = null
-        return pkg
     }
 
 
@@ -539,44 +546,29 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // m02414：状态栏只留短词，门口自己拒掉的长句也落进日志，不丢原因。
         persistLogs = true
         Shell.setTracer(::log)
-        log("== 门口 == 开始预检；还没有跑任何链路")
+        log("== 门口 == 预检（9.673：不拦 Shizuku 授权，点到就开始推）")
         val state = withContext(Dispatchers.IO) {
             shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())
         }
         shellState = state
         log("· Shizuku " + state.name)
-        when (state) {
-            ShellState.ABSENT -> return refuse(
-                "未发现 Shizuku",
-                "未检测到 Shizuku：本次没有跑任何链路。点这里安装/启动它，再点开始提权",
-            )
-            ShellState.NO_PERM -> return refuse(
-                "Shizuku 未授权",
-                "Shizuku 未授权：本次没有跑任何链路。点这里授权，回来自动刷新",
-            )
-            ShellState.GRANTED -> {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching { engine.ensureShell() }.getOrDefault(false)
-                }
-                if (!ok) {
-                    return refuse(
-                        "Shizuku 连不上",
-                        "Shizuku 已授权但服务连不上：本次没有跑任何链路（" +
-                            (Shell.error() ?: "unknown") + "）",
-                    )
-                }
-                shellState = ShellState.CONNECTED
-            }
-            ShellState.CONNECTED -> Unit
+        // 9.673（用户第 1 条）：Shizuku 授权不再当起跑门。没授权也照样往下推，
+        // 推不上去时那条链会报出自己的失败原因，比门口一句「未授权」更好诊断。
+        // 已授权而服务还没连上时顺手连一次；连不上也不拦。
+        if (state == ShellState.GRANTED) {
+            withContext(Dispatchers.IO) { runCatching { engine.ensureShell() } }
+            shellState = shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())
         }
         val kernel = withContext(Dispatchers.IO) {
             runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
         }
         if (kernel.isBlank()) {
-            return refuse("读不到内核版本", "读不到内核版本（uname -r 无输出）：本次没有跑任何链路")
+            // 9.673：读不到内核版本也不拦（用户要求点了就推）。链里用空串会自己报错。
+            log("· 读不到内核版本（uname -r 无输出）；不拦，继续")
         }
         val kind = selectedChain(app)
-        val blocked = ChainGate.block(app, kind, kernel)
+        // 可跑判据要看内核版本；内核未知时跳过这层，别拿空串去比表。
+        val blocked = if (kernel.isBlank()) null else ChainGate.block(app, kind, kernel)
         if (blocked != null) return refuse(blocked.title, blocked.detail)
         // 选没选根管理器同样是起跑前就能说清的事（不是执行期资源）：模块已经在 /proc/modules 里
         // 时不需要它，其余情况没有管理器就装不了 ksud，没必要跑一轮再报「注册管理器失败」。
@@ -622,8 +614,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         busy = true
         settledThisRun = false
         rooted = false
-        phase = RunPhase.PREPARE
-        stage = RunPhase.PREPARE.label
+        markPhase(RunPhase.PREPARE)
         val rid = ++runSeq
         // 本轮的 Job：finally 里要和 runJob 比同一性，别把下一轮的 job 误清。
         val selfJob: Job? = runJob
@@ -632,9 +623,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             // A live module already satisfies the one success condition; no exploit or manager
             // registration is needed. The detected package is optional (only used to open it).
             if (moduleObservation() == ModuleObservation.LOADED) {
-                if (settleOnModule(managerPkg, waitMs = 0L)) {
-                    log("✓ /proc/modules 已有 ksud，无需重跑链路")
-                }
+                log("/proc/modules 已有 ksud，无需重跑链路")
+                settleOnModule(managerPkg, waitMs = 0L)
                 return
             }
             if (managerPkg.isNullOrBlank()) {
@@ -693,7 +683,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             log("! 本次开机已尝试过一次且失败；本次开机只允许触发一次，请重启手机后再试")
         }
         if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
+        settleOnModule(managerPkg, outcome)
     }
 
     private suspend fun runEk99235(managerPkg: String, kernel: String) {
@@ -708,7 +698,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
+        settleOnModule(managerPkg, outcome)
     }
 
     private suspend fun runEk53361(managerPkg: String, kernel: String) {
@@ -723,7 +713,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
+        settleOnModule(managerPkg, outcome)
     }
 
     private fun probeSuDirectly(): Boolean = parseSuUid(

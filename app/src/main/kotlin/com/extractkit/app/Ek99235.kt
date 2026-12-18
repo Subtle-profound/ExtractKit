@@ -145,8 +145,9 @@ internal object Ek99235 {
         )
         if (kaslrEngine != null) pushes.add(Triple(KASLR_ENGINE, kaslrEngine, true))
         if (kaslrProf != null) pushes.add(Triple(KASLR_PROF, kaslrProf, false))
+        // 9.673（用户第 2 条）：不再回读 sha256 复核，推完立刻跑链。
         for ((path, bytes, exec) in pushes) {
-            val (rc, out) = Shell.pushVerified(path, bytes, exec)
+            val (rc, out) = Shell.pushFile(path, bytes, exec)
             if (rc != 0) return Outcome(false, "EK99235_PUSH_FAILED", "push $path failed: $out")
         }
         log("· ek99235: 已就位 $DIR")

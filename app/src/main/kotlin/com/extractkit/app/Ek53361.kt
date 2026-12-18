@@ -188,8 +188,10 @@ internal object Ek53361 {
                 log("! ek53361: symlib 里没有这颗 build 的全量 kallsyms（symlib/kallsyms/" + tok + ".ksg）。请在「标定」里导入本机 boot.img，标定成功后会自动生成本机符号表并优先使用")
             }
         }
+        // 9.673（用户第 2 条）：不再回读 sha256 复核 —— pushFile 已按服务端长度核过一遍并修执行位，
+        // 推完立刻跑链；失败时把 rc 与输出原样交回失败口径。
         for ((path, bytes, exec) in pushes) {
-            val (rc, out) = Shell.pushVerified(path, bytes, exec)
+            val (rc, out) = Shell.pushFile(path, bytes, exec)
             if (rc != 0) return Outcome(false, "EK53361_PUSH_FAILED", "push $path failed: $out")
         }
         // 9.464: 管理器 ksud 先由 uid 2000 拷到 $DIR/libksud.so；exec_probe（那时仍持有

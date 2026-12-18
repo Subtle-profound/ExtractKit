@@ -296,153 +296,72 @@ class ExtractEngine(
 
     // ------------------------------------------------------------------ 部署
 
-    /** 9.643: 恢复执行位并验证；失败时把 -x 结果与 ls -ldZ 写进日志，不靠猜测。 */
-    private fun ensureExecutable(path: String): PayloadExecProbe.Status {
-        val (_, out) = Shell.exec(PayloadExecProbe.repairCommand(path))
-        val status = PayloadExecProbe.parse(out)
-        if (!status.executable) log("! payload exec check failed: " + PayloadExecProbe.failureHint(status))
-        return status
-    }
-
     /**
      * 部署 payload + device.cfg。
      *
      * `cfg` / `cfgKnown`：调用方（runSingle）已经算过 cfg 字节时直接传进来，
      * cfgBytesForCurrentKernel 内部要做全量结构校验，一轮里算两遍纯属浪费。
      *
-     * 热路径（设备上已是最新）对每个 payload 只花 1 次 exec（建目录 + sha256 + 执行位
-     * 合在一条命令里），device.cfg 再 1 次；命中即跳过所有推送。cold 路径也只留
-     * 一次 sha256 复核（原来 wc -c 与 sha256sum 各一次）。
+     * 9.673（用户第 2 条）：不再「先 sha256 比对、命中就跳过」，也不再推完复核 ——
+     * 一律 `rm -f` 后直写同一路径（ETXTBSY 的正确规避是 unlink，open(O_TRUNC) 才会被拒），
+     * 推完立刻跑链。屏幕上推送段只留一行结论；每条命令的 rc 仍进日志文件。
      */
     suspend fun deploy(
         payloads: List<Payload>,
         cfg: ByteArray? = null,
         cfgKnown: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
-        var allOk = true
-        var dirReady = false
+        Shell.exec("mkdir -p $WORK_DIR 2>/dev/null")
+        var failed: String? = null
+        var pushed = 0
         for (p in payloads) {
             val bytes = runCatching { ctx.assets.open(p.asset).use { it.readBytes() } }.getOrNull()
             if (bytes == null) {
-                log("! read assets/${p.asset} failed")
-                allOk = false
-                continue
+                failed = "读不到 assets/" + p.asset
+                break
             }
             val path = "$WORK_DIR/${p.name}"
-            val qPath = StreamLifecycle.quote(path)
-            val probeCmd = buildString {
-                if (!dirReady) {
-                    append("mkdir -p $WORK_DIR 2>/dev/null; ")
-                    dirReady = true
-                }
-                append("sha256sum $qPath 2>/dev/null; ")
-                append("test -x $qPath && echo EXOK || echo EXNO")
-            }
-            val probe = Shell.exec(probeCmd).second
-            val remote = probe.lineSequence()
-                .map { it.trim() }
-                .firstOrNull { it.length > 64 && it[64] == ' ' }
-                ?.substringBefore(' ')
-                .orEmpty()
-            val execOk = probe.lineSequence().any { it.trim() == "EXOK" }
-            if (execOk && remote.equals(p.sha256, ignoreCase = true)) {
-                // sha256 相等 ⇒ 长度与内容都对；执行位同一条命令里也验过了（9.643）。
-                log("· ${p.name} up to date (sha256 + exec ok)")
-                continue
-            }
-            log("push ${p.name}  (${bytes.size} B) -> $path")
-            // 9.295：不再写 .new 再 mv。9.294 真机就是死在这一步 —— pushFile 返回 0，
-            // 但设备上没有 .new 文件，mv 只能说 "No such file or directory"，整条链停摆。
-            // ETXTBSY 的正确规避是 unlink（unlink 对被执行的 inode 是允许的，只有
-            // open(O_TRUNC) 才被拒），所以先 rm 再直写同一路径。
             Shell.exec("rm -f $path 2>/dev/null")
-            var (code, out) = Shell.pushFile(path, bytes)
-            log("· push step: ${Shell.lastPushInfo ?: "?"}")
+            val (code, out) = Shell.pushFile(path, bytes)
             if (code != 0) {
-                // 9.295：一次重试（pushFile 内部已重试两次）；重试前把残块清掉。
-                log("! push failed exit=$code ${out.trim()}; retry once")
-                Shell.exec("rm -f $path 2>/dev/null")
-                val again = Shell.pushFile(path, bytes)
-                code = again.first
-                out = again.second
-                log("· push step: ${Shell.lastPushInfo ?: "?"}")
+                failed = p.name + " rc=" + code + " " + out.trim()
+                break
             }
-            if (code != 0) {
-                log("! push failed exit=$code ${out.trim()}")
-                allOk = false
-                continue
-            }
-            // pushFile 已经按服务端 stat 的长度核过一遍；这里只补内容指纹。
-            val sha = Shell.exec("sha256sum $path 2>/dev/null").second.trim().substringBefore(' ')
-            var contentOk = true
-            if (sha.length == 64) {
-                if (sha.equals(p.sha256, ignoreCase = true)) {
-                    log("✓ sha256 ok")
-                } else {
-                    log("! sha256 mismatch\n    want ${p.sha256}\n    got  $sha")
-                    allOk = false
-                    contentOk = false
-                }
-            } else {
-                // 设备上没有 sha256sum：退回长度核对（不盲跑未知字节）。
-                val onDev = Shell.exec("wc -c < $path 2>/dev/null").second.trim().toLongOrNull()
-                if (onDev != bytes.size.toLong()) {
-                    log("! PUSH_SIZE_MISMATCH: want ${bytes.size} B, device has ${onDev ?: -1} B")
-                    allOk = false
-                    contentOk = false
-                } else {
-                    log("· device has no sha256sum; length ok ($onDev B)")
-                }
-            }
-            if (!contentOk) continue
-            val health = ensureExecutable(path)
-            if (health.executable) {
-                log("✓ exec ok (${health.stat})")
-            } else {
-                log("! payload deployed but not executable: " + PayloadExecProbe.failureHint(health) + "; aborted (not running a binary that cannot start)")
-                allOk = false
-            }
+            pushed++
         }
-
-        // device.cfg：本机标定过的优先，其次用内置 profile（同内核设备开箱即用）
-        val cfgBytes = if (cfgKnown) cfg else ConfigGen.cfgBytesForCurrentKernel(ctx)
-        val target = "$WORK_DIR/device.cfg"
-        if (cfgBytes != null) {
-            val want = sha256Hex(cfgBytes)
-            val onDev = Shell.exec("sha256sum " + StreamLifecycle.quote(target) + " 2>/dev/null")
-                .second.trim().substringBefore(' ')
-            if (onDev.equals(want, ignoreCase = true)) {
-                // 内容没变就不重推：省掉一次 rm + 一次 filePut，热路径几乎零成本。
-                log("· device.cfg up to date (sha256 match)")
-            } else {
-                // cfg 是这一轮提权的输入：先清旧文件再推，推不上就整轮部署失败，不能带着旧 cfg 继续。
-                Shell.exec("rm -f $target 2>/dev/null")
-                val (code, out) = Shell.pushFile(target, cfgBytes, executable = false)
-                // 9.182：把用的是哪一档说清楚（内置表的 name / release），否则「内置表到底有没有生效」
-                // 只能靠日志里那句「来源：内置 profile」猜。
-                val curRelease = System.getProperty("os.version").orEmpty()
-                // 只有当前内核真的命中内置表时才把它写成来源；否则 device.cfg 来自本机标定/设备 profile。
-                val builtin = ConfigGen.profileFor(curRelease)
-                    ?.takeIf { ConfigGen.sameKernel(it.release, curRelease) }
-                // 9.296：出处（boot.img/Image dump 的 sha256 前 8 位）也写进日志，方便回溯到底是哪份固件标定的
-                val origin = builtin?.bootSha256?.take(8).orEmpty()
-                val src = if (builtin != null) {
-                    "builtin profile ${builtin.name} / ${builtin.release}" + if (origin.isEmpty()) "" else " / boot=$origin"
-                } else "local calibration / device profile"
-                if (code == 0) {
-                    log("✓ device.cfg pushed (${cfgBytes.size} B, src=$src)")
-                } else {
-                    Shell.exec("rm -f $target 2>/dev/null")
-                    log("! device.cfg push failed: ${out.trim()}; aborted (cfg is required)")
-                    allOk = false
-                }
-            }
-        } else {
-            // 9.668: 没有可用 cfg 时必须删掉上一轮残留的 device.cfg，否则 payload 会读到旧标定。
+        if (failed == null) {
+            // device.cfg：本机标定过的优先，其次用内置 profile（同内核设备开箱即用）。
+            // 9.668：没有可用 cfg 时必须删掉上一轮残留的 device.cfg，否则 payload 会读到旧标定。
+            val cfgBytes = if (cfgKnown) cfg else ConfigGen.cfgBytesForCurrentKernel(ctx)
+            val target = "$WORK_DIR/device.cfg"
             Shell.exec("rm -f $target 2>/dev/null")
-            log("· no matching device.cfg; payload uses builtin constants")
+            if (cfgBytes != null) {
+                val (code, out) = Shell.pushFile(target, cfgBytes, executable = false)
+                if (code != 0) {
+                    Shell.exec("rm -f $target 2>/dev/null")
+                    failed = "device.cfg rc=" + code + " " + out.trim()
+                } else {
+                    pushed++
+                    // 9.182 / 9.296：出处（内置表 name/release、boot 指纹前 8 位）写进日志文件，
+                    // 屏幕上推送段只留结论行 —— 「内置表到底有没有生效」仍然查得到。
+                    val curRelease = System.getProperty("os.version").orEmpty()
+                    val builtin = ConfigGen.profileFor(curRelease)
+                        ?.takeIf { ConfigGen.sameKernel(it.release, curRelease) }
+                    val origin = builtin?.bootSha256?.take(8).orEmpty()
+                    val src = if (builtin != null) {
+                        "builtin profile ${builtin.name} / ${builtin.release}" +
+                            if (origin.isEmpty()) "" else " / boot=$origin"
+                    } else "local calibration / device profile"
+                    log("· device.cfg src=" + src + " (" + cfgBytes.size + " B)")
+                }
+            }
         }
-        allOk
+        if (failed != null) {
+            log("! 推送失败：" + failed)
+            return@withContext false
+        }
+        log("✓ 推送完毕：" + pushed + " 个文件")
+        true
     }
 
     /**

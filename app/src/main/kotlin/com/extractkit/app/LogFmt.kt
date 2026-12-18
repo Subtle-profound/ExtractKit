@@ -39,4 +39,23 @@ internal object LogFmt {
 
     /** 结果行的补充字段：无输出要显式说明，不能让「静默成功」看起来像没跑。 */
     fun outCount(lines: Int): String = if (lines == 0) "（无输出）" else "out=" + lines + " 行"
+
+    /**
+     * 屏幕日志的过滤口径（9.673，用户第 3 条）：只留关键、可诊断的行。
+     *
+     * 落盘日志不经过这里 —— RunModel.log() 先 store.append 再过滤，
+     * 所以文件里仍是全量「命令 → 输出 → 结果」，屏幕上只剩结论、失败原因与 payload 标记。
+     *
+     * 丢掉的三类：命令行本身（`$ `）、成功的结果行（`> … rc=0`）、
+     * 不带方括号标记的输出正文（`| `），以及引擎/链的逐步骤进度（`· `）。
+     */
+    fun visible(line: String): Boolean {
+        val t = line.trim()
+        if (t.isEmpty()) return false
+        if (t.startsWith("$ ")) return false
+        if (t.startsWith("> ")) return !t.contains(" rc=0")
+        if (t.startsWith("| ")) return t.contains("[")
+        if (t.startsWith("·")) return false
+        return true
+    }
 }
