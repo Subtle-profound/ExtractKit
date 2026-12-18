@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "note": "出厂原生资产的指纹基线。sha256/size 由 tools/check-artifacts.py --write 维护；required/forbidden 字面量是人工研判的不变量，脚本只核对不生成。",
+  "artifacts": [
+    {
+      "path": "payload/ek53361/EK-53361",
+      "size": 675208,
+      "sha256": "813c65c9df22424e43d0e03e8653218c664fec70e1ce279e7a3640eb3fcf4afd",
+      "origin": "LingRoot 2.4.0 / woshigenm 53361 分支，Rust 静态链（Windows 构建）",
+      "reproducible": "no",
+      "required": [
+        "EK53361_BINDKO=",
+        "EK53361_LOADKO",
+        "EK53361_SLIDE"
+      ],
+      "forbidden": [
+        "CVE53361_POST"
+      ]
+    },
+    {
+      "path": "payload/ek53361/EK-53361-SIG",
+      "size": 621832,
+      "sha256": "8caa18ff3a650d0347724661212dadc3431d04daf88e65a467c8340904dff2ef",
+      "origin": "LingRoot exp53361（Termux 构建）",
+      "reproducible": "no",
+      "required": [
+        "CVE53361_POST",
+        "sig_enforce"
+      ],
+      "forbidden": []
+    },
+    {
+      "path": "payload/ek53361/EK-53361-LLPATCH",
+      "size": 257928,
+      "sha256": "5cbe5da02d7ba2ae549ad7e40e285d09dd75f71f2e01e65487cfd5d83735b4ba",
+      "origin": "同 EK-53361 分支",
+      "reproducible": "no",
+      "required": [
+        "EK53361_LLPATCH"
+      ],
+      "forbidden": []
+    },
+    {
+      "path": "payload/ek98260",
+      "size": 496336,
+      "sha256": "2e2f67efb508db1efa1651997c26dc2f354a0964ca57374dacc369abac8dbcdd",
+      "origin": "本仓库 payload/src/ek-core-uid0.c，9.211 代（早于当前源）",
+      "reproducible": "partial",
+      "required": [
+        "[check] ",
+        "KSU_LOADED",
+        "child report uid="
+      ],
+      "forbidden": [
+        "[+] ksu ready"
+      ]
+    },
+    {
+      "path": "payload/fam/ek98260-6.6",
+      "size": 476048,
+      "sha256": "29273996225875b603f2ac8e38f6e895eae8062b58e4657ff1396157e9f21444",
+      "origin": "9.188 代二进制，源码不在仓库",
+      "reproducible": "no",
+      "required": [
+        "[check] ",
+        "child report uid="
+      ],
+      "forbidden": []
+    },
+    {
+      "path": "payload/fam/ek98260-6.12",
+      "size": 103632,
+      "sha256": "955f0941406f82654dc63e80603b61b711ebcfe7143c2735671c2e08e9942496",
+      "origin": "refdata/98260 build401（2026-11-23），源 payload/src/ek98260-6.12/*",
+      "reproducible": "partial",
+      "required": [
+        "[check] ",
+        "KSU_LOADED",
+        "child report uid="
+      ],
+      "forbidden": []
+    },
+    {
+      "path": "payload/fam/ek98260-6.12-adaptive",
+      "size": 127408,
+      "sha256": "1e1ada1cd8555ed7280d1044b7e54bcb5761fb5290a0e08248203bafacc2e2c2",
+      "origin": "同 6.12，带 EXKEXT01 cfg 扩展",
+      "reproducible": "partial",
+      "required": [
+        "[check] ",
+        "EXKEXT01"
+      ],
+      "forbidden": []
+    },
+    {
+      "path": "payload/ek99235/ek99235",
+      "size": 395096,
+      "sha256": "9e23e02842b951479272b1ca52633e9967d4c2e42c1b81fcc86ce0e37c4ea621",
+      "origin": "_dl99235 更晚修订（9.54x/9.64x），源码树编不出此行为",
+      "reproducible": "no",
+      "required": [],
+      "forbidden": []
+    },
+    {
+      "path": "payload/ek99491tracefs/ek99491tracefs-6.6",
+      "size": 131776,
+      "sha256": "862425225847c065e9d399c50751195c12acf69ef5ae3d25e3d808839ca03d39",
+      "origin": "_upstream-live 99491 revision C（第三方 KSU 段无源码）",
+      "reproducible": "partial",
+      "required": [
+        "[+] ksu ready",
+        "sig_enforce"
+      ],
+      "forbidden": []
+    },
+    {
+      "path": "payload/ek-calib",
+      "size": 424848,
+      "sha256": "1dc7f286bbde3059d7805b7e94785467998777d42ce7675b1166013f977b62a7",
+      "origin": "payload/src/ek-calib.c 更早一代（日志前缀 [calib]）",
+      "reproducible": "partial",
+      "required": [
+        "[calib]"
+      ],
+      "forbidden": [
+        "EXKEXT01"
+      ]
+    }
+  ]
+}

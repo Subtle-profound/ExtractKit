@@ -28,8 +28,13 @@ internal object Ek53361 {
     private const val SCRIPT_ASSET = "payload/ek53361/ek53361_chain.sh"
     private const val POST_ASSET = "payload/ek53361/ek53361_post.sh"
 
-    /** 9.481: ko 的未定义符号 -> 本 boot 绝对地址，需要 per-release 的 kallsyms 精简表。 */
+    /** 9.481: ko 的未定义符号 -> 本 boot 绝对地址，需要 per-release 的 kallsyms 精简表。
+     *  精简表是 53361 专用的一份 curation（post.sh 靠 `ek*.ksyms` 前缀合并，与全量表撞名会覆盖），
+     *  所以留在链目录；全量表是通用资产，见 SYMLIB_KALLSYMS。 */
     private const val KSYMS_ASSET_DIR = "payload/ek53361/ksyms"
+
+    /** 公共符号库：按内核 token 命名的全量 kallsyms（`NAME 0xADDR`，gzip）。任何链都可以直接引用。 */
+    private const val SYMLIB_KALLSYMS = "symlib/kallsyms"
     private const val KSYMS_DIR = "$DIR/ksyms"
     // 9.471 (m12211): 用户定案「只走管理器线路，删掉所有其他路线」——53361 不再随包带任何 .ko，
     // 装载完全交给管理器自家 ksud 的 late-load（capsule：在内存里打 kernel_init/load_module
@@ -171,7 +176,7 @@ internal object Ek53361 {
         // post.sh 会 gzip -dc 解压，并把 `ek*.ksyms`（精简、先到先得）与 `full*.ksyms` 合并。
         run {
             val gzName = "ek53361-full-" + tok + ".ksg"
-            val gz = if (hit == null) null else asset(ctx, "$KSYMS_ASSET_DIR/full/$gzName")
+            val gz = if (hit == null) null else asset(ctx, "$SYMLIB_KALLSYMS/" + tok + ".ksg")
             if (gz != null) {
                 pushes.add(Triple("$KSYMS_DIR/full-" + tok + ".ksg", gz, false))
                 log("· ek53361: 全量 kallsyms " + gz.size + " B（gz）-> $KSYMS_DIR/full-" + tok + ".ksg（post.sh 解压并改名为 .ksyms）")
@@ -180,7 +185,7 @@ internal object Ek53361 {
                 // 这时缺的只是 apk 内的副本，不该再提示用户去标定。
                 log("· ek53361: 全量符号表用本机标定那份（" + localKs.size + " B），apk 未随包该 build 的副本")
             } else {
-                log("! ek53361: 该 build 没有随包全量 kallsyms。请在「标定」里导入本机 boot.img，标定成功后会自动生成本机符号表并优先使用")
+                log("! ek53361: symlib 里没有这颗 build 的全量 kallsyms（symlib/kallsyms/" + tok + ".ksg）。请在「标定」里导入本机 boot.img，标定成功后会自动生成本机符号表并优先使用")
             }
         }
         for ((path, bytes, exec) in pushes) {

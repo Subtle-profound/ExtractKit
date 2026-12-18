@@ -1,0 +1,91 @@
+# PROVENANCE —— 每个出厂字节从哪来、能不能重建
+
+这份清单回答一个问题：**随包的 .so / 可执行文件 / 脚本，哪一个能在本仓库从源码重建，哪一个不能。**
+不能重建的要写清出处，并且由 `tools/check-artifacts.py` 盯住字节。
+
+核对命令：
+
+```
+python tools/check-artifacts.py          # 10 个原生资产 vs 指纹基线，任何不符 exit 1
+python tools/check-artifacts.py --write  # 改完资产后重写 size/sha256，随后必须跑 gen-sums.py --write
+python tools/gen-sums.py                 # assets/ 全部 160 个文件的两份 SHA256SUMS
+```
+
+## 1. 原生资产（payload/artifacts/fingerprint.json 是机器可读版）
+
+| 资产 | size | sha256 | 出处 | 可重建 |
+|---|---|---|---|---|
+| `payload/ek53361/EK-53361` | 675,208 | 813c65c9df22… | LingRoot 2.4.0 / woshigenm `CVE-2026-53361` 分支，Rust 静态链，Windows 构建 | **否** |
+| `payload/ek53361/EK-53361-SIG` | 621,832 | 8caa18ff3a65… | 同一分支的 exp53361，多 `sig_enforce` 目标与 `copy_file_range`，Termux 构建 | **否** |
+| `payload/ek53361/EK-53361-LLPATCH` | 257,928 | 5cbe5da02d7b… | 同分支；与 `ek53361_post.sh` 内嵌 base64 逐字节相同 | **否**（但可从脚本还原） |
+| `payload/ek98260` | 496,336 | 2e2f67efb508… | `payload/src/ek-core-uid0.c` 的 **9.211 代**字节 | 部分：能编、字节不等 |
+| `payload/fam/ek98260-6.6` | 476,048 | 292739962258… | 9.188 代，对应源码不在仓库 | **否** |
+| `payload/fam/ek98260-6.12` | 103,632 | 955f0941406f… | `refdata/98260/build401`（2026-11-23），源 = `payload/src/ek98260-6.12/*` | 部分 |
+| `payload/fam/ek98260-6.12-adaptive` | 127,408 | 1e1ada1cd855… | 同上 + `EXKEXT01` cfg 扩展 | 部分 |
+| `payload/ek99235/ek99235` | 395,096 | 9e23e02842b9… | `_dl99235` 更晚修订（9.54x/9.64x 世代） | **否** |
+| `payload/ek99491tracefs/ek99491tracefs-6.6` | 131,776 | 862425225847… | `_upstream-live` 99491 **revision C**（第三方 KSU 段无源码） | 部分 |
+| `payload/ek-calib` | 424,848 | 1dc7f286bbde… | `payload/src/ek-calib.c` 的**更早一代**（日志前缀 `[calib]`，无 `EXKEXT01`） | 部分：能编、字节不等 |
+
+### 为什么大部分「不可重建」
+
+1. **上游源码不在盘上。** 53361 两个引擎都需 `bindko.rs` / `mgrreg.rs` / `extractko.rs`，三份本地快照全缺；
+   99235 随包二进制来自一个比手上源码树更晚、未公开的修订（源码树编出来连 `cmd` 模式都不存在）。
+2. **不同代。** `payload/src/ek-core-uid0.c` 是 9.213 代，随包 `ek98260` 是 9.211 代；`ek-calib.c` 与随包 `ek-calib`
+   的日志前缀都不一样。重编得到的是**另一代行为**，不能直接替换。
+3. **工具链不同。** 98260 6.12 是 clang 21.0.0（r563880c）编的 ET_DYN；本机 NDK r30 是 r574158c。
+   本机无 rustc（`stable-x86_64-pc-windows-msvc` 缺 `rustc.exe`），53361/99235/98937 的 Rust 引擎无法重编。
+
+### 可重建的那部分怎么建
+
+```
+# payload/src 全树的语法检查（不需要真链接）
+NDK="D:/dsh tool/android-ndk-r30" ; "$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe" \
+  --target=aarch64-linux-android34 --sysroot="$NDK/toolchains/llvm/prebuilt/windows-x86_64/sysroot" \
+  -fsyntax-only -I payload/src payload/src/ek-core-uid0.c
+
+# 真编（产物默认落到 app/src/main/assets/payload/ek98260，会改身份 → 先看第 3 节）
+NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
+```
+
+两个脚本都先跑 `tools/gen-ksu-stage.py --check`：`payload/src/ksu_stage.h` 是 `assets/stage/ksu_stage.sh` 的
+生成物（唯一源），漂移就拒绝编译。
+
+## 2. 脚本类资产：都有源，且在同一棵树里
+
+| 脚本 | 位置 | 上游对照 | 关系 |
+|---|---|---|---|
+| `ek53361_chain.sh` / `ek53361_post.sh` | `assets/payload/ek53361/` | `_dl53361_wsh/*/harness/` 同名文件 | **sha256 前 16 位相同**（`aaecdeaab74119ce` / `dc8704c675e9abb7`）→ 本仓壳 = woshigenm 分支快照 |
+| `ksu_stage.sh` | `assets/stage/` | 自研 | 唯一源；`payload/src/ksu_stage.h` 由它生成 |
+| `ek99235_chain.sh` | `assets/payload/ek99235/` | `_dl99235` | 改了变量名口径（App 导 `EK99235_RELEASE`，脚本读 `CVE99235_RELEASE`——**现存缺陷**） |
+| `ek98937_chain.sh` | `assets/payload/ek98937/` | 第三方包 | 随整组不可达（见 §4） |
+
+## 3. 改资产之前必须知道的三件事
+
+1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 159 行）三处必须同步，
+   否则症状是「payload 推不上去」（deploy 阶段 sha 校验失败），不是「提权失败」。改完按这个顺序跑：
+   `check-artifacts.py --write` → `gen-sums.py --write` → `:app:testDebugUnitTest`。
+2. **`ek98260` 不要用当前源码重编直接替换。** 当前源是 9.213 代，出厂字节是 9.211 代；9.213 的 `pipe_plant`
+   成功会把 `hit` 置 1，使 `if(!hit)` 那道防 panic 闸门对 `MODE_FAKE` 形同虚设（9.218 修的就是这个）。
+   替换前必须先补闸门 + 真机跑 `[check] READY` 与 leak-only。
+3. **6.12 支出货是 ET_DYN**（依赖 `/system/bin/linker64`），重编**不能**加 `-static`；6.6 支才是静态链。
+
+## 4. 不可达但仍在包里的资产
+
+| 组 | 体积 | 为什么不可达 |
+|---|---|---|
+| `payload/ek98937/`（9 文件） | 12.55 MB | `Ek98937.run` 只在 `RunModel.kt:708` 调用，且**不传 `opsHex`** → `abiGate` 恒 `GATE_UNVERIFIED` 直接返回失败；UI 仍完整暴露这个选项 |
+| `payload/ek99491tracefsraw/`（16 文件） | 7.33 MB | `Ek99491TracefsRaw.kt:22 ENTRIES = emptyList()`，`backendEk99491TracefsRaw` 恒 false |
+
+这两组占 assets 的 ~58%。删它们要同步：`PayloadCatalog`/`Runner` 引用、7 个测试文件、两份 SHA256SUMS。
+是「删功能」而不是「删垃圾」，所以单独走一次改动，不混在这个提交里。
+
+## 5. 上游源码在盘上的位置（读上游必经）
+
+| 链 | 目录 |
+|---|---|
+| 53361 | `D:/deepseek work/CVE-2026-53361-g142-root-kit/`、`D:/deepseek work/refdata/53361-gh/`、`D:/deepseek work/_dl53361/CVE-2026-53361-main/` |
+| 99235 | `D:/deepseek work/_dl99235/CVE-2026-99235-main/` |
+| 99491 | `D:/deepseek work/_upstream-live/CVE-2026-99491-FANXIAOCHAO-main/`、`D:/deepseek work/CVE-2026-99491-5.15.194-adapt/`（另一代，**不能当审计源码**） |
+| 98260 | `D:/deepseek work/refdata/98260-gh/` |
+
+App 内的「参照源码」入口是 `KitTabs.kt:723-727` 的五个 `SourceLink`。

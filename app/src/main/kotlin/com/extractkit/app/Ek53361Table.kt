@@ -200,7 +200,7 @@ internal object Ek53361Table {
         // skbdata 是 sock_alloc_send_pskb+0x68 处 BL 的返址 +0x6c；target=core_pattern+0xf4。
         // 结构与引擎写目标采用上游 g142 默认值；未绑 6.12 管理器 ko、未真机，tested=false，bindMiss 保持 null。
         // 9.7xx：g142 原先没有任何符号表资产（引擎只能回退 /proc/kallsyms）。
-        // 现随包 ksyms/full/ek53361-full-g142ddad31e60.ksg（124,508 条，取自本机 boot 镜像的
+        // 现随包 symlib/kallsyms/g142ddad31e60.ksg（124,508 条，取自本机 boot 镜像的
         // kallsyms，格式与 g19a/gdf8d34 两张全量表一致），KoBind 直接吃全量表，不再需要精简表。
         Entry("g142ddad31e60", "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k", "ek53361-g142ddad31e60.profile", tested = false),
     )

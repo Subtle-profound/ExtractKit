@@ -13,7 +13,7 @@ import org.junit.Test
  * mutex_trylock / __warn_printk 等符号，而 16 张精简表都是老 ko 时代 dump 的，一条都没有。
  * 精简表缺条目不报错、只在 KoBind 里变成 unbound，真机表现是 loadko 一句
  * Unknown symbol 就结束 —— 所以这里把「表里有、地址对」钉在编译期：
- *   1) 每张精简表的每个名字都能在同内核的全量表里找到同一个地址；
+ *   1) 每张精简表的每个名字都能在同内核的全量表里找到同一个地址（全量表 = 公共 symlib/kallsyms/<token>.ksg）；
  *   2) 有全量表的构建必须带上 6 个新导入；
  *   3) g142 全量表随包（那条链原先一个符号资产都没有，只能回退 /proc/kallsyms）；
  *   4) 头注里的 names=N/N 不能和真实条目数漂移。
@@ -85,7 +85,7 @@ class Ek53361SymTableCoverageTest {
         return count to found
     }
 
-    private fun fullDump(tok: String): File = File(ksyms, "full/ek53361-full-$tok.ksg")
+    private fun fullDump(tok: String): File = File(assetsRoot(), "symlib/kallsyms/$tok.ksg")
 
     private fun tokensWithFullDump(): List<String> =
         (ksyms.listFiles() ?: emptyArray())

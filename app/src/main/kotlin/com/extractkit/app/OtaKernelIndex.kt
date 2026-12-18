@@ -5,7 +5,7 @@ import android.os.Build
 
 /**
  * 荣耀 OTA 内核索引：把本机 (内核 release + 机型 + 系统版本) 映射到正确的 versionId。
- * 数据源 = honor-img 仓库 honor_img_index.db，导出为 assets/ota_kernel_index.tsv，
+ * 数据源 = honor-img 仓库 honor_img_index.db，导出为 assets/symlib/linux_kernel_index.tsv（公共内核索引，不是某条链私有），
  * 每行 6 列：kernelRelease \t versionId \t modelCode \t version \t patch \t size。
  * 同一颗内核常被多个机型/版本共用，故用三键打分选最贴切的一条：
  *   机型码相等 +100，SP 号相等 +50，系统版本前三位相等 +30，同分取 versionId 最大（最新）。
@@ -33,7 +33,7 @@ internal object OtaKernelIndex {
         if (entries.isNotEmpty()) return
         val list = ArrayList<Entry>()
         try {
-            ctx.assets.open("ota_kernel_index.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
+            ctx.assets.open("symlib/linux_kernel_index.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
                 lines.forEach { line ->
                     val p = line.split('\t')
                     if (p.size >= 6) {
