@@ -46,6 +46,15 @@ class LogStore(private val ctx: Context) {
 
     fun read(): String = runCatching { file.readText() }.getOrDefault("")
 
+    /** 本次会话日志的文件名（导日志时用它命名，别再编一个）。 */
+    fun name(): String = file.name
+
+    /**
+     * 9.674（m07384）：整份读某个历史文件。导日志要的是「落盘全量」—— 带时间戳、
+     * 未被屏幕过滤器裁掉的每一行；以前导出走的是内存环（已过滤），所以只有 30 行。
+     */
+    fun readAll(f: File): String = runCatching { f.readText() }.getOrDefault("")
+
     /** 所有历史日志，最新的在前（本次会话的那份永远排第一）。 */
     fun history(): List<File> {
         val all = dir.listFiles { f -> f.isFile && f.name.startsWith("extract-") && f.name.endsWith(".log") }

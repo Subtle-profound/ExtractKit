@@ -247,6 +247,32 @@ class GlassMainActivity : ComponentActivity() {
             LaunchedEffect(Unit) { UiStore.setSafeMode(runPrefs.getBoolean("safe_mode", false)) }
             val pageBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
             val reducedMotion = rememberReducedMotion()
+            // 9.675（用户口径，回到 9.671 的形态）：每次进软件 / 从后台回来都重探一次 Shizuku（ON_RESUME + refresh），
+            // 没授权时左边的「开始提权」缩成小闪电圆钮、右边的「日志」摊成图标加文字的长胶囊，两者来回互换；
+            // 点那颗闪电圆钮会抖一下（表示此刻点不动），并顺手执行横幅那个动作（去装 / 去授权）。
+            // 授权回来后圆钮自动变回「开始提权」，点下去不推文件不起链 —— 起跑本身仍由链的门口判据决定。
+            val authAction = model.banner.action
+            val needsAuth = authAction == BannerAction.REQUEST_PERM || authAction == BannerAction.INSTALL_SHIZUKU
+            val authorized = !needsAuth
+            val handleBanner: (BannerAction) -> Unit = { a ->
+                when (a) {
+                    BannerAction.INSTALL_SHIZUKU -> {
+                        val i = packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)
+                        if (i != null) startActivity(i)
+                        else model.log("! Shizuku ($SHIZUKU_PKG) not installed")
+                    }
+                    BannerAction.REQUEST_PERM -> model.requestPermission()
+                    BannerAction.OPEN_MANAGER -> {
+                        // 9.384: after a successful boot with Shizuku gone, the selected
+                        // manager is unknown; fall back to the one the run recorded.
+                        val pkg = runChoice.pkg ?: model.okManagerPkg
+                        val i = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
+                        if (i != null) startActivity(i) else UiStore.openSheet(UiSheet.MANAGER)
+                    }
+                    BannerAction.SHOW_LOG -> openLog()
+                    BannerAction.NONE -> Unit
+                }
+            }
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalBackdrop provides pageBackdrop,
                 LocalGlassReducedMotion provides reducedMotion,
@@ -264,31 +290,15 @@ class GlassMainActivity : ComponentActivity() {
                 adaptLabel = adapt,
                 banner = model.banner,
                 busy = model.busy,
+                authorized = authorized,
                 safeMode = safeMode,
                 onSafeMode = { on ->
                     UiStore.setSafeMode(on)
                     runPrefs.edit().putBoolean("safe_mode", on).apply()
                 },
                 onLog = openLog,
-                onBanner = {
-                    when (model.banner.action) {
-                        BannerAction.INSTALL_SHIZUKU -> {
-                            val i = packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)
-                            if (i != null) startActivity(i)
-                            else model.log("! Shizuku ($SHIZUKU_PKG) not installed")
-                        }
-                        BannerAction.REQUEST_PERM -> model.requestPermission()
-                        BannerAction.OPEN_MANAGER -> {
-                            // 9.384: after a successful boot with Shizuku gone, the selected
-                            // manager is unknown; fall back to the one the run recorded.
-                            val pkg = runChoice.pkg ?: model.okManagerPkg
-                            val i = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
-                            if (i != null) startActivity(i) else UiStore.openSheet(UiSheet.MANAGER)
-                        }
-                        BannerAction.SHOW_LOG -> openLog()
-                        BannerAction.NONE -> Unit
-                    }
-                },
+                onBanner = { handleBanner(model.banner.action) },
+                // 起跑本身不看授权（9.673 用户第 1 条）：链自己的门口判据决定能不能往下走。
                 onRun = { model.start(runChoice.pkg) },
                 onBackend = { UiStore.openSheet(UiSheet.BACKEND) },
                 onManager = { UiStore.openSheet(UiSheet.MANAGER) },
@@ -626,6 +636,8 @@ private fun GlassHome(
     adaptLabel: String,
     banner: Banner,
     busy: Boolean,
+    /** 9.675：Shizuku 已授权 → 左边是「开始提权」长胶囊，否则缩成小闪电圆钮（与「日志」互换） */
+    authorized: Boolean,
     safeMode: Boolean,
     onSafeMode: (Boolean) -> Unit,
     onBanner: () -> Unit,
@@ -670,7 +682,7 @@ private fun GlassHome(
         when (tab) {
             MainTab.HOME -> GlassHomeContent(
                 entered, onTheme, device, kernel, manager, managerLocked, backendLabel, adaptLabel,
-                banner, busy, safeMode, onSafeMode, onBanner, onRun, onLog,
+                banner, busy, authorized, safeMode, onSafeMode, onBanner, onRun, onLog,
                 onBackend, onManager, onSupport, onKernel, pageBackdrop,
             )
              MainTab.CALIB -> {
@@ -721,6 +733,7 @@ private fun GlassHomeContent(
     adaptLabel: String,
     banner: Banner,
     busy: Boolean,
+    authorized: Boolean,
     safeMode: Boolean,
     onSafeMode: (Boolean) -> Unit,
     onBanner: () -> Unit,
@@ -789,8 +802,9 @@ private fun GlassHomeContent(
                 ClickRow("支持开发", "您的细微打赏 都是对开发者的支持", onSupport, divider = false)
             }
 
-            // 9.673（用户第 1 条）：开始提权不再检查 Shizuku 授权，点下去就开始推 ——
-            // 所以「开始提权」固定是左边的长胶囊，「日志」固定是右边的 56dp 圆钮。
+            // 9.671 的互换形态（9.675 按用户口径恢复）：没授权 = 左圆（小闪电）+ 右长胶囊「日志」；
+            // 授权后 = 左长胶囊「开始提权」+ 右圆。宽度由 animateDpAsState + GlassMotion.swap() 过渡，
+            // 所以从后台授权回来时两颗钮是「换位」而不是突然换样。
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val longWidth = maxWidth * 0.66f
                 Row(
@@ -801,21 +815,23 @@ private fun GlassHomeContent(
                     // 一左一右相向而来，碰一下再弹开：胶囊从左边、日志钮从右边
                     Box(Modifier.collideEnter(fromLeft = true, skip = entered)) {
                         // 9.425：回到上游 —— armed 之后退出就是 panic 的来源，所以运行中不可停，只显示状态。
+                        // 没授权时这颗是圆钮：onDenied 让它抖一下，并顺手把横幅那个动作做掉（去装 / 去授权）。
                         GlassMorphButton(
-                            expanded = true,
+                            expanded = authorized,
                             glyph = MorphGlyph.BOLT,
                             label = if (busy) "执行中…" else "开始提权",
                             longWidth = longWidth,
                             backdrop = backdrop,
                             enabled = !busy,
                             onClick = onRun,
+                            onDenied = onBanner,
                         )
                     }
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.collideEnter(fromLeft = false, skip = entered)) {
-                        // 固定圆钮：一个图标就把入口说清，位置也和上一版授权后的样子一致。
+                        // 授权前日志是长胶囊（图标 + 文字），授权后让位给「开始提权」缩回圆钮。
                         GlassMorphButton(
-                            expanded = false,
+                            expanded = !authorized,
                             glyph = MorphGlyph.LOG,
                             label = "日志",
                             longWidth = longWidth,
@@ -1293,13 +1309,10 @@ private fun DrawScope.drawMorphGlyph(glyph: MorphGlyph) {
 /**
  * 9.671：一颗会在「圆形图标钮」与「图标 + 文字长胶囊」之间变形的玻璃按钮。
  *
- * 首页两颗钮互换形态：Shizuku 就绪 → 左「开始提权」胶囊 + 右圆形日志；没就绪 / 首次打开 →
- * 左圆形闪电 + 右「日志」胶囊。宽度走带回弹的弹簧（对齐 DawnUI Shape Morph 的
+ * 9.675（用户口径，恢复 9.671）：首页两颗钮按 Shizuku 授权互换 —— 没授权时「开始提权」缩成圆形闪电钮、
+ * 「日志」摊成图标 + 文字长胶囊；授权后反过来。宽度走带回弹的弹簧（对齐 DawnUI Shape Morph 的
  * cubic-bezier(.34,1.56,.64,1)），图标从正中滑到左侧落位，文字随宽度淡入；中间态用
  * CapsuleShape 裁掉溢出的文字，圆里不会露出半个字。
- *
- * 没就绪时点它只抖一下并提示「先授权」：这是「还差一步」的反馈，不跑 preflight
- * （那会建 run、写日志、再打一轮 binder），避免一次误触留下一次假尝试。
  */
 @Composable
 private fun GlassMorphButton(

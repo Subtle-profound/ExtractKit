@@ -150,7 +150,8 @@ internal object Ek99235 {
             val (rc, out) = Shell.pushFile(path, bytes, exec)
             if (rc != 0) return Outcome(false, "EK99235_PUSH_FAILED", "push $path failed: $out")
         }
-        log("· ek99235: 已就位 $DIR")
+        // 9.674（m07384 第 2 条）：① 段原先一条结果都没有（中点行被过滤），补一行可见的收尾。
+        log("✓ 推送完毕：" + pushes.size + " 个文件（" + DIR + "）")
 
         // 手动 slideHex 走 EK99235_SLIDE 环境变量；否则脚本用已就位的随包/锻造 kaslr profile 跑 kaslrleak。
         // 内核号由 App 直接给出，省掉脚本里 uname -r 的两次 fork（脚本只在缺省时才问）。

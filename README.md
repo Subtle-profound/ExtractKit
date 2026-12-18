@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.673 (versionCode 862) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.673.apk` |
+| 当前版本 | 9.675 (versionCode 864) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.675.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -26,8 +26,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 - 设备信息卡：设备 / 内核 release / 当前漏洞后端 / 内核适配档（EXACT/FAMILY/UNKNOWN）；点「内核适配」列出全部内置档 + 本机/导入 profile，当前命中打 ★。
 - 后端选择（`GlassSheets.kt` `BackendSheet`）：53361 / 99235 / 99491 / 98260 四条链，标签取 `RunModel.backendOf()`。
 - 根管理器选择（`ManagerSheet`）：自动识别 KernelSU / SukiSU / KernelSU Next / KowSU，识别不到时只列用户自己装的应用手动指定，结果存 `manager/pkg`。
-- 安全模式开关（`SafeToggle`）：开启态小字「加载前临时禁用已有模块并清理残留」；仅当开启时提权结束才清理 `/data/local/tmp`（见 `RunModel.cleanupTmpAfterRoot`）。
-- 主按钮「开始提权」；成功后自动拉起已选管理器。日志圆钮打开日志面板（`LogSheet`）。
+- 安全模式开关（`SafeToggle`）：开启态小字「加载前临时禁用已有模块并清空 /data/local/tmp」；仅当开启时提权结束才清空**整个** `/data/local/tmp`（含隐藏文件、不只本软件推送的文件；见 `RunModel.cleanupTmpAfterRoot`）。
+- 主按钮（`GlassMorphButton`，9.675 恢复 9.671 的按授权互换形态）：每次进入 App、以及从后台回前台都会重探一次 Shizuku —— **没授权时**「开始提权」缩成 56dp 圆钮（图标是小闪电），「日志」摊成图标 + 文字的长胶囊；**已授权时**反过来，左边是「开始提权」长胶囊、右边是日志圆钮。两颗钮互相转换，宽度走带回弹的弹簧（`GlassMotion.swap()`），不会突然换样。没授权点圆钮会先抖一下（`GlassMotion.SHAKE_MS`），再去做顶部横幅那件事（去装 / 去授权），不会推文件、不会起链；授权回来（`ON_RESUME` 重新 `model.refresh()`）自动换成长胶囊。成功后不再自动拉起管理器（9.673 起，等管理器自己弹或点状态栏）。日志钮打开日志面板（`LogSheet`），面板内「导出日志」给的是落盘全量日志（带时间戳），不是屏幕上过滤后的那几行。
 - 长 release 名设备可滚动：主 Column 加 `.verticalScroll(rememberScrollState())` + navigationBars insets（9.556 修）。
 
 **主题与动画**：`EkTheme.kt` 提供 DAY/NIGHT 两套 `EkPalette`，右上角太阳/月亮开关（`ThemeSwitch`），`mix`/`mixCoarse` 逐帧细档，切换为右上角揭示圆铺开。日间背景（`drawVividBackdrop`）为冷色渐变 + 12 秒轮转 + 逐帧飘雪，雪花预烘焙为 72×72 六瓣位图（`snowFlake`），`drawSnow` 每帧 64 次 `drawImage`。夜色层、星空（`NightStars`）、玻璃面/开关（`glassSheet`/`glassKnob`）见 `GlassMainActivity.kt` 与 `GlassMotion.kt`。

@@ -203,7 +203,8 @@ internal object Ek53361 {
             if (cp != 0) log("! ek53361: 预拷 ksud 失败（post.sh 会按同门槛重新自选）：$cpOut")
             else log("· ek53361: 预拷 ksud → $DIR/ksud（${cpOut.trim()} B，真名 ksud）")
         }
-        log("· ek53361: 已就位 $DIR")
+        // 9.674（m07384 第 2 条）：同 Ek99235，① 段给一行可见结果（ksuSo 另算 1 个）。
+        log("✓ 推送完毕：" + (pushes.size + if (ksuSo != null) 1 else 0) + " 个文件（" + DIR + "）")
 
         // POSIX 前缀赋值：脚本与它 fork 的引擎都能读到 EK53361_MGR
         onPhase?.invoke(RunPhase.EXEC)

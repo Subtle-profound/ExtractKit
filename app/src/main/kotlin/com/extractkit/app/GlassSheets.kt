@@ -486,10 +486,13 @@ internal fun LogSheet(onClose: () -> Unit, memory: List<String> = emptyList()) {
 
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    // 9.589：导出当前这份日志 —— 把屏幕上显示的行落成文件，弹系统分享面板发出去。
+    // 9.589：导出当前这份日志，弹系统分享面板发出去。
+    // 9.674（m07384）：导出的是落盘全量，不是屏幕上那几行 —— 屏幕日志被 LogFmt 过滤过
+    // （中点进度、rc=0 的命令、①③ 的扫描都丢了），只导内存环等于把诊断线索扔掉。
     val exportCurrentLog: () -> Unit = {
-        val name = files.getOrNull(index)?.name ?: "extractkit-run.log"
-        val body = lines.joinToString("\n")
+        val live = memory.isNotEmpty()
+        val name = if (live) store.name() else (files.getOrNull(index)?.name ?: store.name())
+        val body = if (live) store.readAll(store.file) else lines.joinToString("\n")
         scope.launch {
             val uri = withContext(Dispatchers.IO) {
                 runCatching {

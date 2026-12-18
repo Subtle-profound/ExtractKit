@@ -225,6 +225,10 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     /** 只有点过「开始提权」才落盘；平时打开软件不生成日志文件。 */
     private var persistLogs = false
 
+    /** 本轮已经写过的行（去重用）；beginRun 清空。上限只为防一条链刷爆内存。 */
+    private val seenThisRun = HashSet<String>()
+    private val SEEN_MAX = 4_000
+
     /** ON_RESUME / 授权回调会连发 refresh；单飞去重，避免重复探测与日志洪泛。 */
     private var refreshJob: Job? = null
 
@@ -233,9 +237,24 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      * 先落盘再过滤 —— 导出/回看日志里仍是每条命令与 rc，屏幕上只剩结论、失败原因与 payload 标记。
      */
     fun log(line: String) {
-        if (persistLogs) store.append(line)
-        if (!LogFmt.visible(line)) return
+        if (persistLogs) {
+            if (seenThisRun.size < SEEN_MAX) seenThisRun.add(line.trim())
+            store.append(line)
+        }
+        if (!LogFmt.visible(line, phase)) return
         ringAppend(logs, line, 600)
+    }
+
+    /**
+     * 9.674（m07384）：链把 stdout 尾巴再贴一遍时，已在 ② 里流过的行不再重复落第二遍。
+     * 以前一次成功的 99235 会看到 SLIDE / RESULT 各出现两三遍，读者会以为跑了两轮。
+     */
+    private fun logDetail(detail: String) {
+        for (l in detail.lineSequence()) {
+            val t = l.trim()
+            if (t.isEmpty() || seenThisRun.contains(t)) continue
+            log(l)
+        }
     }
 
     /** 当前三段中的哪一段（推文件 / 跑链 / 查模块）。引擎与链只上报细粒度进度，段由这里加前缀。 */
@@ -475,26 +494,30 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) {
             runCatching {
                 if (Shell.probeRoot(force = true) == null) {
-                    log("[cleanup] no root channel; tmp NOT cleared")
+                    log("! 安全模式：没有 root 通道，/data/local/tmp 未清理")
                     return@runCatching
                 }
-                // Never wipe the whole /data/local/tmp: other chains keep their harness,
-                // profile and in-flight token files there. Remove only artifacts this app owns.
-                // Files only: never remove a chain directory, because a resident payload
-                // (98260 pause) still reads files under its own dir after root.
-                val owned = listOf(
-                    "/data/local/tmp/ksu_stage.out", "/data/local/tmp/rooted",
-                    "/data/local/tmp/uaf_progress", "/data/local/tmp/credchild",
-                    "/data/local/tmp/credinfo", "/data/local/tmp/ek53361_slide",
-                    "/data/local/tmp/cve53361_slide",
-                    "/data/local/tmp/extract-kit/root_uid", "/data/local/tmp/extract-kit/ksu_params",
-                    "/data/local/tmp/extract-kit/device.cfg", "/data/local/tmp/extract-kit/mgr_registered",
-                )
-                // Shell.execRoot() shQuote()s the whole command, so keep paths bare here.
-                val rmScript = owned.joinToString(" ")
-                val (code, out) = Shell.execRoot("rm -rf -- " + rmScript)
-                val (_, remain) = Shell.execRoot("ls -A /data/local/tmp 2>/dev/null | head -20")
-                log("[cleanup] cleared rc=" + code + " out=[" + out.take(120) + "] remain=[" + remain.take(160) + "]")
+                // 9.674（m07429 用户口径）：清空整个 /data/local/tmp，不管是不是本软件写的。
+                // 原先只删自己那 11 个名字，别人的 credchild / slide / 半截输出都留在地上，
+                // 而「提权痕迹」的主体恰恰是这些。三个 glob 分别覆盖普通文件、点文件 (.foo)
+                // 与 ..foo；目录连内容一起删，目录本身（1777）保留。
+                // Shell.execRoot() 会 shQuote() 整条命令，所以路径写裸的，不要自己加引号。
+                // 已知代价（用户已确认接受）：98260 的常驻 payload 若还在，它自己目录下的文件
+                // 会被一起清掉，后续读到的是空 —— 这本来就是「清场」该有的含义。
+                // 计数只用 sh 内建（test/echo/算术），不碰 ls / wc：9.673 真机日志里 ③ 段出现过
+                // 「> exec rc=127」，那是「命令不存在」，说明这台设备的 PATH 里未必有我们习以为常的工具；
+                // 清场若因计数命令缺失而报「清场命令失败」，会被误读成 rm 没跑成。
+                val cmd = "rm -rf -- /data/local/tmp/* /data/local/tmp/.[!.]* /data/local/tmp/..?* 2>/dev/null; " +
+                    "n=0; for f in /data/local/tmp/* /data/local/tmp/.[!.]* /data/local/tmp/..?*; do " +
+                    "[ -e \"${'$'}f\" ] && n=$((n+1)); done; echo EK_LEFT=${'$'}n"
+                val (code, out) = Shell.execRoot(cmd)
+                val left = Regex("EK_LEFT=(\\d+)").find(out)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+                when {
+                    // 成功行用中点开头：③ 段只留裁决，别让清场细节盖住 ✓/! 那行结论。
+                    code == 0 && left == 0 -> log("· cleanup: /data/local/tmp 已清空")
+                    left > 0 -> log("! 安全模式：清场后 /data/local/tmp 还剩 " + left + " 项（可能有进程正占用，未强行干预）")
+                    else -> log("! 安全模式：清场命令失败 rc=" + code + " out=" + out.trim().take(200))
+                }
             }
         }
     }
@@ -546,7 +569,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // m02414：状态栏只留短词，门口自己拒掉的长句也落进日志，不丢原因。
         persistLogs = true
         Shell.setTracer(::log)
-        log("== 门口 == 预检（9.673：不拦 Shizuku 授权，点到就开始推）")
         val state = withContext(Dispatchers.IO) {
             shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())
         }
@@ -613,6 +635,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         lastFail = null
         busy = true
         settledThisRun = false
+        seenThisRun.clear()
         rooted = false
         markPhase(RunPhase.PREPARE)
         val rid = ++runSeq
@@ -666,9 +689,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val safeMode = app.getSharedPreferences("run", Context.MODE_PRIVATE)
             .getBoolean("safe_mode", false)
-        log("· manager: " + managerPkg)
-        log("· kernel: " + kernel)
-        log("==== start: one-tap extract (uid0) ====")
+        // 9.674（m07384）：三行合一 —— 中点行在 ① 被过滤，成功链的日志只剩链头那一行。
+        log("==== start: 默认链（uid0）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
         if (safeMode) log("· safe mode: on")
         // 9.445: one tap = one run.
         // The automatic retry never bought anything: exp.bootid is written before
@@ -682,37 +704,35 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         if (outcome.stage.endsWith(":PARKED")) {
             log("! 本次开机已尝试过一次且失败；本次开机只允许触发一次，请重启手机后再试")
         }
-        if (outcome.detail.isNotBlank()) log(outcome.detail)
+        logDetail(outcome.detail)
         settleOnModule(managerPkg, outcome)
     }
 
     private suspend fun runEk99235(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
-        log("==== start: EK-99235 (tracefs hist UAF -> five writes -> 99491 stage) ====")
-        log("· manager: " + managerPkg)
-        log("· kernel: " + kernel)
+        // 9.674（m07384）：三行合一，理由同 runUid0。
+        log("==== start: EK-99235（tracefs trace UAF）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
         // 9.540: 开箱即用 —— 99235 直接走 53361 引擎 kaslrleak 运行时算 slide，
         // 不依赖 device.cfg 预标定（未标定的内核那条路会白跑一趟）。
         val outcome = withContext(Dispatchers.IO) {
             Ek99235.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
-        if (outcome.detail.isNotBlank()) log(outcome.detail)
+        logDetail(outcome.detail)
         settleOnModule(managerPkg, outcome)
     }
 
     private suspend fun runEk53361(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
-        log("==== start: EK-53361 (manager so -> extractko -> loadko) ====")
-        log("· manager: " + managerPkg)
-        log("· kernel: " + kernel)
+        // 9.674（m07384）：三行合一，理由同 runUid0。
+        log("==== start: EK-53361（manager so → extractko → loadko）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
         // 9.477: run() 内部是阻塞式（push 资产 + 死等 shell 输出，最长 30 分钟）。
         // 之前直接跑在 viewModelScope(Main) 上 ⇒ 整条链期间主线程被占死 = ANR「app 未响应」。
         val outcome = withContext(Dispatchers.IO) {
             Ek53361.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
-        if (outcome.detail.isNotBlank()) log(outcome.detail)
+        logDetail(outcome.detail)
         settleOnModule(managerPkg, outcome)
     }
 

@@ -34,12 +34,26 @@ class RunLogPipelineTest {
     }
 
     @Test
+    fun phaseDecidesWhicheverDetailLinesAreWorthShowing() {
+        // 9.674（m07384 第 2 条）：② 放行引擎自报的选型/诊断进度，①③ 仍是逐步骤噪声。
+        assertTrue(LogFmt.visible("· payload: ek-core-uid0", RunPhase.EXEC))
+        assertTrue(LogFmt.visible("· profile: ksud kind=uprobe", RunPhase.EXEC))
+        assertFalse(LogFmt.visible("· device.cfg src=builtin 6.1", RunPhase.PREPARE))
+        assertFalse(LogFmt.visible("· ek53361: 预拷 ksud → /data/local/tmp/x", RunPhase.PREPARE))
+        // ③ 只留裁决与失败原因；清场细节与 rc 不上屏（文件里仍有全量）。
+        assertTrue(LogFmt.visible("✓ 提权成功：/proc/modules 里有 ksud", RunPhase.CHECK))
+        assertTrue(LogFmt.visible("! 安全模式：清场后还剩 2 项", RunPhase.CHECK))
+        assertFalse(LogFmt.visible("> exec rc=127 out=1 行", RunPhase.CHECK))
+        assertFalse(LogFmt.visible("· cleanup: /data/local/tmp 已清空", RunPhase.CHECK))
+    }
+
+    @Test
     fun diskLogStaysCompleteWhileScreenIsFiltered() {
         val src = main("RunModel.kt")
         val log = src.substringAfter("fun log(line: String) {")
             .substringBefore("private var phase")
         val appendAt = log.indexOf("store.append(line)")
-        val filterAt = log.indexOf("LogFmt.visible(line)")
+        val filterAt = log.indexOf("LogFmt.visible(line, phase)")
         // 先落盘全量、再过滤上屏；顺序反了就等于把命令与 rc 一起丢掉。
         assertTrue(appendAt >= 0)
         assertTrue(filterAt > appendAt)
@@ -96,5 +110,81 @@ class RunLogPipelineTest {
         assertFalse(main("Ek53361.kt").contains("pushVerified"))
         assertFalse(main("Ek99235.kt").contains("pushVerified"))
         assertFalse(main("ManagerAudit.kt").contains("pushVerified"))
+    }
+
+    @Test
+    fun chainHeaderIsOneLineWithKernelAndManager() {
+        // 9.674（m07384 第 3 条）：preflight 头行整行删掉；链头三行合一，中点行不再单占。
+        val src = main("RunModel.kt")
+        assertFalse(src.contains("== 门口 == 预检"))
+        assertFalse(src.contains("log(\"· manager: \" + managerPkg)"))
+        assertFalse(src.contains("log(\"· kernel: \" + kernel)"))
+        assertTrue(src.contains("==== start: EK-99235"))
+        assertTrue(src.contains("==== start: EK-53361"))
+        assertTrue(src.contains("==== start: 默认链（uid0）"))
+        // ① 段必须有一行可见结果，否则成功链的 ① 只剩链头。
+        assertTrue(main("Ek99235.kt").contains("log(\"✓ 推送完毕：\" + pushes.size"))
+        assertTrue(main("Ek53361.kt").contains("log(\"✓ 推送完毕：\" +"))
+    }
+
+    @Test
+    fun detailTailIsNotPastedTwice() {
+        // 9.674：链把 stdout 尾巴再贴一遍时，② 里已流过的行不再落第二遍。
+        val src = main("RunModel.kt")
+        assertEquals(3, Regex(Regex.escape("logDetail(outcome.detail)")).findAll(src).count())
+        assertFalse(src.contains("log(outcome.detail)"))
+        assertTrue(src.contains("private fun logDetail(detail: String) {"))
+        assertTrue(src.contains("seenThisRun.contains(t)"))
+        assertTrue(src.contains("seenThisRun.clear()"))
+    }
+
+    @Test
+    fun cleanupWipesTheWholeTmpDir() {
+        // 9.674（m07429）：不管是不是本软件写的，整个 /data/local/tmp 都要清空。
+        val src = main("RunModel.kt")
+        val body = src.substringAfter("private suspend fun cleanupTmpAfterRoot()")
+            .substringBefore("/** 门口判据通过后要跑的那条链")
+        assertTrue(body.contains("val owned = listOf(").not())
+        assertTrue(body.contains("/data/local/tmp/*"))
+        assertTrue(body.contains("/data/local/tmp/.[!.]*"))
+        assertTrue(body.contains("/data/local/tmp/..?*"))
+        // 计数只用 sh 内建：设备上 ls/wc 未必在 PATH（9.673 真机出现过 rc=127 的命令不存在）。
+        assertTrue(body.contains("for f in /data/local/tmp/*"))
+        assertTrue(body.contains("EK_LEFT="))
+        assertFalse(body.contains("| wc -l"))
+        // 清场成功行是进度行（③ 不上屏），只剩非 0 与失败才明确报出来。
+        assertTrue(body.contains("· cleanup: /data/local/tmp 已清空"))
+        assertTrue(body.contains("! 安全模式：清场后"))
+    }
+
+    @Test
+    fun exportSharesTheFullDiskLogNotTheFilteredRing() {
+        // 9.674（m07384 第 1 条）：导出要给落盘全量（带时间戳、未被过滤的每一行）。
+        val ui = main("GlassSheets.kt")
+        assertTrue(ui.contains("store.readAll(store.file)"))
+        assertTrue(ui.contains("val live = memory.isNotEmpty()"))
+        assertTrue(ui.contains("store.name()"))
+        val disk = main("LogStore.kt")
+        assertTrue(disk.contains("fun readAll(f: File): String"))
+        assertTrue(disk.contains("fun name(): String = file.name"))
+    }
+
+    @Test
+    fun buttonsSwapShapeWithShizukuAuthorization() {
+        // 9.675（用户口径，恢复 9.671）：授权状态决定形态 —— 没授权时「开始提权」缩成闪电圆钮、
+        // 「日志」摊成长胶囊；授权后反过来。点圆钮先抖一下，再去做横幅那件事（去装 / 去授权）。
+        val ui = main("GlassMainActivity.kt")
+        assertTrue(ui.contains("val authorized = !needsAuth"))
+        assertTrue(ui.contains("expanded = authorized,"))
+        assertTrue(ui.contains("expanded = !authorized,"))
+        assertTrue(ui.contains("onDenied = onBanner,"))
+        assertTrue(ui.contains("label = if (busy) \"执行中…\" else \"开始提权\","))
+        // 文案不再跟授权走（9.674 那套被用户否掉）
+        assertFalse(ui.contains("runLabel"))
+        // 起跑本身不看授权：链自己的门口判据决定能不能往下走
+        assertTrue(ui.contains("onRun = { model.start(runChoice.pkg) },"))
+        assertFalse(ui.contains("if (needsAuth) handleBanner(authAction) else model.start"))
+        // 回到前台重探一次授权（用户原话：包括从后台返回到前台）
+        assertTrue(ui.contains("if (event == Lifecycle.Event.ON_RESUME) model.refresh()"))
     }
 }

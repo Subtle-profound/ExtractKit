@@ -49,13 +49,23 @@ internal object LogFmt {
      * 丢掉的三类：命令行本身（`$ `）、成功的结果行（`> … rc=0`）、
      * 不带方括号标记的输出正文（`| `），以及引擎/链的逐步骤进度（`· `）。
      */
-    fun visible(line: String): Boolean {
+    fun visible(line: String, phase: RunPhase? = null): Boolean {
         val t = line.trim()
         if (t.isEmpty()) return false
+        if (phase == RunPhase.CHECK) {
+            // ③ 只留裁决、失败原因与结构行（-------、[③ …]）：清场扫描的命令与 rc 都不上屏，
+            // 否则那段唯一的结论会被 "> exec rc=127" 这类噪声盖过去（m07384）。
+            return t.startsWith("✓") || t.startsWith("!") || t.startsWith("-------") || t.startsWith("[")
+        }
         if (t.startsWith("$ ")) return false
         if (t.startsWith("> ")) return !t.contains(" rc=0")
         if (t.startsWith("| ")) return t.contains("[")
-        if (t.startsWith("·")) return false
+        if (t.startsWith("·")) {
+            // 9.674（m07384）：② 里放行引擎自己报的选型与诊断进度（payload、族、管理器、
+            // ksud profile、tracefs 可写性）—— 那是「这条链凭什么这么跑」的唯一线索，
+            // 一条成功的链没这几行时整段只剩 4 行。①③ 里仍是逐步骤噪声，丢掉。
+            return phase == RunPhase.EXEC
+        }
         return true
     }
 }
