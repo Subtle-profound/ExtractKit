@@ -101,6 +101,24 @@ internal object GlassMotion {
     /** toast 的缩放入场：轻弹簧把注意力软软托起来。 */
     fun toastIn(): FiniteAnimationSpec<Float> = spring(dampingRatio = 0.76f, stiffness = 340f)
     fun toastOut(): FiniteAnimationSpec<Float> = tween(TOAST_EXIT_MS, easing = EASE_OUT)
+
+    // 9.671：首页两颗钮互换形态（圆形闪电 ↔ 日志胶囊）。与结果卡形变相反，这里允许越过落位一点：
+    // 两个对等控件交换形状，「弹过去」才读得出换过来了；damping 0.58 ≈ 越过 11%，约 600ms 站稳。
+    const val SWAP_DAMPING = 0.58f
+    const val SWAP_STIFFNESS = 380f
+    /** 未就绪时点圆钮：快、短、不余震 —— 拒绝的手感，不是撞一下再晃。 */
+    const val SHAKE_MS = 460
+    const val SHAKE_SWINGS = 5f
+    const val SHAKE_DEGREES = 9f
+
+    /** 圆形 ↔ 长胶囊的宽度插值：欠阻尼弹簧，对齐 DawnUI Shape Morph 的 cubic-bezier(.34,1.56,.64,1)。 */
+    fun <T> swap(): FiniteAnimationSpec<T> = spring(dampingRatio = SWAP_DAMPING, stiffness = SWAP_STIFFNESS)
+
+    /** 抖动旋转角：phase 0→1 走 5 个半周期，振幅线性衰减到 0，首尾都停在中立位。 */
+    fun shakeDegrees(phase: Float): Float {
+        val p = phase.coerceIn(0f, 1f)
+        return SHAKE_DEGREES * kotlin.math.sin(p * kotlin.math.PI.toFloat() * SHAKE_SWINGS) * (1f - p)
+    }
 }
 
 /** Root 处只订阅一次系统“移除动画/动画时长缩放”，由所有组件共享。 */

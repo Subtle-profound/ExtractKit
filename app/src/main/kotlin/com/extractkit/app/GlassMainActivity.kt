@@ -2,6 +2,8 @@ package com.extractkit.app
 
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.nativeCanvas
 
 import android.content.Context
@@ -68,6 +70,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.RoundedRectShape
+import kotlin.math.roundToInt
 
 /** su -c id 的输出里是否真的拿到了 uid=0（"uid=2000" 不算）。 */
 internal fun parseSuUid(output: String): Boolean =
@@ -251,6 +254,9 @@ class GlassMainActivity : ComponentActivity() {
             // 日志随时可开：面板自己会去读落盘历史（默认最新一份 = 上次提权），
             // 没提权过也能开，里面提示"还没有日志"。
             val openLog: () -> Unit = { UiStore.openSheet(UiSheet.LOG) }
+            // 9.671：授权在不在决定首页两颗钮谁长谁圆；refresh() 在 ON_RESUME / 授权回调后都会刷新它。
+            val shizukuReady = model.shellState == ShellState.GRANTED ||
+                model.shellState == ShellState.CONNECTED
 
             val runPrefs = remember { getSharedPreferences("run", MODE_PRIVATE) }
             val safeMode = ui.safeMode
@@ -274,12 +280,17 @@ class GlassMainActivity : ComponentActivity() {
                 adaptLabel = adapt,
                 banner = model.banner,
                 busy = model.busy,
+                shizukuReady = shizukuReady,
                 safeMode = safeMode,
                 onSafeMode = { on ->
                     UiStore.setSafeMode(on)
                     runPrefs.edit().putBoolean("safe_mode", on).apply()
                 },
                 onLog = openLog,
+                onShizukuMissing = {
+                    // 圆钮点一下就抖：提示走 toast，去授权仍然只有横幅那一条路
+                    UiStore.toast("Shizuku 未就绪：先授权再开始提权")
+                },
                 onBanner = {
                     when (model.banner.action) {
                         BannerAction.INSTALL_SHIZUKU -> {
@@ -648,9 +659,12 @@ private fun GlassHome(
     adaptLabel: String,
     banner: Banner,
     busy: Boolean,
+    /** Shizuku 已授权（GRANTED/CONNECTED）：决定两颗钮谁长谁圆 */
+    shizukuReady: Boolean,
     safeMode: Boolean,
     onSafeMode: (Boolean) -> Unit,
     onBanner: () -> Unit,
+    onShizukuMissing: () -> Unit,
     onRun: () -> Unit,
     onLog: () -> Unit,
     onBackend: () -> Unit,
@@ -692,7 +706,7 @@ private fun GlassHome(
         when (tab) {
             MainTab.HOME -> GlassHomeContent(
                 entered, onTheme, device, kernel, manager, managerLocked, backendLabel, adaptLabel,
-                banner, busy, safeMode, onSafeMode, onBanner, onRun, onLog,
+                banner, busy, shizukuReady, safeMode, onSafeMode, onBanner, onShizukuMissing, onRun, onLog,
                 onBackend, onManager, onSupport, onKernel, pageBackdrop,
             )
              MainTab.CALIB -> {
@@ -743,9 +757,11 @@ private fun GlassHomeContent(
     adaptLabel: String,
     banner: Banner,
     busy: Boolean,
+    shizukuReady: Boolean,
     safeMode: Boolean,
     onSafeMode: (Boolean) -> Unit,
     onBanner: () -> Unit,
+    onShizukuMissing: () -> Unit,
     onRun: () -> Unit,
     onLog: () -> Unit,
     onBackend: () -> Unit,
@@ -811,19 +827,41 @@ private fun GlassHomeContent(
                 ClickRow("支持开发", "您的细微打赏 都是对开发者的支持", onSupport, divider = false)
             }
 
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // 一左一右相向而来，碰一下再弹开：胶囊从左边、日志钮从右边
-                Box(Modifier.collideEnter(fromLeft = true, skip = entered)) {
-                    // 9.425：回到上游 —— armed 之后退出就是 panic 的来源，所以运行中不可停，只显示状态。
-                    GlassPill(if (busy) "执行中…" else "开始提权", backdrop, shape, if (busy) ({}) else onRun, enabled = !busy)
-                }
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.collideEnter(fromLeft = false, skip = entered)) {
-                    GlassLogButton(backdrop, shape, onLog)
+            // 9.671：两颗钮互换形态 —— 授权在就「胶囊 + 圆形日志」，不在就「圆形闪电 + 日志胶囊」。
+            // 长胶囊保持原来的 0.66 幅面；圆钮是 56dp 正圆，所以宽度只能从可用宽度算出来。
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val longWidth = maxWidth * 0.66f
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // 一左一右相向而来，碰一下再弹开：胶囊从左边、日志钮从右边
+                    Box(Modifier.collideEnter(fromLeft = true, skip = entered)) {
+                        // 9.425：回到上游 —— armed 之后退出就是 panic 的来源，所以运行中不可停，只显示状态。
+                        GlassMorphButton(
+                            expanded = shizukuReady,
+                            glyph = MorphGlyph.BOLT,
+                            label = if (busy) "执行中…" else "开始提权",
+                            longWidth = longWidth,
+                            backdrop = backdrop,
+                            enabled = !busy,
+                            onClick = onRun,
+                            onDenied = onShizukuMissing,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.collideEnter(fromLeft = false, skip = entered)) {
+                        // 与左边同步互换：授权在就缩成圆，不在就是「日志」长胶囊。圆着也能点开日志。
+                        GlassMorphButton(
+                            expanded = !shizukuReady,
+                            glyph = MorphGlyph.LOG,
+                            label = "日志",
+                            longWidth = longWidth,
+                            backdrop = backdrop,
+                            onClick = onLog,
+                        )
+                    }
                 }
             }
             // 主页内容补底部留白，避免最后一行被浮动的玻璃底栏盖住
@@ -1256,18 +1294,127 @@ private fun Modifier.pageFade(): Modifier {
     } else this
 }
 
-/** 圆形玻璃按钮：中间画三横线日志图标，玻璃与主操作胶囊同款，保持简约。 */
+/** 圆形钮里的图标：闪电 / 三横线日志。圆钮和长胶囊共用同一份画法。 */
+private enum class MorphGlyph { BOLT, LOG }
+
+private fun DrawScope.drawMorphGlyph(glyph: MorphGlyph) {
+    val ink = paletteFor(EkTheme.mixCoarse).ink
+    val s = size.width / 24f
+    when (glyph) {
+        MorphGlyph.BOLT -> {
+            // 闪电：网页 .pill.main 的 path M13 2L4 14h7l-1 8 9-12h-7z
+            val p = Path().apply {
+                moveTo(13f * s, 2f * s)
+                lineTo(4f * s, 14f * s)
+                lineTo(11f * s, 14f * s)
+                lineTo(10f * s, 22f * s)
+                lineTo(19f * s, 10f * s)
+                lineTo(12f * s, 10f * s)
+                close()
+            }
+            drawPath(p, ink)
+        }
+        MorphGlyph.LOG -> {
+            // 网页 .pill.log 的三横线：M4 5h16 / M4 12h16 / M4 19h10
+            listOf(5f, 12f, 19f).forEachIndexed { i, fy ->
+                drawLine(
+                    color = ink,
+                    start = Offset(4f * s, fy * s),
+                    end = Offset((if (i == 2) 14f else 20f) * s, fy * s),
+                    strokeWidth = 2f * s,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 9.671：一颗会在「圆形图标钮」与「图标 + 文字长胶囊」之间变形的玻璃按钮。
+ *
+ * 首页两颗钮互换形态：Shizuku 就绪 → 左「开始提权」胶囊 + 右圆形日志；没就绪 / 首次打开 →
+ * 左圆形闪电 + 右「日志」胶囊。宽度走带回弹的弹簧（对齐 DawnUI Shape Morph 的
+ * cubic-bezier(.34,1.56,.64,1)），图标从正中滑到左侧落位，文字随宽度淡入；中间态用
+ * CapsuleShape 裁掉溢出的文字，圆里不会露出半个字。
+ *
+ * 没就绪时点它只抖一下并提示「先授权」：这是「还差一步」的反馈，不跑 preflight
+ * （那会建 run、写日志、再打一轮 binder），避免一次误触留下一次假尝试。
+ */
 @Composable
-private fun GlassLogButton(
+private fun GlassMorphButton(
+    expanded: Boolean,
+    glyph: MorphGlyph,
+    label: String,
+    longWidth: Dp,
     backdrop: com.kyant.backdrop.Backdrop,
-    shape: com.kyant.shapes.RoundedRectangularShape,
+    enabled: Boolean = true,
     onClick: () -> Unit,
+    onDenied: (() -> Unit)? = null,
 ) {
+    val reduceMotion = LocalGlassReducedMotion.current
     val circle = remember { com.kyant.shapes.CapsuleShape() }
+    val density = LocalDensity.current
+    val width by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (expanded) longWidth else 56.dp,
+        animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else GlassMotion.swap(),
+        label = if (glyph == MorphGlyph.BOLT) "runWidth" else "logWidth",
+    )
+
+    // 文字宽度先量：图标落位要靠它算「展开后整组内容居中」的左边距，不量会在动画途中跳一下。
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val labelDp = remember(label, measurer, density) {
+        with(density) {
+            measurer.measure(
+                androidx.compose.ui.text.AnnotatedString(label),
+                style = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+            ).size.width.toDp()
+        }
+    }
+    val glyphDp = if (glyph == MorphGlyph.BOLT) 17.dp else 22.dp
+    val widthPx = with(density) { width.toPx() }
+    val fullPx = with(density) { longWidth.toPx() }
+    val circlePx = with(density) { 56.dp.toPx() }
+    val glyphPx = with(density) { glyphDp.toPx() }
+    val gapPx = with(density) { 8.dp.toPx() }
+    val textPx = with(density) { labelDp.toPx() }
+    // 形态进度直接从宽度推，不另开一条动画：弹簧越过落位时夹到 1，文字不会跟着甩出去。
+    val progress = ((widthPx - circlePx) / (fullPx - circlePx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+    // 圆里 = 图标居中；胶囊里 = 整组（图标 + 8dp + 文字）居中。中间态线性过渡，跟着宽度走。
+    val centeredLeft = (widthPx - glyphPx) / 2f
+    val expandedLeft = (widthPx - (glyphPx + gapPx + textPx)) / 2f
+    val iconLeft = centeredLeft + (expandedLeft - centeredLeft) * progress
+    val labelLeft = iconLeft + glyphPx + gapPx
+    val labelAlpha = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+
+    // 抖动：LaunchedEffect 按 tick 重放，不依赖协程作用域；减弱动态时直接不抖。
+    var shakeTick by remember { mutableStateOf(0) }
+    val shake = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(shakeTick) {
+        if (shakeTick == 0 || reduceMotion) return@LaunchedEffect
+        shake.snapTo(0f)
+        shake.animateTo(1f, tween(GlassMotion.SHAKE_MS, easing = androidx.compose.animation.core.LinearEasing))
+        shake.snapTo(0f)
+    }
+    val shaking = shake.value > 0f
+    // 抖的时候旋转的是整个节点，所以图层要留出投影空间（否则 drawBackdrop 的阴影会被硬切）。
+    val container = if (shaking) Modifier.shadowSafeLayer(margin = 48.dp) {
+        rotationZ = GlassMotion.shakeDegrees(shake.value)
+    } else Modifier
+
     Box(
         Modifier
-            .size(56.dp)
-            .glassClickable(onClick = onClick)
+            .then(container)
+            .width(width)
+            .height(56.dp)
+            .glassClickable(enabled = enabled, onClick = {
+                // 只有「被权限挡住」的钮才拒绝：缩成圆形本身不代表不可用（日志钮圆着也要能开）。
+                if (!expanded && onDenied != null) {
+                    shakeTick++
+                    onDenied.invoke()
+                } else {
+                    onClick()
+                }
+            })
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { circle },
@@ -1283,23 +1430,24 @@ private fun GlassLogButton(
                 onDrawSurface = { drawRect(paletteFor(EkTheme.mixCoarse).glassSoft) },
                 onDrawFront = { glassEdge(circle) },
             ),
-        contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(22.dp)) {
-            val ink = paletteFor(EkTheme.mixCoarse).ink
-            val w = size.width
-            val h = size.height
-            // 网页 .pill.log 的三横线：M4 5h16 / M4 12h16 / M4 19h10，缩放到 22dp 画布。
-            val s = w / 24f
-            listOf(5f, 12f, 19f).forEachIndexed { i, fy ->
-                drawLine(
-                    color = ink,
-                    start = Offset(4f * s, fy * s),
-                    end = Offset((if (i == 2) 14f else 20f) * s, fy * s),
-                    strokeWidth = 2f * s,
-                    cap = StrokeCap.Round,
-                )
-            }
+        // 形状恒为胶囊（56dp 高时就是正圆）；中间态把溢出的文字裁掉，否则圆里会露半个字。
+        Box(Modifier.fillMaxSize().clip(circle), contentAlignment = Alignment.CenterStart) {
+            Canvas(
+                Modifier
+                    .size(glyphDp)
+                    .offset { androidx.compose.ui.unit.IntOffset(iconLeft.roundToInt(), 0) }
+            ) { drawMorphGlyph(glyph) }
+            Text(
+                label,
+                color = paletteFor(EkTheme.mixCoarse).ink,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier
+                    .offset { androidx.compose.ui.unit.IntOffset(labelLeft.roundToInt(), 0) }
+                    .alpha(labelAlpha),
+            )
         }
     }
 }
@@ -1617,57 +1765,6 @@ private fun watermarkArt(width: Int): WatermarkArt? {
     return art
 }
 
-@Composable
-private fun GlassPill(
-    label: String,
-    backdrop: com.kyant.backdrop.Backdrop,
-    shape: com.kyant.shapes.RoundedRectangularShape,
-    onClick: (() -> Unit)?,
-    enabled: Boolean = true,
-) {
-    Box(
-        Modifier
-            .fillMaxWidth(0.66f)
-            .height(56.dp)
-            .then(if (onClick != null) Modifier.glassClickable(enabled = enabled, onClick = onClick) else Modifier)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                // 主操作胶囊：比卡片更实一点的液态玻璃，作为页面视觉焦点，仍保持清新不厚重。
-                effects = {
-                    vibrancy()
-                    blur(12.dp.toPx())
-                    lens(10.dp.toPx(), 18.dp.toPx())
-                },
-                highlight = { Highlight.Default.copy(alpha = if (EkTheme.dark) 0.20f else 0.30f) },
-                shadow = { Shadow.Default.copy(radius = 16.dp, alpha = if (EkTheme.dark) 1f else 0.85f) },
-                innerShadow = null,
-                onDrawSurface = { drawRect(paletteFor(EkTheme.mixCoarse).glassSoft) },
-                onDrawFront = { glassEdge(shape) },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            Canvas(Modifier.size(17.dp)) {
-                // 闪电：网页 .pill.main 的 path M13 2L4 14h7l-1 8 9-12h-7z
-                val ink = paletteFor(EkTheme.mixCoarse).ink
-                val s = size.width / 24f
-                val p = Path().apply {
-                    moveTo(13f * s, 2f * s)
-                    lineTo(4f * s, 14f * s)
-                    lineTo(11f * s, 14f * s)
-                    lineTo(10f * s, 22f * s)
-                    lineTo(19f * s, 10f * s)
-                    lineTo(12f * s, 10f * s)
-                    close()
-                }
-                drawPath(p, ink)
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(label, color = paletteFor(EkTheme.mixCoarse).ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
 
 /**
  * 右上角主题开关：真玻璃 —— 直接把背景层取景进来做模糊 + 折射 + 高光，
