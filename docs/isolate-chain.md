@@ -50,16 +50,22 @@ uid=0（`[child] setresuid(0,0,0)=0 resuid=0/0/0`），但**整趟没有 ksu 交
 日志里没有 `[fake] forking ksud worker`，ksu_stage.out 的 mtime 还停在 01:03。
 两个独立原因，都修了：
 
-### 1. 内嵌脚本必须死（9.273）
+### 1. 内嵌脚本：不删，改成「单源 + 生成物」（2026-12-18 更正）
 
-- 以前 payload 里编进一份 `ksu_stage.h`，App 又往设备推一份 `assets/stage/ksu_stage.sh`。
-  两份不同步时，设备上跑的是旧梯子，却因为 `late-load rc=0` 照样打 `KSU_LOADED`
-  （9.271 就是这样假成功的：设备上是 16,970 B / mtime 01:37 的 9.222 脚本）。
-- 现在：`payload/src/ek-core-uid0.c` 不再 `#include "ksu_stage.h"`；
-  `write_ksu_script()` 只校验 `EXTRACTKIT_STAGE` 指向的脚本可读并 chmod；
-  没设或读不到时 fork 前就 `logf("[ksu] handoff skipped: no stage script ...")` 然后退出，
-  **不会再出现「没交接却成功」的日志**。`tools/gen-ksu-stage.py` 不再生成头文件，
-  并主动删掉残留的 `payload/src/ksu_stage.h`。
+- 9.273 曾经把 `payload/src/ksu_stage.h` 删掉、让 `ek-core-uid0.c` 不再 include 它，
+  前提是 payload 只跑 `EXTRACTKIT_STAGE` 指向的那份脚本（由 App 推）。**这在当前源码里
+  不成立**：`ek-core-uid0.c:1515` 仍然把 `KSU_STAGE_SCRIPT` 整份写到
+  `/data/local/tmp/ksu_stage.sh`，那个符号只能来自头文件；删掉 include 源码直接编不过
+  （2026-12-18 复核：`--target=aarch64-linux-android34 -fsyntax-only` 报
+  `fatal error: ksu_stage.h file not found`）。本文档此前描述的状态与仓库相反，已按实测改回。
+- 现在的规矩是**单源 + 生成物**：唯一源是 `app/src/main/assets/stage/ksu_stage.sh`
+  （42,512 B，sha256 515e607c…），`payload/src/ksu_stage.h` 由
+  `tools/gen-ksu-stage.py` 生成（逐行转成相邻 C 字符串字面量，头部写字节数与 sha256），
+  **不要手工编辑**。`tools/build-payload.sh` 在编译前跑 `gen-ksu-stage.py --check`，
+  漂移就 exit 1，两份副本不会再静默不同步。
+- 仍然存在的一处历史包袱：随包 `app/src/main/assets/payload/ek98260` 里内嵌的是 9.211 代的
+  11,027 B 旧快照，与现资产不同代（G13-01 同源）。重建 payload 时会自带新快照，
+  在那之前不要把旧二进制当作「当前脚本」的证据。
 - App 侧 `ManagerAudit.deploy()` 推完用 `wc -c` 读回字节数，与 asset 尺寸不等就判失败。
 
 ### 2. 真 cred 路径也要交接（9.274）

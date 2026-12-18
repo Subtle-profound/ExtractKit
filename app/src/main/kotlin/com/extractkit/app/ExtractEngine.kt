@@ -63,6 +63,13 @@ class ExtractEngine(
      * 到量后仍继续判标记，只停日志并明确告诉用户停了。
      */
     private val maxStreamLogLines = 20_000
+
+    /**
+     * 阶段标题去重的游标（logspec P0-1）。以前它是 stream() 的局部变量，warm-up 与主链是两次
+     * 独立调用，所以每换一次流状态栏就从 [1/10] 重打，阶段号看起来在倒退。提成实例字段后，
+     * 同一次提权内阶段号只前进。
+     */
+    private var stageCursor: String? = null
     
 
     /** 9.376: the manager CLI the profile was rewritten to, for holder retries. */
@@ -1435,7 +1442,6 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         var eof = false
         var exit: Int? = null
         var keepAlive = false
-        var lastStageLabel: String? = null
         try {
         while (true) {
             // 每轮 poll 前响应取消：CancellationException 不进普通 catch，由 finally 清理后继续上抛。
@@ -1476,8 +1482,8 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             }
             val hit = StageMap.classify(line)
             if (hit != null) {
-                val (nextLabel, label) = StageMap.nextLabel(lastStageLabel, hit.stage)
-                lastStageLabel = nextLabel
+                val (nextLabel, label) = StageMap.nextLabel(stageCursor, hit.stage)
+                stageCursor = nextLabel
                 if (label != null) onStageUpdate(label)
                 if (hit.fatal) {
                     log("!! kernel fault signature (panic/oops) in log; device may reboot")

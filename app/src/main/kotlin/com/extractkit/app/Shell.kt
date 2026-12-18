@@ -505,8 +505,8 @@ object Shell {
             if (r.second.isNotBlank()) append(r.second.take(200))
             lastPushInfo?.takeIf { it.isNotBlank() }?.let { if (isNotEmpty()) append(" · "); append(it.take(180)) }
         }
-        trace("推 " + path + " " + bytes.size + " B" + (if (executable) " 0755" else " 0644") +
-            " → rc=" + r.first + (if (why.isNotEmpty()) " · " + why else ""))
+        trace("\$ push " + path + " " + bytes.size + " B" + (if (executable) " 0755" else " 0644"))
+        trace(LogFmt.resultLine("push", r.first, why.ifBlank { null }))
         return r
     }
 
@@ -578,7 +578,8 @@ object Shell {
      */
     fun pushVerified(path: String, bytes: ByteArray, executable: Boolean = true): Pair<Int, String> {
         val r = pushVerifiedRaw(path, bytes, executable)
-        trace("校 " + path + " → rc=" + r.first + (if (r.second.isNotBlank()) " · " + r.second.take(200) else " · sha256 一致"))
+        trace("\$ verify " + path + " " + bytes.size + " B")
+        trace(LogFmt.resultLine("verify", r.first, if (r.second.isNotBlank()) r.second.take(200) else "sha256 一致"))
         return r
     }
 
@@ -764,16 +765,16 @@ object Shell {
 }
 
 /**
- * 执行记录的排版（纯函数）：命令超长（base64 分块写入动辄几十 KB）只留头尾；
- * 输出多于 3 行只留前两行与末行，避免一条命令把整个日志面板刷掉。
+ * 执行记录的排版（纯函数）：一条命令固定三段 —— `$ 命令` / `| 输出` / `> 结果`。
+ * 排版细节全在 LogFmt，这里只负责取样：输出多于 3 行只留前两行与末行，
+ * 避免一条命令把整个日志面板刷掉。
  */
 internal fun shellExecLogLines(command: String, rc: Int, out: String): List<String> {
-    val cmd = if (command.length <= 300) command
-    else command.take(160) + " …[" + command.length + " 字符]… " + command.takeLast(80)
     val lines = out.split('\n').map { it.trimEnd() }.filter { it.isNotEmpty() }
-    val head = "\$ " + cmd + "  → rc=" + rc + (if (lines.isEmpty()) "（无输出）" else "")
-    if (lines.isEmpty()) return listOf(head)
+    val head = "\$ " + LogFmt.commandLine(command)
+    val result = LogFmt.resultLine("exec", rc, LogFmt.outCount(lines.size))
+    if (lines.isEmpty()) return listOf(head, result)
     val body = if (lines.size <= 3) lines
     else listOf(lines[0], lines[1], "… 共 " + lines.size + " 行，只列首尾 …", lines[lines.size - 1])
-    return listOf(head) + body.map { "   | " + it.take(300) }
+    return listOf(head) + body.map { "| " + LogFmt.clip(it) } + result
 }

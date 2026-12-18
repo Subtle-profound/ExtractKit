@@ -14,7 +14,10 @@ package com.extractkit.app
 object StageMap {
 
     enum class Stage(val order: Int, val title: String, val patterns: List<String>) {
-        PREFLIGHT(0, "环境前提（shell / tracefs）", listOf("[check]", "preflight", "tracefs=")),
+        // `[check]` 不在此列：它是 payload 的启动自检（ek-core-uid0.c 的 READY/NOT_READY），
+        // 同时被 ExtractEngine 的 warmMarkers 当成功判据用。放进 PREFLIGHT 会让阶段通道与日志
+        // 通道互相打架（logspec U7），环境前提只看真正的 preflight 行。
+        PREFLIGHT(0, "环境前提（shell / tracefs）", listOf("preflight", "tracefs=")),
         // 9.147：arm_kmem_events 每次重挂后回读 page/cache 的 enable 与 tracing_on，
         // 打 "[arm] start …"。之前没有这行，事件其实没开也看不出来（EEXIST 被当成功）。
         TRACE(1, "开启 tracefs 事件", listOf("[probe]", "enable_event", "[census]", "[arm]")),

@@ -1,0 +1,42 @@
+package com.extractkit.app
+
+/**
+ * 日志排版的唯一出口（纯函数）。规范来源：analysis/ek-chain-20261218/logspec.md（LS-1…LS-9）。
+ *
+ * 只用 2 列 gutter，语义固定、不许再发明新的：
+ *   `$ ` 命令行、`> ` 结果行、`| ` 输出正文。
+ * 方括号标记（[check] / [+] / [!] …）是 payload 自己打的，原样留在 gutter 之后，
+ * StageMap 靠 substring 命中它们，所以这一层绝不能再加前缀去遮住它们。
+ *
+ * 为什么需要它：App 主动 exec 的每条命令都必须留下「命令 → 输出 → 结果」三行，
+ * 否则真机上一句 rc=255 无法归因到某条命令（m01774 / m01876）。
+ */
+internal object LogFmt {
+
+    /** 命令行超过这个字符数就只留头尾（base64 分块动辄几十 KB）。 */
+    const val CMD_MAX_CHARS = 300
+    const val CMD_HEAD = 160
+    const val CMD_TAIL = 80
+
+    /** 正文一行最多留这么多字符；payload 单行最长 1023 B，这里兜住异常长行。 */
+    const val OUT_MAX_CHARS = 300
+
+    /** 命令行：超长保留头尾，并显式标出被砍掉多少字符（不许静默腰斩）。 */
+    fun commandLine(command: String): String =
+        if (command.length <= CMD_MAX_CHARS) command
+        else command.take(CMD_HEAD) + " …[" + command.length + " 字符]… " + command.takeLast(CMD_TAIL)
+
+    /** 正文：一行一条，超长截断并标出字符数。 */
+    fun clip(line: String, maxChars: Int = OUT_MAX_CHARS): String =
+        if (line.length <= maxChars) line
+        else line.take(maxChars) + " …(+" + (line.length - maxChars) + " 字符)"
+
+    /** 结果行：一条命令只有一行结果，句式固定，rc 永远在同一列。 */
+    fun resultLine(verb: String, rc: Int, extra: String? = null): String {
+        val tail = extra?.takeIf { it.isNotBlank() }?.let { " " + it } ?: ""
+        return "> " + verb + " rc=" + rc + tail
+    }
+
+    /** 结果行的补充字段：无输出要显式说明，不能让「静默成功」看起来像没跑。 */
+    fun outCount(lines: Int): String = if (lines == 0) "（无输出）" else "out=" + lines + " 行"
+}
