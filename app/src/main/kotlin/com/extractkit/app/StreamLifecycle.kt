@@ -21,22 +21,10 @@ import java.util.Random
 internal object StreamLifecycle {
 
     const val DIR = "/data/local/tmp/extractkit_stream"
-    const val PID_MARKER = "EKSTREAM1"
     const val REPORT_PREFIX = "EKTERM"
     const val TERM_GRACE_SECONDS = 2
     private const val ID_BYTES = 8
     private const val HEX = "0123456789abcdef"
-    private val ID_RE = Regex("[0-9a-f]{16}")
-
-    data class PidFile(
-        val id: String,
-        val wrapperPid: Int,
-        val childPid: Int,
-        val childPgid: Int,
-        val bootId: String,
-        val wrapperStart: Long,
-        val childStart: Long,
-    )
 
     data class TerminateReport(
         val result: String,
@@ -68,40 +56,6 @@ internal object StreamLifecycle {
             sb.append(HEX[v ushr 4]).append(HEX[v and 0x0f])
         }
         return sb.toString()
-    }
-
-    fun isValidId(id: String): Boolean = ID_RE.matches(id)
-
-    fun pidFilePath(id: String): String = DIR + "/" + id + ".pid"
-
-    fun formatPidFile(
-        id: String,
-        wrapperPid: Int,
-        childPid: Int,
-        childPgid: Int,
-        bootId: String,
-        wrapperStart: Long,
-        childStart: Long,
-    ): String = PID_MARKER + " id=" + id + " wrapper=" + wrapperPid + " child=" + childPid +
-        " pgid=" + childPgid + " boot=" + bootId + " wstart=" + wrapperStart + " cstart=" + childStart
-
-    fun parsePidFile(text: String): PidFile? {
-        val line = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: return null
-        val tokens = line.split(' ')
-        if (tokens.firstOrNull() != PID_MARKER) return null
-        val kv = HashMap<String, String>()
-        for (t in tokens.drop(1)) {
-            val i = t.indexOf('=')
-            if (i > 0) kv[t.substring(0, i)] = t.substring(i + 1)
-        }
-        val id = kv["id"]?.takeIf { it.isNotEmpty() } ?: return null
-        val wrapper = kv["wrapper"]?.toIntOrNull()?.takeIf { it > 1 } ?: return null
-        val child = kv["child"]?.toIntOrNull()?.takeIf { it > 1 } ?: 0
-        val pgid = kv["pgid"]?.toIntOrNull()?.takeIf { it > 1 } ?: 0
-        val boot = kv["boot"] ?: ""
-        val wstart = kv["wstart"]?.toLongOrNull()?.takeIf { it > 0 } ?: return null
-        val cstart = kv["cstart"]?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
-        return PidFile(id, wrapper, child, pgid, boot, wstart, cstart)
     }
 
     /**

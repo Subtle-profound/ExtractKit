@@ -202,8 +202,6 @@ class ExtractEngine(
         /** 9.292：root 子进程（payload 的 uid=0 执行口）回写的证据文件，App 以 uid=2000 读回。 */
         private const val ROOT_UID_FILE = "/data/local/tmp/extract-kit/root_uid"
 
-        /** 单引号安全包裹（payload 的 sh -c 与我们的 UserService 都吃这一套）。 */
-        internal fun quoteArg(s: String): String = "'" + s.replace("'", "'\\''") + "'"
         private const val EOF = "\u0000__EOF__"
     }
 
@@ -850,15 +848,6 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         val raw = koName?.trim().orEmpty().ifEmpty { "kernelsu" }
         return if (raw.endsWith(".ko")) raw.dropLast(3) else raw
     }
-
-    /** KSU 模块是否真的加载了 —— 管理器能不能"接管"就看这个。 */
-    suspend fun ksuModuleLoaded(): Boolean = withContext(Dispatchers.IO) {
-        if (!Shell.connected() && !Shell.connect(ctx)) return@withContext false
-        val (_, out) = Shell.exec("grep -c '^" + koAlias() + " ' /proc/modules 2>/dev/null")
-        (out.trim().toIntOrNull() ?: 0) > 0
-    }
-
-
 
     // ---------------------------------------------------------------- late-load / deploy helpers
 

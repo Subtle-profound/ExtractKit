@@ -91,7 +91,6 @@ internal data class UiView(
 
 /** 与 ui-rust 的 TransitionSpec / EASE_* 逐项对应；数值全部抄自网页 ek-mainui.html。 */
 internal object UiTiming {
-    const val EASE_PAGE = 0
     const val EASE_INDICATOR = 1
     const val EASE_CAPSULE = 2
     const val EASE_LINEAR = 4
@@ -102,13 +101,6 @@ internal object UiTiming {
     /** 网页 cubic-bezier(.34,1.56,.64,1)：下载胶囊出场 / 完成对勾。 */
     const val EASE_POP = 6
 
-    const val PAGE_ENTER_MS = 350
-    const val PAGE_EXIT_MS = 180
-    const val TAB_INDICATOR_MS = 400
-    const val BUTTON_PRESS_MS = 90
-    const val BUTTON_RELEASE_MS = 170
-    const val BUTTON_ENTER_MS = 560
-    const val BUTTON_EXIT_MS = 620
     // 面板与遮罩的动效只保留在 GlassMotion / GlassMainActivity，避免两套时间线漂移。
     const val DOWNLOAD_COMPLETE_HOLD_MS = 1300L
     const val DOWNLOAD_EXIT_MS = 620L
@@ -117,14 +109,7 @@ internal object UiTiming {
     const val MATCH_RING_MS = 1100
     const val MATCHING_MS = 1250L
     const val RESULT_MORPH_MS = 580
-    const val RESULT_MORPH_FADE_MS = 400
-    const val DLGO_ENTER_MS = 500
-    const val DLGO_ENTER_DELAY_MS = 480
-    const val CAPSULE_RESIZE_MS = 500
     const val PROGRESS_BAR_MS = 250
-    const val CHECK_POP_MS = 450
-    const val TOAST_TRANSFORM_MS = 280
-    const val TOAST_FADE_MS = 220
     const val TOAST_HOLD_MS = 1800L
     const val MATCH_TOAST = "已匹配到 PPG-AN00 全量包"
 
@@ -137,26 +122,12 @@ internal object UiTiming {
         else -> CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
     }
 
-    fun pageEnter(): FiniteAnimationSpec<Float> = tween(PAGE_ENTER_MS, easing = easing(EASE_PAGE))
-    fun pageExit(): FiniteAnimationSpec<Float> = tween(PAGE_EXIT_MS, easing = easing(EASE_PAGE))
-    fun tabIndicator(): FiniteAnimationSpec<Float> = tween(TAB_INDICATOR_MS, easing = easing(EASE_INDICATOR))
-    fun buttonPress(): FiniteAnimationSpec<Float> = tween(BUTTON_PRESS_MS, easing = easing(EASE_PAGE))
-    fun buttonRelease(): FiniteAnimationSpec<Float> = tween(BUTTON_RELEASE_MS, easing = easing(EASE_INDICATOR))
-    fun capsuleEnter(): FiniteAnimationSpec<Float> = tween(BUTTON_ENTER_MS, easing = easing(EASE_CAPSULE))
-    fun capsuleExit(): FiniteAnimationSpec<Float> = tween(BUTTON_EXIT_MS, easing = easing(EASE_CAPSULE))
 
     /** 下载胶囊退场：轻微回弹的弹性收缩，与 cap / 尺寸 / 槽位共用同一条曲线。 */
-    fun <T> capsuleExitSpring(): AnimationSpec<T> = spring(dampingRatio = 0.55f, stiffness = 360f)
 
     fun matchRing(): FiniteAnimationSpec<Float> = tween(MATCH_RING_MS, easing = easing(EASE_STANDARD))
     fun resultMorph(): FiniteAnimationSpec<Float> = tween(RESULT_MORPH_MS, easing = easing(EASE_CAPSULE))
-    fun resultMorphFade(): FiniteAnimationSpec<Float> = tween(RESULT_MORPH_FADE_MS, easing = easing(EASE_PAGE))
-    fun dlgoEnter(): FiniteAnimationSpec<Float> = tween(DLGO_ENTER_MS, delayMillis = DLGO_ENTER_DELAY_MS, easing = easing(EASE_POP))
-    fun capsuleResize(): FiniteAnimationSpec<Float> = tween(CAPSULE_RESIZE_MS, easing = easing(EASE_CAPSULE))
     fun progressBar(): FiniteAnimationSpec<Float> = tween(PROGRESS_BAR_MS, easing = easing(EASE_LINEAR))
-    fun checkPop(): FiniteAnimationSpec<Float> = tween(CHECK_POP_MS, easing = easing(EASE_POP))
-    fun toastTransform(): FiniteAnimationSpec<Float> = tween(TOAST_TRANSFORM_MS, easing = easing(EASE_INDICATOR))
-    fun toastFade(): FiniteAnimationSpec<Float> = tween(TOAST_FADE_MS, easing = easing(EASE_PAGE))
 }
 
 // ───────────────────────── 核心接口 ─────────────────────────

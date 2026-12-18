@@ -47,9 +47,6 @@ internal object Ek53361Gen {
 
     fun supports(kmi: String): Boolean = templateKey(kmi) != null
 
-    /** Bundled template KMI list, for diagnostics. */
-    fun kmiList(): String = TEMPLATE.keys.joinToString("/")
-
     /**
      * 用本机标定出来的符号表（[EkSymsStore] 的 `NAME 0xADDR` 文本）生成 profile。
      * 只有 kernel 的 KMI（release 主.次）与 [kmi] 一致、且 [kmi] 有内置精确模板时才生成；

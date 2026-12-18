@@ -29,17 +29,7 @@
       ],
       "forbidden": []
     },
-    {
-      "path": "payload/ek53361/EK-53361-LLPATCH",
-      "size": 257928,
-      "sha256": "5cbe5da02d7ba2ae549ad7e40e285d09dd75f71f2e01e65487cfd5d83735b4ba",
-      "origin": "同 EK-53361 分支",
-      "reproducible": "no",
-      "required": [
-        "EK53361_LLPATCH"
-      ],
-      "forbidden": []
-    },
+
     {
       "path": "payload/ek98260",
       "size": 496336,

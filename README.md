@@ -112,7 +112,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 
 **Shizuku 链路**：客户端三件套在 `AndroidManifest.xml`（`moe.shizuku.manager.permission.API_V23` + `ShizukuProvider` + UserService）。首次使用需启动 Shizuku 并授权；App 在 shell(uid 2000, `u:r:shell:s0`) 上下文里执行 payload。
 
-**自检入口**：`EnvProbe.kt`（`collect`/`writeReport`）采集内核 release / kptr_restrict / cfg 环境 / SELinux / 可写路径等，落报告到 `files/`；`ManagerAudit.kt` 对每个已装管理器跑 `ksu_stage.sh` 的解析分支（`EXTRACTKIT_DRYRUN=1`，只解析不落盘），提前暴露会用哪个 ksud、是否借用别家。
+**自检入口**：`ManagerAudit.kt` 对每个已装管理器跑 `ksu_stage.sh` 的解析分支（`EXTRACTKIT_DRYRUN=1`，只解析不落盘），提前暴露会用哪个 ksud、是否借用别家。曾经的 `EnvProbe.kt` 一键环境自检（slab / profile / tracefs 报告）已随入口按钮删除而整组移除（2026-12-18，无调用方）。
 
 **构建**：
 ```powershell
@@ -138,7 +138,7 @@ extract-kit/
 │   │   ├── RunModel.kt / ExtractEngine.kt / Shell.kt / ExtractUserService.kt         # 执行引擎
 │   │   ├── Ek53361.kt / Ek99235.kt / EkCalib.kt / KallsymsFinder.kt / BootImage.kt   # 链与解析
 │   │   ├── CalibrationModel.kt / ConfigGen.kt / EkProfileForge.kt / EkSymsStore.kt   # 标定
-│   │   └── EnvProbe.kt / Manager*.kt / Verdict.kt / *Table.kt / PayloadCatalog.kt    # 自检/判定/清单
+│   │   └── Manager*.kt / Verdict.kt / *Table.kt / PayloadCatalog.kt                # 自检/判定/清单
 │   ├── assets/payload/        # ek-core-uid0 / ek-calib / ek53361 / ek99235 / ek99491tracefs / fam / SHA256SUMS
 │   ├── assets/symlib/         # 全内核 kallsyms（各链共用）+ linux_kernel_index.tsv
 │   ├── assets/stage/          # ksu_stage.sh（唯一源，payload/src/ksu_stage.h 由它生成）

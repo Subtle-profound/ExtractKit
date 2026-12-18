@@ -18,7 +18,7 @@ python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 v
 |---|---|---|---|---|
 | `payload/ek53361/EK-53361` | 675,208 | 813c65c9df22… | LingRoot 2.4.0 / woshigenm `CVE-2026-53361` 分支，Rust 静态链，Windows 构建 | **否** |
 | `payload/ek53361/EK-53361-SIG` | 621,832 | 8caa18ff3a65… | 同一分支的 exp53361，多 `sig_enforce` 目标与 `copy_file_range`，Termux 构建 | **否** |
-| `payload/ek53361/EK-53361-LLPATCH` | 257,928 | 5cbe5da02d7b… | 同分支；与 `ek53361_post.sh` 内嵌 base64 逐字节相同 | **否**（但可从脚本还原） |
+| ~~`payload/ek53361/EK-53361-LLPATCH`~~ | 257,928 | 5cbe5da02d7b… | 同分支；与 `ek53361_post.sh` 内嵌 base64 逐字节相同 | **否**（但可从脚本还原）。2026-12-18：已移出 `assets/`（从不下发，258 KB 只是打包死重）→ `app/src/test/resources/EK-53361-LLPATCH`，只作 `Ek53361AdaptiveTest` 的比对基准 |
 | `payload/ek98260` | 496,336 | 2e2f67efb508… | `payload/src/ek-core-uid0.c` 的 **9.211 代**字节 | 部分：能编、字节不等 |
 | `payload/fam/ek98260-6.6` | 476,048 | 292739962258… | 9.188 代，对应源码不在仓库 | **否** |
 | `payload/fam/ek98260-6.12` | 103,632 | 955f0941406f… | `refdata/98260/build401`（2026-11-23），源 = `payload/src/ek98260-6.12/*` | 部分 |

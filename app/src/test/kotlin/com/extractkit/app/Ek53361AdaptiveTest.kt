@@ -27,6 +27,11 @@ class Ek53361AdaptiveTest {
         listOf("src/main/assets/$rel", "app/src/main/assets/$rel", "extract-kit/app/src/main/assets/$rel")
             .map(::File).firstOrNull { it.isDirectory } ?: error("missing asset dir $rel")
 
+    /** 只给测试用的 fixture：不进 APK（LLPATCH 工具以 base64 内嵌在 post.sh 里，随包那份是 258 KB 死重）。 */
+    private fun fixture(rel: String): File =
+        listOf("src/test/resources/$rel", "app/src/test/resources/$rel", "extract-kit/app/src/test/resources/$rel")
+            .map(::File).firstOrNull { it.isFile } ?: error("missing fixture $rel")
+
     private fun sha(b: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
@@ -121,7 +126,7 @@ class Ek53361AdaptiveTest {
         val body = post.substring(bodyStart, end)
         assertTrue("base64 must be wrapped at <= 76 columns", body.lines().all { it.length <= 76 })
         val decoded = Base64.getMimeDecoder().decode(body)
-        val tool = asset("payload/ek53361/EK-53361-LLPATCH").readBytes()
+        val tool = fixture("EK-53361-LLPATCH").readBytes()
         assertTrue("embedded base64 must decode to the shipped asset", decoded.contentEquals(tool))
         val m = Regex("LLPATCH_CONST_SHA=([0-9a-f]{64})").find(post)
         assertTrue(m != null)

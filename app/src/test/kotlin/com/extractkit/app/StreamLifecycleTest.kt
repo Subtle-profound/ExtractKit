@@ -3,8 +3,6 @@ package com.extractkit.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -21,7 +19,6 @@ class StreamLifecycleTest {
     @Test fun newId_isSixteenLowerHex_andValid() {
         val a = StreamLifecycle.newId()
         assertEquals(16, a.length)
-        assertTrue(a, StreamLifecycle.isValidId(a))
         assertNotEquals(a, StreamLifecycle.newId())
     }
 
@@ -30,61 +27,12 @@ class StreamLifecycleTest {
         assertEquals(16, StreamLifecycle.newId(Random(7)).length)
     }
 
-    @Test fun isValidId_rejectsUppercaseWrongLengthAndInjection() {
-        assertTrue(StreamLifecycle.isValidId("0000000000000000"))
-        assertTrue(StreamLifecycle.isValidId("ffffffffffffffff"))
-        assertFalse(StreamLifecycle.isValidId(""))
-        assertFalse(StreamLifecycle.isValidId("0123456789ABCDEF"))
-        assertFalse(StreamLifecycle.isValidId("0123456789abcde"))
-        assertFalse(StreamLifecycle.isValidId("0123456789abcdef0"))
-        assertFalse(StreamLifecycle.isValidId(id + ";rm -rf /"))
-        assertFalse(StreamLifecycle.isValidId("../../etc/passwd"))
-    }
-
-    @Test fun pidFilePath_isUnderPrivateDir() {
-        assertEquals("/data/local/tmp/extractkit_stream/$id.pid", StreamLifecycle.pidFilePath(id))
-        assertTrue(StreamLifecycle.DIR.endsWith("/extractkit_stream"))
-    }
-
     @Test fun quote_wrapsAndEscapesSingleQuotes() {
         assertEquals("''", StreamLifecycle.quote(""))
         assertEquals("'echo hi'", StreamLifecycle.quote("echo hi"))
         assertEquals("'a'\\''b'", StreamLifecycle.quote("a'b"))
         assertEquals("'$(rm -rf /)'", StreamLifecycle.quote("$(rm -rf /)"))
         assertEquals("'a'\\'''\\''b'", StreamLifecycle.quote("a''b"))
-    }
-
-    // ------------------------------------------------------------ pid 文件格式
-
-    @Test fun formatAndParsePidFile_roundTrip() {
-        val text = StreamLifecycle.formatPidFile(id, 1234, 1235, 1235, "boot-uuid-1", 111L, 222L)
-        assertTrue(text.startsWith(StreamLifecycle.PID_MARKER + " "))
-        val parsed = StreamLifecycle.parsePidFile(text + "\n")
-        assertEquals(StreamLifecycle.PidFile(id, 1234, 1235, 1235, "boot-uuid-1", 111L, 222L), parsed)
-    }
-
-    @Test fun parsePidFile_acceptsMinimalLineWithSafeDefaults() {
-        val parsed = StreamLifecycle.parsePidFile("\n  EKSTREAM1 id=$id wrapper=10 wstart=5  \n")
-        assertNotNull(parsed)
-        assertEquals(10, parsed!!.wrapperPid)
-        assertEquals(0, parsed.childPid)
-        assertEquals(0, parsed.childPgid)
-        assertEquals("", parsed.bootId)
-        assertEquals(5L, parsed.wrapperStart)
-        assertEquals(-1L, parsed.childStart)
-    }
-
-    @Test fun parsePidFile_rejectsBadOrDangerousInput() {
-        assertNull(StreamLifecycle.parsePidFile(""))
-        assertNull(StreamLifecycle.parsePidFile("   \n  "))
-        assertNull(StreamLifecycle.parsePidFile("garbage"))
-        assertNull(StreamLifecycle.parsePidFile("EKSTREAM2 id=$id wrapper=10 wstart=5"))
-        assertNull(StreamLifecycle.parsePidFile("EKSTREAM1 wrapper=10 wstart=5"))
-        assertNull(StreamLifecycle.parsePidFile("EKSTREAM1 id=$id wrapper=1 wstart=5"))
-        assertNull(StreamLifecycle.parsePidFile("EKSTREAM1 id=$id wrapper=abc wstart=5"))
-        assertNull(StreamLifecycle.parsePidFile("EKSTREAM1 id=$id wrapper=10 wstart=0"))
-        assertNull(StreamLifecycle.parsePidFile("EKSTREAM1 id=$id wrapper=10"))
-        assertNull(StreamLifecycle.parsePidFile("EKSTREAM1 id=$id wrapper=10 wstart=-3"))
     }
 
     // ------------------------------------------------------------ trackedCommand

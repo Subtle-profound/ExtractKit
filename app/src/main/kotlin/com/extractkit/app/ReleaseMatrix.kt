@@ -22,9 +22,6 @@ object ReleaseMatrix {
      */
     const val CALIBRATED: String = "6.6"
 
-    /** 这一支的常量是不是实测标定过的（不是推出来的）。 */
-    fun isCalibrated(family: String?): Boolean = family == CALIBRATED
-
     private val VERSION = Regex("""(\d{1,3})\.(\d{1,3})""")
 
     /**

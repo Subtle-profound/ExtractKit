@@ -94,8 +94,6 @@ internal object EkSymsStore {
         }
     }
 
-    data class Evidence(val bytes: ByteArray, val release: String, val ambiguous: Set<String>)
-
     private val STRUCT_KEY = Regex("[a-z_]+")
     private val STRUCT_VALUE = Regex("^0x[0-9a-f]+$")
 
@@ -129,30 +127,6 @@ internal object EkSymsStore {
     private fun hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    /** Raw accepts only a calibration whose sidecar matches this exact file and release. */
-    fun evidenceFor(ctx: Context, kernel: String): Evidence? {
-        if (kernel.isBlank()) return null
-        val candidates = ArrayList<File>()
-        val exact = fileFor(ctx, kernel)
-        if (exact.isFile) candidates += exact
-        dir(ctx).listFiles { f -> f.isFile && f.name.startsWith("k-") && f.name.endsWith(".txt") }?.let { all ->
-            for (f in all) if (f.path != exact.path) candidates += f
-        }
-        for (f in candidates) {
-            val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
-            val rel = releaseIn(bytes) ?: continue
-            if (!RelMatch.same(rel, kernel)) continue
-            val meta = runCatching { File(f.path + ".meta").readLines(Charsets.UTF_8) }.getOrNull() ?: continue
-            if (meta.firstOrNull() != "format=1") continue
-            val digest = meta.firstOrNull { it.startsWith("sha256=") }?.removePrefix("sha256=")
-            val mrel = meta.firstOrNull { it.startsWith("release=") }?.removePrefix("release=")
-            if (digest != hex(bytes) || mrel != rel) continue
-            val amb = meta.filter { it.startsWith("ambiguous=") }.map { it.removePrefix("ambiguous=") }.toSet()
-            return Evidence(bytes, rel, amb)
-        }
-        return null
-    }
-
     fun releaseIn(bytes: ByteArray): String? {
         val text = String(bytes, Charsets.UTF_8)
         val m = Regex("^#\\s*kernel_release:\\s*(\\S+)\\s*$", RegexOption.MULTILINE).find(text) ?: return null
@@ -174,22 +148,6 @@ internal object EkSymsStore {
             val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
             val rel = releaseIn(bytes) ?: continue
             if (RelMatch.same(rel, kernel)) return bytes
-        }
-        return null
-    }
-
-    /** 地址与结构偏移只认 release 全串一致的标定，不跨本地构建戳借用。 */
-    fun textForExact(ctx: Context, kernel: String): ByteArray? {
-        if (kernel.isBlank()) return null
-        val exact = fileFor(ctx, kernel)
-        if (exact.isFile) {
-            val bytes = runCatching { exact.readBytes() }.getOrNull()
-            if (bytes != null && releaseIn(bytes) == kernel) return bytes
-        }
-        val all = dir(ctx).listFiles { f -> f.isFile && f.name.startsWith("k-") && f.name.endsWith(".txt") } ?: return null
-        for (f in all) {
-            val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
-            if (releaseIn(bytes) == kernel) return bytes
         }
         return null
     }

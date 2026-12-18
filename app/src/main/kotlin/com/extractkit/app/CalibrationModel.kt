@@ -1,10 +1,7 @@
 package com.extractkit.app
 
 import android.app.Application
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentResolver
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -113,114 +110,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
     fun clearLog() {
         logLines.clear()
     }
-
-    /** 9.412: 环境自检（本机采集，不需要 adb）正在跑。 */
-    var probing by mutableStateOf(false); private set
-    /** 9.412: 上一次环境自检的正文；有它就不必先解析 boot.img 也能分享。 */
-    private var probeText: String? = null
-    /** 分享按钮是否可用：profile 或环境自检报告，任一个有内容即可。 */
-    val canShare: Boolean get() = canSave || probeText != null
-
-    /**
-     * 9.412 · 一键环境自检。
-     *
-     * 只做三件事：连 Shizuku(shell 2000) → 让 [EnvProbe] 采 slab / profile / tracefs →
-     * 把报告追加进「解析日志」并复制到剪贴板。采到的 verdict 行会直接说下一步该调 spray_len
-     * 还是改成同源再分配，不用再来回问。
-     */
-    fun probeEnv() {
-        if (probing) return
-        probing = true
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            // 9.450: 连接 Shizuku 是阻塞调用（没装/没授权时要等 bind + 超时），以前整段跑在主线程，
-            // 一点「环境自检」就 ANR。现在连接和采集都挪进 IO，主线程只读状态。
-            log("· env probe: 连接 Shizuku ...")
-            val connected = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (!Shell.connected()) Shell.connect(app)
-                    Shell.connected()
-                }.getOrDefault(false)
-            }
-            if (!connected) {
-                log("! env probe: Shizuku 未连接，先授权再点")
-                probing = false
-                message = "先连上 Shizuku 再点「环境自检」（没有 shell 采不到 slab / profile）"
-                return@launch
-            }
-            log("· env probe: shell 就绪，开始采集（slab / profile / tracefs）")
-            val text = withContext(Dispatchers.IO) {
-                runCatching { EnvProbe.collect() }.getOrElse { t ->
-                    "! env probe 失败：" + t.javaClass.simpleName + ": " + (t.message ?: "")
-                }
-            }
-            text.lineSequence().forEach { log(it) }
-            runCatching {
-                val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("extractkit-envprobe", text))
-            }
-            probeText = text
-            probing = false
-            // 9.418: 分享改成 .log 文件（用户要求：不要纯文本，打包一个「环境自检.log」）
-            val logFile = withContext(Dispatchers.IO) {
-                runCatching { EnvProbe.writeReport(app, text) }.getOrNull()
-            }
-            message = if (logFile != null) {
-                "环境自检完成，已生成 " + logFile.name + "，选一个 app 发出即可"
-            } else {
-                "环境自检完成（" + text.lineSequence().count() + " 行），选一个 app 发出即可"
-            }
-            // 采完直接弹分享面板：不用先解析 boot.img，也不用再点一次「分享」
-            shareLog("ExtractKit 环境自检", text)
-        }
-    }
-
-    /** 纯文本分享（只在写文件失败时兜底）。 */
-    private fun shareUserText(subject: String, body: String) {
-        shareIntent = Intent.createChooser(
-            Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, subject)
-                putExtra(Intent.EXTRA_TEXT, body)
-            },
-            "分享",
-        )
-    }
-
-    /**
-     * 9.418 · 环境自检报告按「文件」分享：先落成 filesDir/envprobe/环境自检-<stamp>.log，
-     * 再用 FileProvider 授权发送 EXTRA_STREAM。写文件失败才退回纯文本。
-     */
-    private fun shareLog(subject: String, body: String) {
-        val ctx = getApplication<Application>()
-        val f = runCatching { EnvProbe.writeReport(ctx, body) }.getOrNull()
-        if (f == null) {
-            shareUserText(subject, body)
-            return
-        }
-        runCatching {
-            val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-            shareIntent = Intent.createChooser(
-                Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, subject)
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    // 部分国产 IM 只看 EXTRA_TEXT，这里放文件名 + 首行摘要，避免「空消息」
-                    putExtra(Intent.EXTRA_TEXT, f.name + "（ExtractKit 环境自检）")
-                },
-                "分享",
-            )
-        }.onFailure { shareUserText(subject, body) }
-    }
-
-    fun setAdvanced(timer: String?, cred: String?, task: String?, taskBytes: String?) {
-        advTimer = timer
-        advCred = cred
-        advTask = task
-        advTaskBytes = taskBytes
-    }
-
 
     fun analyze(resolver: ContentResolver, uri: Uri) {
         if (busy) return
@@ -747,8 +636,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
 
     fun shareProfile() {
         val ctx = getApplication<Application>()
-        // 只做过环境自检时，分享那份报告，而不是报「先解析 boot.img」
-        val only = probeText
         var f = savedFile
         if (f == null) {
             // buildProfile 会顺带读一次 trace events，只算一次
@@ -756,19 +643,11 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 if (offsets == null || syms.isEmpty()) null else buildProfile()
             }
             if (p == null) {
-                if (only != null) {
-                    shareLog("ExtractKit 环境自检", only)
-                    return
-                }
-                message = "先解析 boot.img，或点一次「环境自检」"
+                message = "先解析 boot.img"
                 return
             }
             f = runCatching { ProfileStore.save(ctx, p).also { savedFile = it } }
                 .getOrElse {
-                    if (only != null) {
-                        shareLog("ExtractKit 环境自检", only)
-                        return
-                    }
                     message = "分享失败：$it"
                     return
                 }
@@ -785,8 +664,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
             )
         }.onFailure { message = "分享失败：$it" }
     }
-
-    fun consumeMessage(): String? = message.also { message = null }
 
     private companion object {
         const val MAX_LINES = 600
