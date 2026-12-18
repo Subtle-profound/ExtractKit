@@ -176,11 +176,20 @@ class Ek53361AdaptiveTest {
 
     @Test
     fun registrationNeverTouchesPackagesListAndNeverSealsTheChain() {
-        // the old path chmod'ed /data/system/packages.list and restored it via trap; the new one never touches it
-        for (bad in listOf("chmod 0644", "PL_TOUCHED", "adapt_restore_pl", "trap 'adapt_restore_pl")) {
+        // 9.678：3.7（dynamic set-uid）本身绝不改 packages.list；唯一借窗在 3.7c，
+        //   条件是「内核明确报了 -13」，且恢复函数挂在 EXIT/信号 trap 上。
+        for (bad in listOf("PL_TOUCHED", "adapt_restore_pl", "trap 'adapt_restore_pl")) {
             assertFalse("packages.list mutation must be gone: $bad", post.contains(bad))
         }
-        assertTrue(post.contains("绝不 chmod / 替换 /data/system/packages.list"))
+        assertTrue(post.contains("本段绝不 chmod / 替换 /data/system/packages.list"))
+        // chmod 只能出现在 denied13 分叉之后，不能是无条件改写。
+        val iDenied = post.indexOf("elif [ \"\$MGR_STATE\" != \"denied13\" ]; then")
+        val iChmod = post.indexOf("chmod 0644 \"\$PLF\"")
+        assertTrue("找不到 denied13 分叉", iDenied > 0)
+        assertTrue("chmod 出现在 denied13 分叉之前（等于无条件改写）", iChmod > iDenied)
+        assertTrue("借窗没有恢复函数", post.contains("mgr_pl_restore()"))
+        assertTrue("借窗后没有调用恢复", post.indexOf("mgr_pl_restore", iChmod) > iChmod)
+        assertTrue("没有记原 mode", post.contains("MGR_PLM=\"\$_pm\""))
         // 3.7 must be prose + evidence only: no finish, no gate variable, no chain verdict
         val iDyn = idx("# ---- 3.7)")
         val block = post.substring(iDyn, idx("# ---- 4)", iDyn))

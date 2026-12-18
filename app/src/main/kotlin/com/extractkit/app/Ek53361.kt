@@ -304,14 +304,14 @@ internal object Ek53361 {
         }
 
         readError.get()?.let {
-            return Outcome(false, "EK53361_READ_ERROR", "log reader failed before clean EOF: $it\n" + notes.toString().takeLast(1200))
+            return Outcome(false, "EK53361_READ_ERROR", "log reader failed before clean EOF: $it\n" + LogFmt.tailLines(notes.toString()))
         }
         if (result.isEmpty()) {
             val why = if (timedOut) "timeout after $DEADLINE_SEC s" else "no EK53361_RESULT line"
             return Outcome(
                 false,
                 "EK53361_NO_VERDICT",
-                why + "\n" + notes.toString().takeLast(1200),
+                why + "\n" + LogFmt.tailLines(notes.toString()),
             )
         }
         val layers = ChainVerdict.parse(result)
@@ -320,7 +320,7 @@ internal object Ek53361 {
         // 9.588: 管理器是否就绪统一由 RunModel 按 /proc/modules 判，这里不再自报注册态
         val detail = buildString {
             appendLine("ek53361 verdict: $result")
-            append(notes.toString().takeLast(1200))
+            append(LogFmt.tailLines(notes.toString()))
         }.trim()
         if (!ok) log("! ek53361: $result")
         // m01283③：失败码就是结果行首 token（R0…R13），界面据此显示具体原因，不再统一成一句话。

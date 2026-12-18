@@ -456,8 +456,33 @@ echo "EK53361_STAGE=ksud"
     fi
     KRES=$(grep -h 'EK53361_KSU_RESULT=' "$PL" 2>/dev/null | tail -n 1)
     echo "EK53361_KSU_VERDICT=$KRES"
+    # ---- 9.678：管理器认领不再是字面量 ----
+    #   9.677 之前这里把管理器态写成字面量 unverified，全链从未看过内核到底认没认 —— 而 9.677 真机
+    #   恰恰是 su 可用、管理器 UI 显示未安装。现在只认 post.sh 落盘的 dmesg 证据
+    #   （EK53361_MGR_STATE=，最后一次为准）：
+    #     crowned   → 内核打出本 pkg 的 "Crowning manager: <pkg>(uid=<uid>)"，registered
+    #     denied13  → 内核明确报 packages.list 打不开（-13）：这是 su 能用却认不到的原因
+    #     其它/缺失 → 仍报 unverified，但带证据名，不再假装也从不假装已注册
+    MGR_F=unverified
+    MGR_EV=no_post_evidence
+    MGR_U=""
+    if [ -n "$PL" ]; then
+      MGRI=$(grep -h 'EK53361_MGR_STATE=' "$PL" 2>/dev/null | tail -n 1)
+      case "$MGRI" in
+        *"EK53361_MGR_STATE=crowned"*)
+          MGR_F=registered; MGR_EV=crowning_dmesg
+          MGR_U=$(printf '%s' "$MGRI" | sed -n 's/.* uid=\([0-9][0-9]*\).*/\1/p') ;;
+        *"EK53361_MGR_STATE=denied13"*) MGR_F=unverified; MGR_EV=packages_list_denied13 ;;
+        *"EK53361_MGR_STATE="*)
+          MGR_EV=$(printf '%s' "$MGRI" | sed -n 's/.*EK53361_MGR_STATE=\([A-Za-z0-9_]*\).*/\1/p')
+          [ -n "$MGR_EV" ] || MGR_EV=unknown_state ;;
+      esac
+    fi
+    MGRX="mgr=$MGR_F mgr_evidence=$MGR_EV"
+    [ -n "$MGR_U" ] && MGRX="$MGRX mgr_uid=$MGR_U"
+    echo "EK53361_MGR_VERDICT=$MGR_F evidence=$MGR_EV"
     case "$KRES" in
-      *"=OK"*) echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=1 mgr=unverified what=root_caps+ksu"; exit 0 ;;
+      *"=OK"*) echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=1 $MGRX what=root_caps+ksu"; exit 0 ;;
     esac
     # 9.508: post.sh 的装载前置判定已经把原因写进 KSU_RESULT=... why=xxx；原样翻成 R7，
     #   让 App 显示具体是“签名强制/ lockdown”而不是笼统的 ksud_not_loaded。
@@ -508,7 +533,7 @@ echo "EK53361_STAGE=ksud"
     [ "${SYS:-0}" -gt "${MOD:-0}" ] 2>/dev/null && MOD=$SYS
     echo "EK53361_MODULE_COUNT=$MOD"
     if [ "${MOD:-0}" -gt 0 ] 2>/dev/null; then
-      echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=0 mgr=unverified what=module_live"
+      echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=0 $MGRX what=module_live"
       exit 0
     fi
     echo "EK53361_RESULT=R6 ok=0 why=ksud_not_loaded"

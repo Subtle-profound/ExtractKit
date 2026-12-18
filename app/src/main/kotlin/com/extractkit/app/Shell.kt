@@ -437,12 +437,46 @@ object Shell {
     /** 否结果缓存时长：足够挡住一轮里的重复探测，又不至于把晚出现的 su 永久判死。 */
     private const val ROOT_NEG_TTL_MS = 20_000L
 
+    // 9.678（真机 20261218-210619）：真机上 su 落在 /data/adb/ksu/bin/su（ksu 自己的 bin），
+    //   所以它排第一；其余保留参考实现可能落地的位置。顺序只影响首次命中，判据仍是 id -u == 0。
     private val ROOT_CANDIDATES = listOf(
+        "/data/adb/ksu/bin/su -c",
         "/data/local/tmp/su -c",
         "su -c",
         "/system/bin/su -c",
         "/data/local/tmp/ksud su -c",
     )
+
+    /**
+     * 9.678：先探一次「这些 su 到底在不在」。
+     *
+     * 以前四个候选无条件全试，没有 su 的机器上每条都留一行 `> exec rc=127`，而
+     * LogFmt.visible 只丢 rc=0 的结果行 ⇒ 屏幕上必现一行 rc=127 的噪声。
+     * 这条扫描命令 rc 恒 0（末尾 true），只输出 `EKSU=<path>` 标记行（无方括号，不上屏）。
+     */
+    private const val ROOT_EXISTS_PROBE =
+        "for c in /data/adb/ksu/bin/su /system/bin/su /data/local/tmp/su /data/local/tmp/ksud; do " +
+            "[ -x \"\$c\" ] && printf 'EKSU=%s\\n' \"\$c\"; done; " +
+            "command -v su >/dev/null 2>&1 && echo EKSU=su; true"
+
+    /** 候选对应的二进制路径（`su -c` 的裸名靠 PATH；ksud 的写法是 `<bin> su -c`）。 */
+    private fun rootBinary(cand: String): String =
+        if (cand.startsWith("/data/local/tmp/ksud ")) "/data/local/tmp/ksud" else cand.removeSuffix(" -c")
+
+    /**
+     * 扫描结果为空（exec 失败 / 输出不可解析）不是否定证据：宁可多试一遍，
+     * 也不要把 root 通道永久判死（负缓存已经有 20 s TTL，多试一次的代价是一次 binder 往返）。
+     */
+    private fun existingRootCandidates(): List<String> {
+        val r = exec(ROOT_EXISTS_PROBE)
+        if (r.first != 0) return ROOT_CANDIDATES
+        val have = r.second.lineSequence().map { it.trim() }
+            .filter { it.startsWith("EKSU=") }
+            .map { it.removePrefix("EKSU=") }
+            .toSet()
+        if (have.isEmpty()) return ROOT_CANDIDATES
+        return ROOT_CANDIDATES.filter { rootBinary(it) in have }.ifEmpty { ROOT_CANDIDATES }
+    }
 
     @Volatile private var rootPrefix: String? = null
     /** 上次探测（无论成败）的时刻；0 表示从未探测。 */
@@ -466,7 +500,7 @@ object Shell {
         }
         rootProbedAt = System.currentTimeMillis()
         rootPrefix = null
-        for (cand in ROOT_CANDIDATES) {
+        for (cand in existingRootCandidates()) {
             val r = exec(cand + " " + shQuote("id -u 2>&1"))
             if (r.first != 0) continue
             val v = r.second.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() } ?: continue

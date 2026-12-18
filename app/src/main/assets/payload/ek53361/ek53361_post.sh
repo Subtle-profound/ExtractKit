@@ -113,6 +113,131 @@ finish() {
   exit $((1 - OK))
 }
 
+# ---- 9.678：管理器认领的取证与补救（参考套件 CVE-2026-53361-g142 的判据面） ----
+#   9.677 真机（20261218-210619）的事实：链成功、su 可用，但 EK53361_DYNREG=setuid_unsupported ——
+#   随包 ksud 3.3.2 没有 `dynamic set-uid` 子命令（对 cleanroom 二进制的字符串取证：无 set-uid、
+#   无 Crowning），而参考套件真正的判据是 dmesg 里那行 "Crowning manager: <pkg>(uid=<uid>)"，
+#   不是命令的返回值。v3.3.2 模块里与认领有关的打印只有三处：
+#     Crowning manager: %d\n
+#     packages.list detected: %d
+#     KernelSU: %s: open /data/system/packages.list failed: %ld
+#   do_track_throne() 用的是 finit_module 那个进程的 cred；53361 的 root child 只有
+#   SETUID/FSETID/FOWNER/SYS_MODULE（没有 CAP_DAC_OVERRIDE），读 0640 的 packages.list 得
+#   EACCES(-13) ⇒ 永不 crowning ⇒ su 能用、管理器 UI 一直「未安装」。
+#   下面这段只读 dmesg，不改任何状态；唯一会碰 packages.list 的是 3.7c，且无条件恢复原 mode。
+MGR_DMSG="$D/dmesg.mgr.log"
+MGR_STATE=unprobed
+MGR_UID_SEEN=""
+MGR_KMSG=""
+MGR_PROBE_SRC=""
+MGR_PLF=""
+MGR_PLM=""
+
+# packages.list 的原 mode 恢复：幂等，EXIT / INT / TERM / HUP 都会走到（见下面 trap）。
+mgr_pl_restore() {
+  [ -n "$MGR_PLF" ] || return 0
+  _f=$MGR_PLF; _m=$MGR_PLM
+  MGR_PLF=""; MGR_PLM=""
+  chmod "$_m" "$_f" 2>/dev/null
+  _now=$(stat -c '%a' "$_f" 2>/dev/null)
+  if [ "$_now" != "$_m" ]; then
+    for _su in /data/adb/ksu/bin/su /system/bin/su; do
+      [ -x "$_su" ] || continue
+      /system/bin/timeout 15 "$_su" -c "chmod $_m '$_f'" >/dev/null 2>&1
+      _now=$(stat -c '%a' "$_f" 2>/dev/null)
+      [ "$_now" = "$_m" ] && break
+    done
+  fi
+  say "EK53361_MGR_PLRESTORE=${_now:-unknown} want=$_m"
+  return 0
+}
+
+mgr_dump_dmesg() {
+  : > "$MGR_DMSG" 2>/dev/null || { MGR_PROBE_SRC=nofile; return 0; }
+  if /system/bin/timeout 20 dmesg > "$MGR_DMSG" 2>/dev/null && [ -s "$MGR_DMSG" ]; then
+    MGR_PROBE_SRC=direct; return 0
+  fi
+  for _su in /data/adb/ksu/bin/su /system/bin/su; do
+    [ -x "$_su" ] || continue
+    if /system/bin/timeout 20 "$_su" -c 'dmesg' > "$MGR_DMSG" 2>/dev/null && [ -s "$MGR_DMSG" ]; then
+      MGR_PROBE_SRC=su; return 0
+    fi
+  done
+  MGR_PROBE_SRC=none
+  return 0
+}
+
+# 一次 su 往返里等 crowning 出现；打印 EK53361_CROWN_HIT=1|0，拿不到 su 就打空串。
+mgr_crown_poll() {
+  _m=$1
+  for _su in /data/adb/ksu/bin/su /system/bin/su; do
+    [ -x "$_su" ] || continue
+    _o=$(/system/bin/timeout 40 "$_su" -c "
+      i=0
+      while [ \$i -lt 10 ]; do
+        if dmesg 2>/dev/null | grep -Fq \"Crowning manager: $_m(uid=\"; then echo EK53361_CROWN_HIT=1; exit 0; fi
+        i=\$((i+1)); sleep 0.6
+      done
+      echo EK53361_CROWN_HIT=0
+    " 2>/dev/null)
+    case "$_o" in *EK53361_CROWN_HIT=*) printf '%s' "$_o"; return 0 ;; esac
+  done
+  printf ''
+  return 0
+}
+
+mgr_write_state() {
+  _sf=$D/mgr.state
+  {
+    echo "state=$MGR_STATE"
+    echo "pkg=$MGR"
+    echo "uid=${MGR_UID_SEEN:-none}"
+    echo "src=$MGR_PROBE_SRC"
+    echo "kmsg=$MGR_KMSG"
+    echo "retry=${MGR_RETRY:-none}"
+    echo "ts=$(date +%s 2>/dev/null)"
+  } > "$_sf" 2>/dev/null
+  chmod a+r "$_sf" 2>/dev/null
+}
+
+# 认领态只有三种可归因结论 + 两种「查不到」：
+#   crowned        内核打出本 pkg 的 crowning 行（唯一正面证据）
+#   denied13       内核明确报了 packages.list 打不开（-13）：su 能用但管理器认不到的原因
+#   detected_only  看到 "packages.list detected"，但没有任何 crowning / 失败行
+#   no_evidence    抓到了 dmesg，但三处打印都没有
+#   no_dmesg / no_mgr   拿不到 dmesg / 本轮没有 mgr 包名
+mgr_probe() {
+  MGR_STATE=unprobed; MGR_UID_SEEN=""; MGR_KMSG=""
+  if [ -z "$MGR" ]; then
+    MGR_STATE=no_mgr; MGR_PROBE_SRC=skipped
+  else
+    mgr_dump_dmesg
+    case "$MGR_PROBE_SRC" in
+      none|nofile) MGR_STATE=no_dmesg ;;
+      *)
+        _c=$(grep -F "Crowning manager: $MGR(uid=" "$MGR_DMSG" 2>/dev/null | tail -n 1)
+        _d=$(grep -F "open /data/system/packages.list failed" "$MGR_DMSG" 2>/dev/null | tail -n 1)
+        _p=$(grep -F "packages.list detected" "$MGR_DMSG" 2>/dev/null | tail -n 1)
+        if [ -n "$_c" ]; then
+          MGR_STATE=crowned
+          MGR_UID_SEEN=$(printf '%s' "$_c" | sed -n 's/.*Crowning manager: .*(uid=\([0-9][0-9]*\)).*/\1/p')
+          MGR_KMSG=$_c
+        elif [ -n "$_d" ]; then
+          MGR_STATE=denied13; MGR_KMSG=$_d
+        elif [ -n "$_p" ]; then
+          MGR_STATE=detected_only; MGR_KMSG=$_p
+        else
+          MGR_STATE=no_evidence
+          MGR_KMSG=$(grep -F "KernelSU" "$MGR_DMSG" 2>/dev/null | tail -n 1)
+        fi
+        ;;
+    esac
+  fi
+  say "EK53361_MGR_STATE=$MGR_STATE pkg=${MGR:-none} uid=${MGR_UID_SEEN:-none} src=$MGR_PROBE_SRC"
+  [ -n "$MGR_KMSG" ] && say "EK53361_MGR_KMSG=$(printf '%s' "$MGR_KMSG" | head -c 200)"
+  mgr_write_state
+}
+
 # ---- 9.7xx（审查 G1-01）：permissive 是整机状态，任何出口都必须恢复 ----
 #   原脚本全文没有 trap，唯一一次「写回 1」在文件末尾；但早退点有六个（pin 不匹配、
 #   没有 permissive 窗口、MGR 缺失、缺 sig_enforce 锚点、引擎拒绝、late-load 装不上），
@@ -151,9 +276,10 @@ restore_enforcing() {
   say "EK53361_ENFORCE_RESTORE=0（仍为 permissive，需要人工 setenforce 1）"
   return 0
 }
-trap 'restore_enforcing' EXIT
+# 9.678：packages.list 的 mode 补救与 enforcing 同属「整机状态」，必须在同一个 trap 里恢复。
+trap 'mgr_pl_restore; restore_enforcing' EXIT
 # INT/TERM/HUP 下 trap 返回会继续执行后面的行，必须显式退出；EXIT trap 会再做一次幂等调用。
-trap 'restore_enforcing; exit 143' INT TERM HUP
+trap 'mgr_pl_restore; restore_enforcing; exit 143' INT TERM HUP
 # ---- 9.7xx（审查 G1-02/G2-01）：exec 之前钉字节 ----
 #   $D 必须是 0777（uid0 子进程没有 CAP_DAC_OVERRIDE，落盘/读回都要可写），
 #   于是「写进去」到「被 exec」之间有一个同域应用可插手的窗口。期望值由 App 以字面量
@@ -5556,6 +5682,10 @@ if [ "$SETUP_OK" -eq 1 ] && [ -n "$MGR" ]; then
   done
 fi
 say "EK53361_LATELOAD=$LATELOAD"
+# ---- 3.6b) 管理器认领取证（9.678）：只读 dmesg，判「内核到底有没有把 $MGR 认成管理器」 ----
+#   late-load 只保证「管理器自己的 ksud 跑过 userspace 段」，它改成没改 ksu_manager_appid
+#   只能在 dmesg 里看。这里不改任何状态，失败也只是证据。
+mgr_probe
 # ---- 3.7) 管理器注册的用户态补刀（9.66x）：best-effort 证据，不是门禁 ----
 #   与 CVE-2026-53361-g142 套件 cve53361-post.sh 的 3.6/4.5 同构：真正的认领在 3.6 由管理器
 #   自己的 ksud late-load --package-name 完成（它自己去读 packages.list）。这里只额外跑一次
@@ -5564,7 +5694,7 @@ say "EK53361_LATELOAD=$LATELOAD"
 #   在已经被 late-load 认领过的设备上这条命令照样返回 E0005，所以：
 #     · rc 非 0 只是证据（setuid_rc_nonzero），不改 STATUS、不影响 su/root；
 #     · 唯一的成功证据是 dmesg 里那行计数增长（rc=0 本身可能是空转）；
-#     · 绝不 chmod / 替换 /data/system/packages.list（那是 late-load 自己的事）。
+#     · 本段绝不 chmod / 替换 /data/system/packages.list：借窗只在 3.7c，且只对 denied13 做一次、无条件恢复。
 DYNREG=not_applicable
 DYN_EVIDENCE=none
 DYN_UID=""
@@ -5646,6 +5776,74 @@ case "$MGR" in
     ;;
 esac
 say "EK53361_DYNREG=$DYNREG pkg=${MGR:-none} uid=${DYN_UID:-none}"
+# ---- 3.7c) packages.list 借窗补救（9.678）：只在「内核明确报了 EACCES(-13)」时做一次 ----
+#   参考套件 3.5/4.5 的做法是让自己拿 su 之后 dynamic set-uid 触发 rescan；而 3.3.2 没有这个
+#   子命令，所以这里只借同一件事：把 packages.list 临时弄成 world-readable，让已经在跑的
+#   throne tracker 下一次读它时能成功，然后立刻恢复原 mode（幂等函数 + EXIT trap 兜底）。
+#   全程 best-effort：不改 STATUS、不影响 su/root，失败也只是证据。
+MGR_RETRY=not_needed
+# MGR 会被拼进 su -c 的双引号脚本（mgr_crown_poll 的 grep 串），先按 3.7 同一口径挡掉怪字符，
+# 否则一个带引号的包名就能把整段 trigger 脚本改写掉。
+case "$MGR" in
+  ''|*[!A-Za-z0-9._]*) MGR_PKGBAD=1 ;;
+  *) MGR_PKGBAD=0 ;;
+esac
+if [ "$MGR_STATE" = "crowned" ]; then
+  MGR_RETRY=not_needed
+elif [ "$MGR_STATE" != "denied13" ]; then
+  MGR_RETRY=skipped
+  say "EK53361_MGR_RETRY=skipped reason=state_$MGR_STATE"
+elif [ "$MGR_PKGBAD" = 1 ]; then
+  MGR_RETRY=skipped
+  say "EK53361_MGR_RETRY=skipped reason=bad_pkg"
+elif [ "$DYNREG" = "registered" ]; then
+  MGR_RETRY=skipped
+  say "EK53361_MGR_RETRY=skipped reason=dynreg_registered"
+elif [ "$SETUP_OK" != "1" ]; then
+  MGR_RETRY=skipped
+  say "EK53361_MGR_RETRY=skipped reason=setup_not_ok"
+elif [ ! -f /data/system/packages.list ]; then
+  MGR_RETRY=skipped
+  say "EK53361_MGR_RETRY=skipped reason=no_packages_list"
+elif [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" != "0" ]; then
+  MGR_RETRY=skipped
+  say "EK53361_MGR_RETRY=skipped reason=not_permissive_window"
+else
+  PLF=/data/system/packages.list
+  _pm=$(stat -c '%a' "$PLF" 2>/dev/null)
+  _ol=${_pm#"${_pm%?}"}
+  case "$_pm" in
+    ''|*[!0-7]*) MGR_RETRY=skipped; say "EK53361_MGR_RETRY=skipped reason=mode_unknown mode=${_pm:-none}" ;;
+    *)
+      case "$_ol" in
+        4|5|6|7) MGR_RETRY=skipped; say "EK53361_MGR_RETRY=skipped reason=mode_already_world_readable mode=$_pm" ;;
+        *)
+          chmod 0644 "$PLF" 2>/dev/null
+          if [ "$(stat -c '%a' "$PLF" 2>/dev/null)" != "644" ]; then
+            MGR_RETRY=window_failed
+            say "EK53361_MGR_RETRY=window_failed reason=chmod_denied mode=$_pm"
+          else
+            MGR_PLF="$PLF"; MGR_PLM="$_pm"
+            MGR_RETRY=window_open
+            say "EK53361_MGR_PL_WINDOW=open file=$PLF was=$_pm now=644 (restore guaranteed)"
+            # 触发点只有「让管理器再被 exec 一次」：throne tracker 在读 packages.list 时才判。
+            launch_mgr >/dev/null 2>&1
+            _hit=$(mgr_crown_poll "$MGR")
+            case "$_hit" in
+              *EK53361_CROWN_HIT=1*) MGR_RETRY=window_crowned ;;
+              *EK53361_CROWN_HIT=0*) MGR_RETRY=window_no_effect ;;
+              *) MGR_RETRY=window_unverified ;;
+            esac
+            say "EK53361_MGR_RETRY=$MGR_RETRY what=packages_list_window"
+            mgr_pl_restore
+          fi
+          ;;
+      esac
+      ;;
+  esac
+fi
+# ---- 3.7d) 复测：补救之后用最终 dmesg 重算一次（chain.sh 只认最后一条 MGR_STATE） ----
+mgr_probe
 
 # ---- 4) 上游 445-453：无论成败都把 enforcing 恢复（直接写优先，不行再走 su） ----
 #   9.7xx（审查 G1-01）：实现搬到 restore_enforcing()，由 EXIT trap 覆盖所有早退点；

@@ -225,7 +225,7 @@ internal object Ek99235 {
 
         if (result.isEmpty()) {
             val why = if (timedOut) "timeout after $DEADLINE_SEC s (session terminated)" else "no EK99235_RESULT line"
-            return Outcome(false, "EK99235_NO_VERDICT", why + "\n" + notes.toString().takeLast(1200))
+            return Outcome(false, "EK99235_NO_VERDICT", why + "\n" + LogFmt.tailLines(notes.toString()))
         }
         val layers = ChainVerdict.parse(result)
         // 脚本唯一成功判据是 /proc/modules 的 module_live（成功行不含 root=1），不能用 layers.root
@@ -233,7 +233,7 @@ internal object Ek99235 {
         // 9.588: 管理器是否就绪统一由 RunModel 按 /proc/modules 判，这里不再自报注册态
         val detail = buildString {
             appendLine("ek99235 verdict: $result")
-            append(notes.toString().takeLast(1200))
+            append(LogFmt.tailLines(notes.toString()))
         }.trim()
         if (!ok) log("! ek99235: $result")
         // m01283③：脚本只有 why=token，把它带到 stage 上，界面才能说清失败原因。

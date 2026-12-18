@@ -26,6 +26,29 @@ internal object LogFmt {
         if (command.length <= CMD_MAX_CHARS) command
         else command.take(CMD_HEAD) + " …[" + command.length + " 字符]… " + command.takeLast(CMD_TAIL)
 
+    /**
+     * 9.678（真机 20261218-210619）：按**整行**从尾部凑够 maxChars。
+     *
+     * 以前三处直接 takeLast(1200)，是按字符切：把最老的一条证据行从中间切开，日志里于是
+     * 出现 `und.ko size=387560 mode=ok` 这种半个行；去重是整串比对（RunModel.logDetail），
+     * 半行和整行不相等，所以拦不住，屏幕上就是一条碎行。
+     * 规则：从最后一行往前累加，直到超出预算；第一条越界的行整行保留（宁可多几十个字符，
+     * 也不留半行）。空行按行参与计算，不额外裁剪。
+     */
+    fun tailLines(text: String, maxChars: Int = 1200): String {
+        if (text.length <= maxChars) return text
+        val lines = text.trimEnd('\n').lines()
+        val out = ArrayDeque<String>()
+        var used = 0
+        for (i in lines.indices.reversed()) {
+            val line = lines[i]
+            if (out.isNotEmpty() && used + line.length + 1 > maxChars) break
+            out.addFirst(line)
+            used += line.length + 1
+        }
+        return out.joinToString("\n")
+    }
+
     /** 正文：一行一条，超长截断并标出字符数。 */
     fun clip(line: String, maxChars: Int = OUT_MAX_CHARS): String =
         if (line.length <= maxChars) line
