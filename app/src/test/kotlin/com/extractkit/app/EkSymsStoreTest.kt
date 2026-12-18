@@ -87,4 +87,25 @@ class EkSymsStoreTest {
         assertNull(EkSymsStore.parseStructureText("r", "format=1\nrelease=r\ncred_off=0x400\ncred_off=bad\n"))
         assertNull(EkSymsStore.parseStructureText("r", "format=1\nrelease=r\n"))
     }
+
+    /** sidecar 在时必须以它为准：旧实现只比 release，文件被改过也照用（tests only 的 evidenceFor 曾做过这层校验）。 */
+    @Test
+    fun sidecarDecidesWhetherAStoredTableIsUsable() {
+        val rel = "6.1.157-android14-11-g8ad5c88ab453"
+        val bytes = EkSymsStore.build(sample(), rel).toByteArray(Charsets.UTF_8)
+        val good = "format=1\nrelease=$rel\nsha256=" + sha256(bytes) + "\n"
+        // 没有 sidecar 的老数据照旧放行（save 只在调用方给了 ambiguous 时才写它）
+        assertTrue(EkSymsStore.metaOk(bytes, null))
+        assertTrue(EkSymsStore.metaOk(bytes, good))
+        // sidecar 说 sha 不对 = 文件被改过
+        assertFalse(EkSymsStore.metaOk(bytes, good.replace(sha256(bytes), "0".repeat(64))))
+        // sidecar 说的 release 与文件里的不一致
+        assertFalse(EkSymsStore.metaOk(bytes, good.replace("release=$rel", "release=6.6.0")))
+        // 格式戳不对或没有 sha 行
+        assertFalse(EkSymsStore.metaOk(bytes, good.replace("format=1", "format=2")))
+        assertFalse(EkSymsStore.metaOk(bytes, "format=1\nrelease=$rel\n"))
+    }
+
+    private fun sha256(b: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 }

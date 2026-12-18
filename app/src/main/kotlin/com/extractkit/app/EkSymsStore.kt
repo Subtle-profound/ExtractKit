@@ -127,6 +127,22 @@ internal object EkSymsStore {
     private fun hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+    /**
+     * sidecar（`.meta`）在时以它为准：格式戳、sha256、release 三项都要对得上。
+     * 没有 sidecar 的老数据照旧放行 —— [save] 只在调用方给了 ambiguous 集合时才写它。
+     */
+    internal fun metaOk(bytes: ByteArray, metaText: String?): Boolean {
+        if (metaText == null) return true
+        val lines = metaText.lineSequence().toList()
+        if (lines.firstOrNull() != "format=1") return false
+        if (lines.firstOrNull { it.startsWith("sha256=") }?.removePrefix("sha256=") != hex(bytes)) return false
+        return lines.firstOrNull { it.startsWith("release=") }?.removePrefix("release=") == releaseIn(bytes)
+    }
+
+    /** 读一份候选符号表；sidecar 不认就当作不可用。 */
+    private fun accepted(file: File, bytes: ByteArray): Boolean =
+        metaOk(bytes, runCatching { File(file.path + ".meta").readText(Charsets.UTF_8) }.getOrNull())
+
     fun releaseIn(bytes: ByteArray): String? {
         val text = String(bytes, Charsets.UTF_8)
         val m = Regex("^#\\s*kernel_release:\\s*(\\S+)\\s*$", RegexOption.MULTILINE).find(text) ?: return null
@@ -147,7 +163,7 @@ internal object EkSymsStore {
         for (f in all) {
             val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
             val rel = releaseIn(bytes) ?: continue
-            if (RelMatch.same(rel, kernel)) return bytes
+            if (RelMatch.same(rel, kernel) && accepted(f, bytes)) return bytes
         }
         return null
     }
