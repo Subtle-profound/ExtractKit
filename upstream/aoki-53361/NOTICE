@@ -1,0 +1,62 @@
+SPDX-License-Identifier: GPL-2.0-only
+Copyright (C) 2026 woshigenm <woshigenm@gmail.com>
+
+CVE-2026-53361 research harness
+Copyright (C) 2026 Aoki-Shinshi
+
+Mixed licensing
+===============
+
+This repository is distributed under GPL-2.0-only (see LICENSE), except for
+the files listed below under "MPL-2.0 files", which remain under MPL-2.0
+(see LICENSE-MPL).  The combined work is distributed as a whole under
+GPLv2; the MPL-2.0 files keep their own license.
+
+MPL-2.0 files
+-------------
+
+The following files come from the upstream CVE-2026-53361 project
+(Copyright (C) 2026 Aoki-Shinshi) and remain MPL-2.0.  The source form of
+these files is this repository; no compiled binary is distributed.
+
+- src/*.rs
+- harness/*.sh
+- profiles/cve53361-g142ddad31e60.profile
+- Cargo.toml, Cargo.lock
+
+Files modified on 2026-11-30 by woshigenm carry a "Modified" notice in
+their header and remain MPL-2.0:
+
+- src/chain.rs
+- src/ffi.rs
+- src/main.rs
+- src/traceleak.rs
+- harness/cve53361-post.sh
+- harness/ksu_chain.sh
+- harness/stage_and_run.sh
+
+GPL-2.0-only files
+------------------
+
+Files original to this repository, including the following, are
+GPL-2.0-only:
+
+- Makefile
+- README.md, README.zh-CN.md
+- NOTICE
+- .gitignore, .editorconfig
+
+Third-party components (not bundled)
+------------------------------------
+
+- KernelSU manager LKMs and `ksud`: GPL-3.0, external inputs.  The
+  repository does not include the module, `ksud`, a manager APK, kernel
+  symbol tables, or a patched `.ko`.
+- `ko_patch`: GPL-2.0-only
+  (Copyright (C) 2026 woshigenm <woshigenm@gmail.com>), published in a
+  companion research branch; not bundled here.
+- Google security-research kernelCTF CVE-2026-53361_lts submission:
+  Apache-2.0; the Rust files are independent implementations and copy no
+  upstream source.
+- Linux kernel documentation excerpts: GPL-2.0-only.  No kernel source
+  file is part of this repository's build.

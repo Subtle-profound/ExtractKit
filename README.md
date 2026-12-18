@@ -66,7 +66,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 - 98260 adaptive：扩展配置头解析修复（9.656）。
 - 全链内核自适应与失效封闭（9.653）；四链可靠性与开箱判据（9.644）；跨链复核（9.650）。
 
-> 逐步原理见 `docs/提权流程.md` 与各 `docs/chain-*.md`。历史链 CVE-2026-99490 / 98937 / 99491 tracefs raw 已删除（2026-12-18）；全符号表改为 `assets/symlib/kallsyms/` 一份共用。
+> 逐步原理见 `docs/提权流程.md` 与各 `docs/chain-*.md`。历史链 CVE-2026-99490 / 98937 / 99491 tracefs raw 已删除（2026-12-18）；全符号表改为 `assets/symlib/kallsyms/` 一份共用；每条链的上游源码在 `upstream/` 里逐文件对照。
 
 ---
 
@@ -74,11 +74,21 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 
 **发布仓（本项目维护）**：`Subtle-profound/CVE-2026-99235` 为 99235 独立发布仓，三段式（engine / payload / docs），含 `CHAIN-PRINCIPLES.md` 与 `ADAPTATIONS.md`；本地工作副本 `D:/deepseek work/_cve99235_publish`，PAT 只存本地 `.git/config`。
 
-**上游参考仓（只读，本地镜像 `D:/deepseek work/refdata/`）**：
-- 99491：`woshigenm/CVE-2026-99491-FANXIAOCHAO`（exp.c / ksu_boot.c 权威）
-- 98260：`woshigenm/CVE-2026-98260`
-- 53361：`refdata/53361-gh`（parked.h / exp.c / driver）
-- 图标引擎：`TuDouPn/LiquidGlass-Vue`（MIT，源自 bilalgursen/liquid）
+**上游参考源码（仓内就有）**：`upstream/` 是五棵上游仓库的原样快照，2026-12-18 取用，169 个文件约 2.5 MB，
+逐文件由 `upstream/VENDOR.sha256` 钉住（`python tools/gen-upstream-sums.py` 校验）。
+索引与「我们的文件 ← 上游文件」逐条映射见 `upstream/README.md`，每棵树的来源 / 许可 / 指纹见 `upstream/<tree>/VENDOR.md`。
+
+| 仓内快照 | 上游 | 许可 |
+|---|---|---|
+| `upstream/woshigenm-53361/` | woshigenm · CVE-2026-53361 | MPL-2.0 |
+| `upstream/aoki-53361/` | Aoki-Shinshi · CVE-2026-53361（harness 壳的来源） | GPL-2.0-only |
+| `upstream/aoki-99235/` | Aoki-Shinshi · CVE-2026-99235 | MPL-2.0 |
+| `upstream/woshigenm-98260/` | woshigenm · CVE-2026-98260（MIT，HEAD `8c0a63f`） | MIT |
+| `upstream/fanxiaochao-99491/` | FANXIAOCHAO · CVE-2026-99491 | GPL-2.0 |
+
+盘上还有几份**入不了仓**的副本（体积大或与随包二进制不同代，只作排查用）：`D:/deepseek work/refdata/`、
+`D:/deepseek work/CVE-2026-53361-g142-root-kit/`、`D:/deepseek work/CVE-2026-99491-5.15.194-adapt/`（另一代，不能当审计源码）。
+图标引擎：`TuDouPn/LiquidGlass-Vue`（MIT，源自 bilalgursen/liquid）。
 
 > PAT / token 与 remote 只存本地 `.git/config`，不写入 README。外网访问需本机代理 `http://127.0.0.1:7897`。
 
@@ -131,6 +141,7 @@ extract-kit/
 │   │   └── EnvProbe.kt / Manager*.kt / Verdict.kt / *Table.kt / PayloadCatalog.kt    # 自检/判定/清单
 │   ├── assets/payload/        # ek-core-uid0 / ek-calib / ek53361 / ek99235 / ek99491tracefs / fam / SHA256SUMS
 │   ├── assets/symlib/         # 全内核 kallsyms（各链共用）+ linux_kernel_index.tsv
+│   ├── assets/stage/          # ksu_stage.sh（唯一源，payload/src/ksu_stage.h 由它生成）
 │   ├── res/drawable-nodpi/    # ic_ek_background.png / ic_ek_foreground.png（图标）
 │   └── AndroidManifest.xml    # Shizuku provider/service + FileProvider
 ├── app/src/test/              # JVM 单测（kotlin/ 为有效源码，java/ 为历史残留）
@@ -138,7 +149,8 @@ extract-kit/
 ├── payload/                   # C 源码与工具脚本（src/、tools/）
 ├── ui-rust/                   # Rust UI 桥接 JNI 库
 ├── glass/                     # 玻璃组件模块
-├── tools/                     # 编译/标定/一致性检查辅助脚本（历史脚本已清理归档）
+├── upstream/                  # 五棵上游源码快照（只读，映射表见 upstream/README.md）
+├── tools/                     # 编译/标定/一致性检查脚本（gen-sums / gen-upstream-sums / gen-ksu-stage / check-artifacts / build-payload）
 └── app/build.gradle.kts       # 版本与依赖配置（UTF-8）
 ```
 

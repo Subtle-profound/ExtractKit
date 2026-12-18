@@ -1,0 +1,11 @@
+CVE-2026-99235 shell-only escalation research harness
+Copyright (c) 2026 Aoki-Shinshi
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+No third-party code is bundled in this repository.  The in-process 99163
+synthetic-event string read is adapted from the author's cc99233-m8-shell-root
+(MPL-2.0); the KernelSU manager LKO is supplied by the caller and is not part
+of this repository.  See THIRD-PARTY-NOTICES.md.

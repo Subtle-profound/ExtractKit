@@ -1,0 +1,19 @@
+[package]
+name = "cve-2026-53361"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+description = "Clean-room Rust research harness for CVE-2026-53361 on the author's own HONOR MLY-AN00 (g142)"
+repository = "https://github.com/Aoki-Shinshi/CVE-2026-53361"
+readme = "README.md"
+
+[[bin]]
+name = "cve53361"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

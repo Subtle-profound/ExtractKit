@@ -8,7 +8,8 @@
 ```
 python tools/check-artifacts.py          # 10 个原生资产 vs 指纹基线，任何不符 exit 1
 python tools/check-artifacts.py --write  # 改完资产后重写 size/sha256，随后必须跑 gen-sums.py --write
-python tools/gen-sums.py                 # assets/ 全部 160 个文件的两份 SHA256SUMS
+python tools/gen-sums.py                 # assets/ 全部 124 个文件的两份 SHA256SUMS
+python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 vs upstream/VENDOR.sha256
 ```
 
 ## 1. 原生资产（payload/artifacts/fingerprint.json 是机器可读版）
@@ -55,9 +56,9 @@ NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
 
 | 脚本 | 位置 | 上游对照 | 关系 |
 |---|---|---|---|
-| `ek53361_chain.sh` / `ek53361_post.sh` | `assets/payload/ek53361/` | `_dl53361_wsh/*/harness/` 同名文件 | **sha256 前 16 位相同**（`aaecdeaab74119ce` / `dc8704c675e9abb7`）→ 本仓壳 = woshigenm 分支快照 |
+| `ek53361_chain.sh` / `ek53361_post.sh` | `assets/payload/ek53361/` | `upstream/aoki-53361/harness/`（同名文件） | 同代：**改动前** sha256 前 16 位与上游相同（`aaecdeaab74119ce` / `dc8704c675e9abb7`）；现在 Kit 版已加 KON 白名单、字节钉与 `trap` 回滚（前 16 位 `56c7d333…` / `01fcfee6…`，506 / 5,626 行 vs 上游 171 / 493 行） |
 | `ksu_stage.sh` | `assets/stage/` | 自研 | 唯一源；`payload/src/ksu_stage.h` 由它生成 |
-| `ek99235_chain.sh` | `assets/payload/ek99235/` | `_dl99235` | 改了变量名口径（App 导 `EK99235_RELEASE`，脚本读 `CVE99235_RELEASE`——**现存缺陷**） |
+| `ek99235_chain.sh` | `assets/payload/ek99235/` | `upstream/aoki-99235/`（**只有 Rust 源，没有 harness**） | 自研壳；变量名口径与 App 不一致（App 导 `EK99235_RELEASE`，脚本读 `CVE99235_RELEASE`——**现存缺陷**） |
 | `symlib/kallsyms/*.ksg` | `assets/symlib/` | boot 镜像 kallsyms（`tools/find-kallsyms.py` 可重建） | 各链共用的全符号表；`linux_kernel_index.tsv` 同目录 |
 
 ## 3. 改资产之前必须知道的三件事
@@ -80,13 +81,27 @@ NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
 两组共 19.9 MB（assets 的 ~58%）。`check-artifacts.py` 的指纹表本来就不含它们，删除未改任何在册字节。
 若要回滚，只回源码不够：`Ek98937` 那条链缺 `opsHex` 生产者，UI 恢复了也跑不通。
 
-## 5. 上游源码在盘上的位置（读上游必经）
+## 5. 上游源码在哪里（读上游必经）
 
-| 链 | 目录 |
+**仓库内就有**：`upstream/` 是五棵上游树的原样快照（2026-12-18 取用，169 个文件，约 2.5 MB），
+由 `upstream/VENDOR.sha256` 逐文件钉住，校验命令 `python tools/gen-upstream-sums.py`。
+索引、逐文件映射表与「哪些文件没有上游」的清单见 `upstream/README.md`；每棵树的来源、日期、许可、整树指纹见 `upstream/<tree>/VENDOR.md`。
+
+| 链 | 仓内快照 | 上游 |
+|---|---|---|
+| 53361（harness 壳） | `upstream/aoki-53361/` | Aoki-Shinshi · CVE-2026-53361（GPL-2.0-only） |
+| 53361（Rust 引擎） | `upstream/woshigenm-53361/` | woshigenm · CVE-2026-53361（MPL-2.0） |
+| 99235 | `upstream/aoki-99235/` | Aoki-Shinshi · CVE-2026-99235（MPL-2.0） |
+| 99491 | `upstream/fanxiaochao-99491/` | FANXIAOCHAO · CVE-2026-99491（GPL-2.0） |
+| 98260 | `upstream/woshigenm-98260/` | woshigenm · CVE-2026-98260（MIT，HEAD `8c0a63f`） |
+
+**只在盘上、没有入仓的副本**（体积大或与随包二进制不同代，只作排查参考）：
+
+| 目录 | 为什么不入仓 |
 |---|---|
-| 53361 | `D:/deepseek work/CVE-2026-53361-g142-root-kit/`、`D:/deepseek work/refdata/53361-gh/`、`D:/deepseek work/_dl53361/CVE-2026-53361-main/` |
-| 99235 | `D:/deepseek work/_dl99235/CVE-2026-99235-main/` |
-| 99491 | `D:/deepseek work/_upstream-live/CVE-2026-99491-FANXIAOCHAO-main/`、`D:/deepseek work/CVE-2026-99491-5.15.194-adapt/`（另一代，**不能当审计源码**） |
-| 98260 | `D:/deepseek work/refdata/98260-gh/` |
+| `D:/deepseek work/CVE-2026-53361-g142-root-kit/`（及 `-ksu332` 变体） | 108 MB 级，含随包引擎副本与 `hb-manager.ko`；源码部分是 `upstream/woshigenm-53361` 的子集 |
+| `D:/deepseek work/_dl53361/CVE-2026-53361-main/` | 与 `upstream/aoki-53361/` 同源的另一份克隆 |
+| `D:/deepseek work/CVE-2026-99491-5.15.194-adapt/` | **另一代**（字面量重合仅 40%），不能当审计源码 |
+| `D:/deepseek work/_dl99491/src/` | 片段副本，已被 `upstream/fanxiaochao-99491/` 覆盖 |
 
-App 内的「参照源码」入口是 `KitTabs.kt:723-727` 的五个 `SourceLink`。
+App 内的「参照源码」入口是 `KitTabs.kt` 的五个 `SourceLink`。
