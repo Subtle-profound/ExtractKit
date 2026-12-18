@@ -58,6 +58,12 @@ class ExtractEngine(
     private val log: (String) -> Unit,
     private val onStage: (String) -> Unit,
 ) {
+    /**
+     * 一次流里最多写多少行日志。链/载荷的正常输出是几百行，20k 只是防病态刷屏的闸门，
+     * 到量后仍继续判标记，只停日志并明确告诉用户停了。
+     */
+    private val maxStreamLogLines = 20_000
+    
 
     /** 9.376: the manager CLI the profile was rewritten to, for holder retries. */
     private var mgrCliPath: String? = null
@@ -1418,6 +1424,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         reader.start()
 
         val now0 = System.currentTimeMillis()
+        var loggedLines = 0
         var deadline = now0 + timeoutSec * 1000L
         var marker: String? = null
         var failed: String? = null
@@ -1458,11 +1465,14 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
                 }
                 break
             }
-            if (marker == null || !persistOnSuccess) {
-                val low = line.lowercase()
-                val evidence = low.contains("fail") || low.contains("error") || low.contains("park") ||
-                    low.contains("ready") || low.contains("ksu") || low.contains("uid=0") || low.contains("oracle")
-                if (marker == null || evidence) log(line)
+            // m01774：每一条输出都进日志。以前只留含 fail/error/park/ready/ksu/uid=0/oracle 的行，
+            // 链里绝大多数输出（标定值、spray 计数、每步的 rc）被丢，出问题只能看到结论看不到过程。
+            if (loggedLines < maxStreamLogLines) {
+                log(if (line.length <= 2_000) line else line.take(2_000) + " …(+" + (line.length - 2_000) + " 字符)")
+                loggedLines++
+                if (loggedLines == maxStreamLogLines) {
+                    log("· 本次输出已达 " + maxStreamLogLines + " 行，后续只判标记、不再写日志")
+                }
             }
             val hit = StageMap.classify(line)
             if (hit != null) {

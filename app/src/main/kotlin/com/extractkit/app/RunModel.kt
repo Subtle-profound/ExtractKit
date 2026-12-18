@@ -569,6 +569,11 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             }
             ShellState.CONNECTED -> Unit
         }
+        // m01774：门口一过就把执行留痕打开 —— 从这一刻开始，设备上每一条命令的 rc 与输出都进日志
+        // （含后面 uname -r、门口读 /proc/modules、被门口拒掉之前跑过的那几条）。
+        persistLogs = true
+        Shell.setTracer(::log)
+        log("== 门口 == Shizuku " + shellState.name + " 可用，开始预检；还没有跑任何链路")
         val kernel = withContext(Dispatchers.IO) {
             runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
         }
@@ -614,6 +619,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     private suspend fun beginRun(app: Application, plan: RunPlan, managerPkg: String?) {
         // 点「开始提权」才开始记日志（含新建文件），打开软件时不生成
         persistLogs = true
+        Shell.setTracer(::log)
         lastFail = null
         busy = true
         settledThisRun = false
@@ -654,6 +660,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             lastFail = t.message ?: t.javaClass.simpleName
             log("! exception: " + (t.message ?: t.javaClass.simpleName))
         } finally {
+            // 先关留痕：本轮之后刷新探测打的命令不该混进这一轮的日志。
+            Shell.setTracer(null)
             if (runJob === selfJob) runJob = null
             busy = false
             stage = ""

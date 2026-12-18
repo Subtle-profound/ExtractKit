@@ -348,7 +348,44 @@ object Shell {
         lastPushInfo = info
     }
 
+    // ---------------------------------------------------------------- 执行留痕（m01774）
+
+    /**
+     * 在设备上执行的每一条命令都要留痕。
+     *
+     * 以前只有调用方愿意写的那部分才进日志 —— 全仓 80 个调用点里大半把 rc / 输出直接丢掉
+     * （rm、mkdir、chmod、su -c id、sha256sum…），出问题时日志里只剩「链路失败」，
+     * 看不到是哪条命令、退出码多少、输出了什么。这里由 Shell 自己在每次执行后回调，
+     * 调用方漏写也不影响证据完整性。
+     */
+    @Volatile
+    private var tracer: ((String) -> Unit)? = null
+
+    fun setTracer(f: ((String) -> Unit)?) {
+        tracer = f
+    }
+
+    private fun trace(line: String) {
+        val f = tracer ?: return
+        try {
+            f(line)
+        } catch (_: Throwable) {
+            // 日志回调自身出问题不能影响执行路径。
+        }
+    }
+
+    /**
+     * 执行记录的排版（纯函数）：命令超长（base64 分块写入动辄几十 KB）只留头尾；
+     * 输出多于 3 行只留前两行与末行，避免一条命令把整个日志面板刷掉。
+     */
+
     fun exec(command: String): Pair<Int, String> {
+        val result = execRaw(command)
+        for (l in shellExecLogLines(command, result.first, result.second)) trace(l)
+        return result
+    }
+
+    private fun execRaw(command: String): Pair<Int, String> {
         // binder 失效（管理器重启 / 进程被收）时先原地重连一次。
         // 以前直接返回 -1，"su -c id" 会被误判成「没有 root」。
         var svc = service
@@ -442,7 +479,11 @@ object Shell {
     }
 
     fun execRoot(command: String): Pair<Int, String> {
-        val prefix = probeRoot() ?: return 255 to "no root channel"
+        val prefix = probeRoot()
+        if (prefix == null) {
+            trace("\$ (root) " + command.take(200) + "  → 没有 root 通道，未执行")
+            return 255 to "no root channel"
+        }
         return exec(prefix + " " + shQuote(command))
     }
 
@@ -459,6 +500,17 @@ object Shell {
      * fileClose 三步协议在这种情况下只能抛 "fileOpen() 还没调用"（9.293 真机日志）。
      */
     fun pushFile(path: String, bytes: ByteArray, executable: Boolean = true): Pair<Int, String> {
+        val r = pushFileRaw(path, bytes, executable)
+        val why = buildString {
+            if (r.second.isNotBlank()) append(r.second.take(200))
+            lastPushInfo?.takeIf { it.isNotBlank() }?.let { if (isNotEmpty()) append(" · "); append(it.take(180)) }
+        }
+        trace("推 " + path + " " + bytes.size + " B" + (if (executable) " 0755" else " 0644") +
+            " → rc=" + r.first + (if (why.isNotEmpty()) " · " + why else ""))
+        return r
+    }
+
+    private fun pushFileRaw(path: String, bytes: ByteArray, executable: Boolean = true): Pair<Int, String> {
         val mode = if (executable) 493 else 420
         var attempt = 0
         while (true) {
@@ -525,6 +577,12 @@ object Shell {
      * 的 SHA-256 比对，不一致就删掉残件并失败；设备缺 sha256sum 也算失败（不能盲跑）。
      */
     fun pushVerified(path: String, bytes: ByteArray, executable: Boolean = true): Pair<Int, String> {
+        val r = pushVerifiedRaw(path, bytes, executable)
+        trace("校 " + path + " → rc=" + r.first + (if (r.second.isNotBlank()) " · " + r.second.take(200) else " · sha256 一致"))
+        return r
+    }
+
+    private fun pushVerifiedRaw(path: String, bytes: ByteArray, executable: Boolean = true): Pair<Int, String> {
         val (rc, out) = pushFile(path, bytes, executable)
         if (rc != 0) return rc to out
         val want = sha256Hex(bytes)
@@ -671,11 +729,14 @@ object Shell {
         }
         if (svc == null) {
             lastExecError = "stream: not connected (" + (lastError ?: "no service") + ")"
+            trace("流 " + shellExecLogLines(command, -1, lastExecError ?: "").first().removePrefix("\$ ").trim() + "  [未连接]")
             return null
         }
         val target = svc
         val id = if (tracked) StreamLifecycle.newId() else null
         val wire = if (id != null) StreamLifecycle.trackedCommand(id, command) else command
+        // 流式命令也只打一次头；后续每一行由调用方（ExtractEngine.stream）原样进日志。
+        trace(shellExecLogLines(command, 0, "").first().removeSuffix("  → rc=0（无输出）") + "  [流式，tracked=" + tracked + "]")
         val pipe = ParcelFileDescriptor.createPipe()
         val readEnd = pipe[0]
         val writeEnd = pipe[1]
@@ -700,4 +761,19 @@ object Shell {
 
         return StreamSession(input, code, done, readEnd, id)
     }
+}
+
+/**
+ * 执行记录的排版（纯函数）：命令超长（base64 分块写入动辄几十 KB）只留头尾；
+ * 输出多于 3 行只留前两行与末行，避免一条命令把整个日志面板刷掉。
+ */
+internal fun shellExecLogLines(command: String, rc: Int, out: String): List<String> {
+    val cmd = if (command.length <= 300) command
+    else command.take(160) + " …[" + command.length + " 字符]… " + command.takeLast(80)
+    val lines = out.split('\n').map { it.trimEnd() }.filter { it.isNotEmpty() }
+    val head = "\$ " + cmd + "  → rc=" + rc + (if (lines.isEmpty()) "（无输出）" else "")
+    if (lines.isEmpty()) return listOf(head)
+    val body = if (lines.size <= 3) lines
+    else listOf(lines[0], lines[1], "… 共 " + lines.size + " 行，只列首尾 …", lines[lines.size - 1])
+    return listOf(head) + body.map { "   | " + it.take(300) }
 }
