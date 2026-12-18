@@ -84,10 +84,15 @@ internal object Ek53361 {
                 ?: return Outcome(false, "EK53361_NO_PROFILE", "apk 里缺少 $profilePath")
         }
         val tok = hit?.token ?: "local"
-        val script = asset(ctx, SCRIPT_ASSET)
+        val scriptTpl = asset(ctx, SCRIPT_ASSET)
             ?: return Outcome(false, "EK53361_NO_SCRIPT", "apk 里缺少 $SCRIPT_ASSET")
         val postTpl = asset(ctx, POST_ASSET)
             ?: return Outcome(false, "EK53361_NO_POST", "apk 里缺少 $POST_ASSET")
+        // 9.7xx（审查 G1-02 / G2-01）：$DIR 必须是 0777（uid0 子进程没有 CAP_DAC_OVERRIDE），
+        // 于是「App 写进去」到「引擎 exec 它」之间有一个同域应用可插手的窗口。修法不是收权限位，
+        // 而是把本轮下发字节的 sha256 作为字面量渲染进两个脚本，uid0/shell 侧 exec 前逐个比对：
+        // 攻击者能改 0777 里的文件，改不了已经在我们手里的脚本字面量，一改就对不上。
+        val engineSha = sha256Hex(engine)
         if (managerPkg.isBlank()) {
             return Outcome(false, "EK53361_NO_MANAGER", "没有根管理器包名，装不了 ksud")
         }
@@ -96,7 +101,15 @@ internal object Ek53361 {
         val ksuSo = resolveManagerSo(managerPkg)
         log("· ek53361: 打分选中的管理器 ksud = " + (ksuSo ?: "(未解析到，post.sh 自己打分)"))
         // 模板占位符按 post.sh 里的使用位置做单引号安全转义/白名单净化，不裸拼 shell。
-        val post = renderPost(String(postTpl, Charsets.UTF_8), managerPkg, ksuSo.orEmpty(), kernel)
+        val sigBytes = if (String(prof, Charsets.UTF_8).contains("sig_enforce_link=")) asset(ctx, SIG_ASSET) else null
+        val sigSha = sigBytes?.let { sha256Hex(it) }.orEmpty()
+        // 预拷的 $D/ksud 也会被 post.sh exec，同样钉字节（读的是管理器自家 lib/arm64 下的原始 .so）。
+        val ksudSha = ksuSo?.let { sha256OfFile(it) }.orEmpty()
+        val post = renderPost(
+            String(postTpl, Charsets.UTF_8), managerPkg, ksuSo.orEmpty(), kernel, engineSha, sigSha, ksudSha,
+        )
+            .toByteArray(Charsets.UTF_8)
+        val script = renderChain(String(scriptTpl, Charsets.UTF_8), sha256Hex(post), sha256Hex(prof), engineSha)
             .toByteArray(Charsets.UTF_8)
 
         log(
@@ -130,7 +143,7 @@ internal object Ek53361 {
         )
         // 9.509: 只有 profile 带 sig_enforce_link 才带签名原语引擎（省 621 KB，也避免没锚点还去试）。
         if (String(prof, Charsets.UTF_8).contains("sig_enforce_link=")) {
-            val sig = asset(ctx, SIG_ASSET)
+            val sig = sigBytes
             if (sig != null) {
                 pushes.add(Triple("$DIR/EK-53361-SIG", sig, true))
                 log("· ek53361: 签名原语引擎 " + sig.size + " B -> $DIR/EK-53361-SIG（force 时先清 sig_enforce 再装）")
@@ -412,12 +425,55 @@ internal object Ek53361 {
      *  - `KON=__KON__` 留空：post.sh 自己从 profile 的 ksu_module_name 回落 kernelsu。
      *  - `__KERNEL__` 当前模板已不使用（post.sh 自己 `uname -r` 取 REL），这里保留替换只是兼容旧模板，属无害空转。
      */
-    internal fun renderPost(template: String, managerPkg: String, ksuSo: String, kernel: String): String =
+    internal fun renderPost(
+        template: String,
+        managerPkg: String,
+        ksuSo: String,
+        kernel: String,
+        engineSha: String = "",
+        sigSha: String = "",
+        ksudSha: String = "",
+    ): String =
         template
             .replace("__MGR__", shSingleQuote(safePkgName(managerPkg)))
             .replace("__KSU_SO__", shSingleQuote(safePath(ksuSo)))
             .replace("__KERNEL__", shSingleQuote(safeKernelRelease(kernel)))
             .replace("__KON__", "")
+            // 9.7xx（G1-02/G2-01）：只允许 [0-9a-f]{64} 或以空串占位（没下发 SIG 时整段跳过校验）。
+            .replace("__ENGINE_SHA__", hashWord(engineSha))
+            .replace("__SIG_SHA__", hashWord(sigSha))
+            .replace("__KSUD_SHA__", hashWord(ksudSha))
+
+    /**
+     * 链脚本同样带三个字节钉：post.sh / profile / 引擎。chain.sh 以 uid 2000 跑，
+     * 在 export EK53361_POST 与引擎 exec 之前比对，不符直接 R13 退出（fail-closed）。
+     */
+    internal fun renderChain(template: String, postSha: String, profileSha: String, engineSha: String): String =
+        template
+            .replace("__POST_SHA__", hashWord(postSha))
+            .replace("__PROFILE_SHA__", hashWord(profileSha))
+            .replace("__ENGINE_SHA__", hashWord(engineSha))
+
+    /** 只接受 64 位小写 hex，其它一律当「无期望值」处理，避免把注入串送进脚本。 */
+    private fun hashWord(v: String): String =
+        if (v.length == 64 && v.all { (it in '0'..'9') || (it in 'a'..'f') }) v else ""
+
+    /**
+     * 目标是一个 shell 读得到的路径（管理器 lib/arm64 下的 .so）：让 shell 算一次摘要，
+     * 拿到的值作为期望写进 post.sh，用来在 exec 之前确认 $D/ksud 没被换过。
+     * 拿不到就返回空串 —— 校验自动降级为「不校验」，不因为环境缺工具把链打断。
+     */
+    private suspend fun sha256OfFile(path: String): String {
+        val q = shSingleQuote(path)
+        val (rc, out) = Shell.exec("sha256sum $q 2>/dev/null || toybox sha256sum $q 2>/dev/null")
+        if (rc == 255) return ""
+        return Regex("[0-9a-f]{64}").find(out)?.value.orEmpty()
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        return md.digest(bytes).joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+    }
 
     /** finally 清理：只吞普通异常，CancellationException 原样重抛。 */
     private inline fun cleanupQuietly(block: () -> Unit) {

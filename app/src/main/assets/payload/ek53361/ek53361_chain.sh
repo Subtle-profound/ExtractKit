@@ -107,6 +107,27 @@ echo "EK53361_CRED_OFFS caps=$CRED_BSET_OFF fsuid=$CRED_PERM_OFF"
 if [ -f "$D/post.sh" ]; then
   chmod 755 "$D/post.sh" 2>/dev/null
   chmod 0777 "$D" 2>/dev/null   # 9.463: post.sh runs as uid0 without CAP_DAC_OVERRIDE; $D must be world-writable
+  # 9.7xx（审查 G1-02/G2-01）：被 exec 的字节钉死。期望值由 App 渲染进本脚本（字面量），
+  #   与本轮实际下发的资产一一对应；脚本本身在 uid 2000 手里，改不了这三行。
+  PIN_FAIL=0
+  pin() {
+    _want=$1; _f=$2; _lbl=$3
+    if [ -z "$_want" ]; then return 0; fi
+    if [ ! -f "$_f" ]; then PIN_FAIL=1; echo "EK53361_PIN=missing what=$_lbl file=$_f"; return 0; fi
+    _got=$(sha256sum "$_f" 2>/dev/null | awk '{print $1}')
+    if [ -z "$_got" ]; then _got=$(toybox sha256sum "$_f" 2>/dev/null | awk '{print $1}'); fi
+    if [ -z "$_got" ]; then echo "EK53361_PIN=unavailable what=$_lbl"; return 0; fi
+    if [ "$_got" = "$_want" ]; then echo "EK53361_PIN=ok what=$_lbl"; return 0; fi
+    PIN_FAIL=1; echo "EK53361_PIN=mismatch what=$_lbl got=$_got want=$_want"
+  }
+  pin __POST_SHA__ "$D/post.sh" post
+  pin __PROFILE_SHA__ "$P" profile
+  pin __ENGINE_SHA__ "$E" engine
+  if [ "$PIN_FAIL" -ne 0 ]; then
+    echo "EK53361_RESULT=R13 ok=0 why=payload_tampered"
+    rmdir "$LOCK" 2>/dev/null
+    exit 13
+  fi
   export EK53361_POST="$D/post.sh"
   # 9.74（sc-kotlin 审计）：fallback 日志也必须清 —— post.sh 在 $D 不可写时会把日志落到
   #   /data/local/tmp/ek53361_post.log(.pid.log)，这两个名字全树没人删，上一轮的 OK 行会留着。
@@ -461,7 +482,11 @@ echo "EK53361_STAGE=ksud"
     KON=$(sed -n 's/^ksu_module_name=//p' "$P" 2>/dev/null | head -n 1)
     [ -n "$KON" ] || KON=kernelsu
     case "$KON" in *.ko) KON=${KON%.ko} ;; esac
-    MOD=$(grep -c "^$KON " /proc/modules 2>/dev/null)
+    # 9.7xx（审查 G1-03）：与 post.sh 同口径 —— profile 可写，模块名只接受 [A-Za-z0-9_]。
+    case "$KON" in
+      *[!A-Za-z0-9_]*) echo "EK53361_KON_REJECT=$KON (not [A-Za-z0-9_]; falling back to kernelsu)"; KON=kernelsu ;;
+    esac
+    MOD=$(awk '{print $1}' /proc/modules 2>/dev/null | grep -Fxc -- "$KON")
     [ -n "$MOD" ] || MOD=0
     SYS=$(ls -d "/sys/module/$KON" /sys/module/ksu 2>/dev/null | wc -l)
     [ "${SYS:-0}" -gt "${MOD:-0}" ] 2>/dev/null && MOD=$SYS

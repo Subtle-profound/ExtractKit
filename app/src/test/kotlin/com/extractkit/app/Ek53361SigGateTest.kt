@@ -144,9 +144,14 @@ class Ek53361SigGateTest {
         assertTrue("没有从 profile 读 ksu_module_name", sh.contains("s/^ksu_module_name=//p"))
         assertTrue("没有剥 .ko 后缀", sh.contains("KON=" + "\${KON%.ko}"))
         assertTrue("没有缺省值", sh.contains("|| KON=kernelsu"))
-        assertTrue("finish 判活没接 KON", sh.contains("grep -cx \"\$KON\""))
-        assertTrue("module_live 没接 KON", sh.contains("grep -qx \"\$KON\""))
+        // 9.7xx（审查 G1-03）：KON 来自可写 profile，所以 1) 只接受 [A-Za-z0-9_]，2) 判活一律走
+        //   grep -F（固定串），绝不让模块名当正则用 —— 否则 ksu_module_name=.* 会让计数匹配全部模块。
+        assertTrue("缺少模块名白名单", sh.contains("*[!A-Za-z0-9_]*)"))
+        assertTrue("finish 判活没接 KON", sh.contains("grep -Fxc -- \"\$KON\""))
+        assertTrue("module_live 没接 KON", sh.contains("grep -Fqx -- \"\$KON\""))
         assertTrue("parameters 目录没接 KON", sh.contains("/sys/module/\$KON/parameters"))
+        assertFalse("模块名仍在当正则用", sh.contains("grep -cx \"\$KON\""))
+        assertFalse("模块名仍在当正则用", sh.contains("grep -qx \"\$KON\""))
         assertFalse("仍写死 grep -cx kernelsu", sh.contains("grep -cx kernelsu"))
         assertFalse("仍写死 grep -qx kernelsu", sh.contains("grep -qx kernelsu"))
         assertFalse("仍写死 /sys/module/kernelsu/parameters", sh.contains("/sys/module/kernelsu/parameters"))

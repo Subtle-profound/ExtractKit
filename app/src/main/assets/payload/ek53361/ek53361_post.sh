@@ -25,6 +25,12 @@ if [ -z "$KON" ] && [ -f "$D/EK-53361.profile" ]; then
 fi
 [ -n "$KON" ] || KON=kernelsu
 case "$KON" in *.ko) KON=${KON%.ko} ;; esac
+# 9.7xx（审查 G1-03）：KON 可能来自可写的 profile，"$KON" 一旦进 grep 正则或 /sys/module
+#   路径就是注入面：profile 写 ksu_module_name=.* 会让计数匹配到全部模块，模块根本没装也
+#   RESULT=OK root=1；写 ../../ 之类还能把 ls/cat 引到别的路径。只接受 [A-Za-z0-9_]，否则回退。
+case "$KON" in
+  *[!A-Za-z0-9_]*) echo "EK53361_KON_REJECT=$KON (not [A-Za-z0-9_]; falling back to kernelsu)"; KON=kernelsu ;;
+esac
 L=$D/post.log
 : > "$L" 2>/dev/null || L=/data/local/tmp/ek53361_post.log
 : > "$L" 2>/dev/null || L=/data/local/tmp/ek53361_post.pid.log
@@ -80,7 +86,7 @@ launch_mgr() {
 finish() {
   ENF=$(cat /sys/fs/selinux/enforce 2>/dev/null)
   say "EK53361_ENFORCE=$ENF"
-  MOD=$(awk '{print $1}' /proc/modules 2>/dev/null | grep -cx "$KON")
+  MOD=$(awk '{print $1}' /proc/modules 2>/dev/null | grep -Fxc -- "$KON")
   [ -n "$MOD" ] || MOD=0
   say "EK53361_MODULE_COUNT=$MOD"
   OK=0
@@ -106,6 +112,73 @@ finish() {
   touch "$DONE"
   exit $((1 - OK))
 }
+
+# ---- 9.7xx（审查 G1-01）：permissive 是整机状态，任何出口都必须恢复 ----
+#   原脚本全文没有 trap，唯一一次「写回 1」在文件末尾；但早退点有六个（pin 不匹配、
+#   没有 permissive 窗口、MGR 缺失、缺 sig_enforce 锚点、引擎拒绝、late-load 装不上），
+#   每个都直接调 finish（内部 exit），失败就把整机留在 SELinux permissive。
+#   这里做成幂等函数 + EXIT trap：成功 / 失败 / 被 kill 三种路径都会写回 1。
+ENF_DONE=""
+ENF_RESTORED=""
+restore_enforcing() {
+  [ -n "$ENF_DONE" ] && return 0
+  _now=$(cat /sys/fs/selinux/enforce 2>/dev/null)
+  if [ "$_now" = "1" ]; then ENF_DONE=1; ENF_RESTORED=already; return 0; fi
+  printf '1' > /sys/fs/selinux/enforce 2>/dev/null
+  _n=0
+  while [ "$_n" -lt 5 ]; do
+    _now=$(cat /sys/fs/selinux/enforce 2>/dev/null)
+    [ "$_now" = "1" ] && break
+    _n=$((_n + 1))
+    sleep 1
+  done
+  if [ "$_now" = "1" ]; then
+    ENF_DONE=1; ENF_RESTORED=1
+    say "EK53361_ENFORCE_RESTORE=1"
+    return 0
+  fi
+  # 直接写不进去（没权限 / 内核没这个节点）：用 su 再兜一次，仍不行就把结论留给 App 判。
+  for _su in /data/adb/ksu/bin/su /system/bin/su; do
+    [ -x "$_su" ] || continue
+    /system/bin/timeout 15 "$_su" -c 'setenforce 1' >/dev/null 2>&1
+    if [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" = "1" ]; then
+      ENF_DONE=1; ENF_RESTORED=1
+      say "EK53361_ENFORCE_RESTORE=1 via=su"
+      return 0
+    fi
+  done
+  ENF_DONE=1; ENF_RESTORED=0
+  say "EK53361_ENFORCE_RESTORE=0（仍为 permissive，需要人工 setenforce 1）"
+  return 0
+}
+trap 'restore_enforcing' EXIT
+# INT/TERM/HUP 下 trap 返回会继续执行后面的行，必须显式退出；EXIT trap 会再做一次幂等调用。
+trap 'restore_enforcing; exit 143' INT TERM HUP
+# ---- 9.7xx（审查 G1-02/G2-01）：exec 之前钉字节 ----
+#   $D 必须是 0777（uid0 子进程没有 CAP_DAC_OVERRIDE，落盘/读回都要可写），
+#   于是「写进去」到「被 exec」之间有一个同域应用可插手的窗口。期望值由 App 以字面量
+#   渲染进本脚本（__ENGINE_SHA__ / __SIG_SHA__），攻击者改不了脚本本身，所以只能换字节，
+#   一换即对不上。没有 sha256sum 的机器上只告警不拦（保持原行为），有则失败即中止。
+PIN_FAIL=0
+pin() {
+  _want=$1; _f=$2; _lbl=$3
+  if [ -z "$_want" ]; then return 0; fi
+  if [ ! -f "$_f" ]; then PIN_FAIL=1; say "EK53361_PIN=missing what=$_lbl file=$_f"; return 0; fi
+  _got=$(sha256sum "$_f" 2>/dev/null | awk '{print $1}')
+  if [ -z "$_got" ]; then _got=$(toybox sha256sum "$_f" 2>/dev/null | awk '{print $1}'); fi
+  if [ -z "$_got" ]; then say "EK53361_PIN=unavailable what=$_lbl（本机没有 sha256sum，本轮不做字节校验）"; return 0; fi
+  if [ "$_got" = "$_want" ]; then say "EK53361_PIN=ok what=$_lbl"; return 0; fi
+  PIN_FAIL=1
+  say "EK53361_PIN=mismatch what=$_lbl got=$_got want=$_want"
+}
+pin __ENGINE_SHA__ "$ENGINE" engine
+pin __SIG_SHA__ "$D/EK-53361-SIG" sig
+pin __KSUD_SHA__ "$D/ksud" ksud
+if [ "$PIN_FAIL" -ne 0 ]; then
+  FAIL_WHY=payload_tampered
+  say "EK53361_PIN_ABORT=1（$D 里将被 exec 的字节与本轮下发的资产不一致，拒绝继续）"
+  finish
+fi
 
 say "EK53361_KSU_START uid=$(id -u 2>/dev/null) mgr=$MGR"
 [ -n "$MGR" ] || { say "EK53361_KSU_NOMGR=1"; finish; }
@@ -516,7 +589,7 @@ say "EK53361_KSU_KMI=$KSU_KMI"
 LDP="/data/local/tmp/ek53361:/data/adb/ksu/lib64:/data/adb/ksu/lib"
 LL_ALLOW=""
 [ "$ALLOW_SHELL" = "1" ] && LL_ALLOW=" --allow-shell"
-module_live() { awk '{print $1}' /proc/modules 2>/dev/null | grep -qx "$KON"; }
+module_live() { awk '{print $1}' /proc/modules 2>/dev/null | grep -Fqx -- "$KON"; }
 SIG_PARAM=/sys/module/module/parameters/sig_enforce
 SIG_ENF=$(cat "$SIG_PARAM" 2>/dev/null)
 [ -n "$SIG_ENF" ] || SIG_ENF=unreadable
@@ -5359,7 +5432,7 @@ fi
 say "EK53361_LOADKO_RC=$LOAD_RC"
 ENF_AFTER_LOADKO=$(cat /sys/fs/selinux/enforce 2>/dev/null)
 say "EK53361_ENF_AFTER_LOADKO=$ENF_AFTER_LOADKO"
-say "EK53361_PROBE_MODULE=$(awk '{print $1}' /proc/modules 2>/dev/null | grep -cx "$KON")"
+say "EK53361_PROBE_MODULE=$(awk '{print $1}' /proc/modules 2>/dev/null | grep -Fxc -- "$KON")"
 if [ -d "/sys/module/$KON/parameters" ]; then
   say "EK53361_PROBE_PARAMS=$(ls "/sys/module/$KON/parameters/" 2>&1 | tr '\n' ',')"
 else
@@ -5546,12 +5619,7 @@ esac
 say "EK53361_DYNREG=$DYNREG pkg=${MGR:-none} uid=${DYN_UID:-none}"
 
 # ---- 4) 上游 445-453：无论成败都把 enforcing 恢复（直接写优先，不行再走 su） ----
-printf '1' > /sys/fs/selinux/enforce 2>/dev/null
-if [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" != "1" ]; then
-  for SU in /data/adb/ksu/bin/su /system/bin/su; do
-    [ -x "$SU" ] || continue
-    /system/bin/timeout 15 "$SU" -c 'setenforce 1' >/dev/null 2>&1
-    [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" = "1" ] && break
-  done
-fi
+#   9.7xx（审查 G1-01）：实现搬到 restore_enforcing()，由 EXIT trap 覆盖所有早退点；
+#   这里显式再调一次，保持成功路径的日志顺序与 finish 之前就能看到 EK53361_ENFORCE_RESTORE。
+restore_enforcing
 finish
