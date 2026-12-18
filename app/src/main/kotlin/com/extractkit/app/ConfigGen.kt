@@ -443,7 +443,12 @@ object ConfigGen {
         val provenance: String = "",
     )
 
-    private val BUILTIN_PROFILES: List<Profile> = listOf(
+    /**
+     * 内置档原始表（不含 ServerProfiles.list）。改成 internal 是为了让跨字段不变量测试
+     * （ConfigInvariantsTest，审查 G3-03）能只卡内置数据 —— PROFILES 里混了服务端档，
+     * 那些档的符号表可能不全，会让结构不变量误红。
+     */
+    internal val BUILTIN_PROFILES: List<Profile> = listOf(
         Profile(
             name = "HONOR PPG-AN00 / 6.6.118-android15-8",
             prefix = "6.6.118-android15-8-g554929766a0d",
@@ -1237,10 +1242,10 @@ object ConfigGen {
             models = listOf("BKQ-AN10", "MLY-AN00", "BKQ-AN90"),
             // offsets-only：只有 4 个 cred 锚点，没有 text 符号；结构偏移取 6.12 家族实测值
             symbols = mapOf(
-                "root_user" to 0xffffffc0823f2f70uL.toLong(),
-                "init_user_ns" to 0xffffffc0823f2aa0uL.toLong(),
-                "init_ucounts" to 0xffffffc0823f15d8uL.toLong(),
-                "init_groups" to 0xffffffc0823f1360uL.toLong(),
+                "root_user" to 0xffffffc0823f15d8uL.toLong(),  // 9.7xx G3-01：原档 root_user/init_user_ns 与 init_ucounts/init_groups 两对标签互换
+                "init_user_ns" to 0xffffffc0823f1360uL.toLong(),
+                "init_ucounts" to 0xffffffc0823f2f70uL.toLong(),
+                "init_groups" to 0xffffffc0823f2aa0uL.toLong(),
             ),
             offsets = Offsets(
                 itimerSize = 0x100, itimerNode = 0x78, itimerHead = 0x98, itimerElist = 0xA8,
@@ -1366,10 +1371,10 @@ object ConfigGen {
             models = listOf(),
             // offsets-only：只有 4 个 cred 锚点，没有 text 符号；结构偏移取 6.12 家族实测值
             symbols = mapOf(
-                "root_user" to 0xffffffc0823f2f70uL.toLong(),
-                "init_user_ns" to 0xffffffc0823f2aa0uL.toLong(),
-                "init_ucounts" to 0xffffffc0823f15d8uL.toLong(),
-                "init_groups" to 0xffffffc0823f1360uL.toLong(),
+                "root_user" to 0xffffffc0823f15d8uL.toLong(),  // 9.7xx G3-01：原档 root_user/init_user_ns 与 init_ucounts/init_groups 两对标签互换
+                "init_user_ns" to 0xffffffc0823f1360uL.toLong(),
+                "init_ucounts" to 0xffffffc0823f2f70uL.toLong(),
+                "init_groups" to 0xffffffc0823f2aa0uL.toLong(),
             ),
             offsets = Offsets(
                 itimerSize = 0x100, itimerNode = 0x78, itimerHead = 0x98, itimerElist = 0xA8,
@@ -1404,8 +1409,8 @@ object ConfigGen {
                 itimerFiring = 0xB8, itimerHandling = 0xC0,
                 taskCred = 0x838, taskComm = 0x848,
                 credSize = 0xb0, credUid = 0x4,
-                credSecurity = 0x80, credUser = 0x88,
-                credUserNs = 0x90, credUcounts = 0x98, credGroups = 0xA0,
+                credSecurity = 0x78, credUser = 0x80,
+                credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
             ),
             measured = Measured(
                 timerSiteOffset = 0, credSiteLow21 = 0, taskAllocLow21 = 0,
@@ -1430,8 +1435,8 @@ object ConfigGen {
                 itimerFiring = 0xB8, itimerHandling = 0xC0,
                 taskCred = 0x840, taskComm = 0x850,
                 credSize = 0xb0, credUid = 0x4,
-                credSecurity = 0x80, credUser = 0x88,
-                credUserNs = 0x90, credUcounts = 0x98, credGroups = 0xA0,
+                credSecurity = 0x78, credUser = 0x80,
+                credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
             ),
             measured = Measured(
                 timerSiteOffset = 0, credSiteLow21 = 0, taskAllocLow21 = 0,
@@ -1490,8 +1495,8 @@ object ConfigGen {
                 itimerFiring = 0xB8, itimerHandling = 0xC0,
                 taskCred = 0x840, taskComm = 0x850,
                 credSize = 0xb0, credUid = 0x4,
-                credSecurity = 0x80, credUser = 0x88,
-                credUserNs = 0x90, credUcounts = 0x98, credGroups = 0xA0,
+                credSecurity = 0x78, credUser = 0x80,
+                credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
             ),
             measured = Measured(
                 timerSiteOffset = 0, credSiteLow21 = 0, taskAllocLow21 = 0,
@@ -1516,8 +1521,8 @@ object ConfigGen {
                 itimerFiring = 0xB8, itimerHandling = 0xC0,
                 taskCred = 0x838, taskComm = 0x848,
                 credSize = 0xb0, credUid = 0x4,
-                credSecurity = 0x80, credUser = 0x88,
-                credUserNs = 0x90, credUcounts = 0x98, credGroups = 0xA0,
+                credSecurity = 0x78, credUser = 0x80,
+                credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
             ),
             measured = Measured(
                 timerSiteOffset = 0, credSiteLow21 = 0, taskAllocLow21 = 0,
@@ -1542,8 +1547,8 @@ object ConfigGen {
                 itimerFiring = 0xB8, itimerHandling = 0xC0,
                 taskCred = 0x838, taskComm = 0x848,
                 credSize = 0xb0, credUid = 0x4,
-                credSecurity = 0x80, credUser = 0x88,
-                credUserNs = 0x90, credUcounts = 0x98, credGroups = 0xA0,
+                credSecurity = 0x78, credUser = 0x80,
+                credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
             ),
             measured = Measured(
                 timerSiteOffset = 0, credSiteLow21 = 0, taskAllocLow21 = 0,
@@ -1568,8 +1573,8 @@ object ConfigGen {
                 itimerFiring = 0xB8, itimerHandling = 0xC0,
                 taskCred = 0x840, taskComm = 0x850,
                 credSize = 0xb0, credUid = 0x4,
-                credSecurity = 0x80, credUser = 0x88,
-                credUserNs = 0x90, credUcounts = 0x98, credGroups = 0xA0,
+                credSecurity = 0x78, credUser = 0x80,
+                credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
             ),
             measured = Measured(
                 timerSiteOffset = 0, credSiteLow21 = 0, taskAllocLow21 = 0,
@@ -1594,8 +1599,8 @@ object ConfigGen {
                 itimerFiring = 0xB8, itimerHandling = 0xC0,
                 taskCred = 0x838, taskComm = 0x848,
                 credSize = 0xb0, credUid = 0x4,
-                credSecurity = 0x80, credUser = 0x88,
-                credUserNs = 0x90, credUcounts = 0x98, credGroups = 0xA0,
+                credSecurity = 0x78, credUser = 0x80,
+                credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
             ),
             measured = Measured(
                 timerSiteOffset = 0, credSiteLow21 = 0, taskAllocLow21 = 0,
