@@ -179,15 +179,12 @@ class GlassMainActivity : ComponentActivity() {
             var backendCALIB by remember { mutableStateOf(backendPrefs.getBoolean("useCALIB", false)) }
             var backendEk99491tracefs by remember { mutableStateOf(backendPrefs.getBoolean("useEk99491tracefs", false)) }
             var backendEk99235 by remember { mutableStateOf(backendPrefs.getBoolean("useEk99235", false)) }
-            // 99491 tracefs raw 已固定禁用：忽略旧 prefs 残留，界面/路由都不再进入该分支。
-            var backendEk99491TracefsRaw by remember { mutableStateOf(false) }
     var backendEk by remember { mutableStateOf(backendPrefs.getBoolean("useEk53361", false)) }
-            var backendEk98937 by remember { mutableStateOf(backendPrefs.getBoolean("useEk98937", false)) }
             var backendEk99491tracefsMode by remember {
                 mutableStateOf(backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs")
             }
-            val adapt = remember(backendCALIB, backendEk99491tracefs, backendEk99235, backendEk, backendEk99491TracefsRaw, backendEk98937, kernel) {
-                adaptLabel(kernel, backendCALIB, backendEk99491tracefs, backendEk, backendEk99235, backendEk99491TracefsRaw, backendEk98937)
+            val adapt = remember(backendCALIB, backendEk99491tracefs, backendEk99235, backendEk, kernel) {
+                adaptLabel(kernel, backendCALIB, backendEk99491tracefs, backendEk, backendEk99235)
             }
             val choice = remember(backendCALIB, model.rooted, sheet) {
                 val ov = managerOverride()
@@ -274,7 +271,7 @@ class GlassMainActivity : ComponentActivity() {
                 manager = runChoice.summary,
                 managerLocked = false,
                 backendLabel =
-            backendOf(backendCALIB, backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235, backendEk99491TracefsRaw, backendEk98937),
+            backendOf(backendCALIB, backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235),
                 adaptLabel = adapt,
                 banner = model.banner,
                 busy = model.busy,
@@ -295,8 +292,7 @@ class GlassMainActivity : ComponentActivity() {
                         BannerAction.OPEN_MANAGER -> {
                             // 9.384: after a successful boot with Shizuku gone, the selected
                             // manager is unknown; fall back to the one the run recorded.
-                            // raw 链不用其它链留下的 last_ok_manager；缺少官方 KernelSU 时只打开管理器面板提示。
-                            val pkg = runChoice.pkg ?: model.okManagerPkg.takeIf { !backendEk99491TracefsRaw }
+                            val pkg = runChoice.pkg ?: model.okManagerPkg
                             val i = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
                             if (i != null) startActivity(i) else UiStore.openSheet(UiSheet.MANAGER)
                         }
@@ -399,15 +395,11 @@ class GlassMainActivity : ComponentActivity() {
                         backendEk99491tracefs = backendPrefs.getBoolean("useEk99491tracefs", false)
                         backendEk99235 = backendPrefs.getBoolean("useEk99235", false)
             backendEk = backendPrefs.getBoolean("useEk53361", false)
-                        backendEk99491TracefsRaw = false
-                        backendEk98937 = backendPrefs.getBoolean("useEk98937", false)
                         backendEk99491tracefsMode = backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs"
                         AppState.lastBackendCalib = backendCALIB
                     })
                     SheetKind.MANAGER -> ManagerSheet(
                         ek = backendEk,
-                        raw = backendEk99491TracefsRaw,
-                        ksu = backendEk98937,
                         onClose = { UiStore.closeSheet(); model.refresh() },
                     )
                     SheetKind.LOG -> LogSheet(onClose = { UiStore.closeSheet() }, memory = model.logs)
@@ -417,8 +409,6 @@ class GlassMainActivity : ComponentActivity() {
                         wacom = backendEk99491tracefs,
                         ek = backendEk,
                         ek99235 = backendEk99235,
-                        ek99491TracefsRaw = backendEk99491TracefsRaw,
-                        ek98937 = backendEk98937,
                         onClose = { UiStore.closeSheet() },
                     )
                     null -> Unit
@@ -523,19 +513,8 @@ class GlassMainActivity : ComponentActivity() {
         wacom: Boolean = false,
         ek: Boolean = false,
         ek99235: Boolean = false,
-        ek99491TracefsRaw: Boolean = false,
-        ek98937: Boolean = false,
     ): String {
         // 执行链路一换，这里跟着换：内核适配只报当前链路真正能跑的内核
-        if (ek98937) {
-            // 与 ChainGate 同一份真值：这条链在 App 侧恒不可跑 —— Ek98937.run 的 opsHex 恒为
-            // null，abiGate 必判 GATE_UNVERIFIED。原来这里按内置表写「已适配」，等于让用户点一个
-            // 必然失败的选项，所以只报不可用，不再看表。
-            return "不可用（App 未传 ops 计划）"
-        }
-        if (ek99491TracefsRaw) {
-            return Ek99491Symbols.label(Ek99491Symbols.plan(this, kernel))
-        }
         if (ek99235) {
             // 三态而不是两态：表内有这条内核但随包缺 53361 kaslr profile 时（g52c2/g5fd3），
             // 默认调用会在 Ek99235.run 启动前以 EK99235_NO_KASLR 快速失败 —— 先说要补什么，

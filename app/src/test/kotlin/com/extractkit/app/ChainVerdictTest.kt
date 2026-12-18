@@ -43,13 +43,8 @@ class ChainVerdictTest {
 
     @Test
     fun legacyAlreadyRootStillImpliesRootButNotManager() {
-        val l = ChainVerdict.parse("OK via=ek99491tracefsraw_already_root")
+        val l = ChainVerdict.parse("OK via=already_root")
         assertTrue(l.root)
         assertFalse(l.mgr)
-    }
-
-    @Test
-    fun unknownKmiRejected() {
-        assertFalse(Ek99491TracefsRaw.supports("6.6.127-android15-11-g893e"))
     }
 }

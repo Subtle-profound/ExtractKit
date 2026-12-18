@@ -33,7 +33,8 @@ python tools/gen-sums.py                 # assets/ 全部 160 个文件的两份
 2. **不同代。** `payload/src/ek-core-uid0.c` 是 9.213 代，随包 `ek98260` 是 9.211 代；`ek-calib.c` 与随包 `ek-calib`
    的日志前缀都不一样。重编得到的是**另一代行为**，不能直接替换。
 3. **工具链不同。** 98260 6.12 是 clang 21.0.0（r563880c）编的 ET_DYN；本机 NDK r30 是 r574158c。
-   本机无 rustc（`stable-x86_64-pc-windows-msvc` 缺 `rustc.exe`），53361/99235/98937 的 Rust 引擎无法重编。
+   本机无 rustc（`stable-x86_64-pc-windows-msvc` 缺 `rustc.exe`），53361/99235 的 Rust 引擎无法重编
+   （98937 整组已于 2026-12-18 删除，见 §4）。
 
 ### 可重建的那部分怎么建
 
@@ -57,11 +58,11 @@ NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
 | `ek53361_chain.sh` / `ek53361_post.sh` | `assets/payload/ek53361/` | `_dl53361_wsh/*/harness/` 同名文件 | **sha256 前 16 位相同**（`aaecdeaab74119ce` / `dc8704c675e9abb7`）→ 本仓壳 = woshigenm 分支快照 |
 | `ksu_stage.sh` | `assets/stage/` | 自研 | 唯一源；`payload/src/ksu_stage.h` 由它生成 |
 | `ek99235_chain.sh` | `assets/payload/ek99235/` | `_dl99235` | 改了变量名口径（App 导 `EK99235_RELEASE`，脚本读 `CVE99235_RELEASE`——**现存缺陷**） |
-| `ek98937_chain.sh` | `assets/payload/ek98937/` | 第三方包 | 随整组不可达（见 §4） |
+| `symlib/kallsyms/*.ksg` | `assets/symlib/` | boot 镜像 kallsyms（`tools/find-kallsyms.py` 可重建） | 各链共用的全符号表；`linux_kernel_index.tsv` 同目录 |
 
 ## 3. 改资产之前必须知道的三件事
 
-1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 159 行）三处必须同步，
+1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 122 行）三处必须同步，
    否则症状是「payload 推不上去」（deploy 阶段 sha 校验失败），不是「提权失败」。改完按这个顺序跑：
    `check-artifacts.py --write` → `gen-sums.py --write` → `:app:testDebugUnitTest`。
 2. **`ek98260` 不要用当前源码重编直接替换。** 当前源是 9.213 代，出厂字节是 9.211 代；9.213 的 `pipe_plant`
@@ -69,15 +70,15 @@ NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
    替换前必须先补闸门 + 真机跑 `[check] READY` 与 leak-only。
 3. **6.12 支出货是 ET_DYN**（依赖 `/system/bin/linker64`），重编**不能**加 `-static`；6.6 支才是静态链。
 
-## 4. 不可达但仍在包里的资产
+## 4. 已删除的两组不可达资产（2026-12-18）
 
-| 组 | 体积 | 为什么不可达 |
-|---|---|---|
-| `payload/ek98937/`（9 文件） | 12.55 MB | `Ek98937.run` 只在 `RunModel.kt:708` 调用，且**不传 `opsHex`** → `abiGate` 恒 `GATE_UNVERIFIED` 直接返回失败；UI 仍完整暴露这个选项 |
-| `payload/ek99491tracefsraw/`（16 文件） | 7.33 MB | `Ek99491TracefsRaw.kt:22 ENTRIES = emptyList()`，`backendEk99491TracefsRaw` 恒 false |
+| 组 | 体积 | 当时为什么不可达 | 现在 |
+|---|---|---|---|
+| `payload/ek98937/`（21 文件） | 12.55 MB | `Ek98937.run` 只在 `RunModel.kt` 调用，且**不传 `opsHex`** → `abiGate` 恒 `GATE_UNVERIFIED` 直接返回失败 | 整组删除；`ChainKind.EK98937`、`Ek98937*.kt`、9 个测试一并移除 |
+| `payload/ek99491tracefsraw/`（16 文件） | 7.33 MB | `Ek99491TracefsRaw.ENTRIES = emptyList()`，UI 开关恒 false | 整组删除；`Ek99491TracefsRaw.kt` / `Ek99491Symbols.kt` / `TrawLifecycle.kt` 移除 |
 
-这两组占 assets 的 ~58%。删它们要同步：`PayloadCatalog`/`Runner` 引用、7 个测试文件、两份 SHA256SUMS。
-是「删功能」而不是「删垃圾」，所以单独走一次改动，不混在这个提交里。
+两组共 19.9 MB（assets 的 ~58%）。`check-artifacts.py` 的指纹表本来就不含它们，删除未改任何在册字节。
+若要回滚，只回源码不够：`Ek98937` 那条链缺 `opsHex` 生产者，UI 恢复了也跑不通。
 
 ## 5. 上游源码在盘上的位置（读上游必经）
 

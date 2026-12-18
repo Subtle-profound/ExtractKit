@@ -75,7 +75,7 @@ internal object EkProfileForge {
         Triple("tpf_prio", "tracepoint_func", "prio"),
     )
 
-    /** 98937 helper 需要的 cred 身份槽位（9 个）；随 99235 profile 一并落盘，不改 99235 的 7 个链接键。 */
+    /** cred 身份槽位（9 个）：98260 注入时按这组字段改写清零窗口；随 99235 profile 一并落盘，不改 99235 的 7 个链接键。 */
     internal val CRED_ID_FIELDS = listOf(
         "usage", "uid", "gid", "suid", "sgid", "euid", "egid", "fsuid", "fsgid",
     )
@@ -133,7 +133,7 @@ internal object EkProfileForge {
             if (off < 0) return null
             out[key] = hex(off.toLong())
         }
-        // 98937 的 root helper 按这组字段改写清零窗口；标定一次即随 BTF 落盘。
+        // 98260 的 root helper 按这组字段改写清零窗口；标定一次即随 BTF 落盘。
         for (member in CRED_ID_FIELDS) {
             val off = btf.memberOffset("cred", member) ?: return null
             if (off < 0) return null

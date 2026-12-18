@@ -529,8 +529,8 @@ class ExtractEngine(
         if (needExternalCal && ConfigGen.cfgBytesForCurrentKernel(ctx) != null
             && (slide.isNullOrBlank() || (famNow == "6.1" && pfnBase.isNullOrBlank()))
         ) {
-            onStageUpdate("external calibration (CVE-2026-98937)")
-            log("---- external calibration: CVE-2026-98937 (base fallback) ----")
+            onStageUpdate("本机标定（boot 镜像）")
+            log("---- 本机标定：从 boot 镜像抽 kallsyms 与 slide（基址回落） ----")
             val own = EkCalib.calibrateOwn(ctx) { log(it) }
             if (own != null) {
                 slide = own.first

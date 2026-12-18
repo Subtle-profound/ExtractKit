@@ -21,7 +21,7 @@ enum class RunPhase(val label: String) {
  * 别的都不是「能不能跑」：tracefs 挂没挂上、/proc/modules 读不读得到、su 在不在，
  * 都是执行期的事，应该在跑起来之后按失败原因报，不能在起跑前拿它们挡人。
  *
- * 返回 null = 能跑；非空 = 不能跑的原因（一句中文，直接上状态栏/日志头）。
+ * 返回 null = 能跑；非空 = 不能跑的原因（短词 + 长句，见 GateBlock）。
  */
 internal enum class ChainKind {
     /** 通用链：ek98260 族字节，判据是 device.cfg 有没有（内置表命中或已标定）。 */
@@ -32,13 +32,14 @@ internal enum class ChainKind {
     EK99235,
     /** ek99491 tracefs：内置表 / 标定名单 / 本机标定三源任一命中。 */
     EK99491,
-    /** EK-98937 原生引擎：这条链在 App 侧恒不可跑（见 reason）。 */
-    EK98937,
 }
+
+/** 门口拒绝的两串字：title 上状态栏（最短词），detail 只进日志（用户 m02414）。 */
+internal data class GateBlock(val title: String, val detail: String)
 
 internal object ChainGate {
 
-    fun reason(ctx: Context, kind: ChainKind, kernel: String): String? {
+    fun block(ctx: Context, kind: ChainKind, kernel: String): GateBlock? {
         val rel = kernel.ifBlank { "未知内核" }
         return when (kind) {
             ChainKind.CALIB -> null
@@ -49,26 +50,21 @@ internal object ChainGate {
                 val fam = ReleaseMatrix.familyOf(kernel)
                 val bundled = fam != null && fam != "6.6" && Payloads.fam(fam, kernel) != null
                 if (ConfigGen.cfgBytesForCurrentKernel(ctx) != null || bundled) null
-                else "内置表里没有 " + rel + "，这颗内核也还没标定成功；先去标定"
+                else GateBlock("缺偏移数据", "内置表里没有 " + rel + "，这颗内核也还没标定成功；先去标定")
             }
 
             ChainKind.EK53361 -> if (Ek53361Table.forKernel(kernel) != null) null
             else if (EkSymsStore.textFor(ctx, kernel) != null) null
-            else "EK-53361 内置表里没有 " + rel + "，本机也还没生成过符号表；先去标定"
+            else GateBlock("无内核匹配", "EK-53361 内置表里没有 " + rel + "，本机也还没生成过符号表；先去标定")
 
             ChainKind.EK99235 -> if (Ek99235Table.forKernel(kernel) != null) null
             else if (EkSymsStore.textFor(ctx, kernel) != null) null
-            else "EK-99235 内置表里没有 " + rel + "，本机也还没做过一条可用标定"
+            else GateBlock("无内核匹配", "EK-99235 内置表里没有 " + rel + "，本机也还没做过一条可用标定")
 
             ChainKind.EK99491 -> if (WacomBuiltin.forKernel(kernel) != null) null
             else if (CalibMatch.profileFor(kernel, WacomCalibrated.RELEASES) != null) null
             else if (WacomCalibStore.bytesFor(ctx, kernel) != null) null
-            else "EK-99491 内置表里没有 " + rel + "，这颗内核也还没做过 wacom 标定"
-
-            // 这条链在 App 侧从来没有把 ops 计划传给原生引擎（Ek98937.run 的 opsHex 恒为 null），
-            // 原生引擎因此恒判 GATE_UNVERIFIED 直接失败 —— 它不是一个「可能失败」的链路，
-            // 而是必然失败。与其让人跑一轮再看 /proc/modules，不如在门口说清楚。
-            ChainKind.EK98937 -> "EK-98937 在当前版本不可用：App 没有传入 ops 计划，abi 校验必然失败"
+            else GateBlock("无内核匹配", "EK-99491 内置表里没有 " + rel + "，这颗内核也还没做过 wacom 标定")
         }
     }
 }

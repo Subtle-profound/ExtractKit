@@ -53,12 +53,6 @@ class G17KernelAdaptionTest {
         assertAsset(Ek53361Table.assetPath(e53361), 693, "5bdddb9bf0eee1f5c196e94721a3807adeb0b55abe4376d7dea2a0bb9329f3aa")
         assertAsset("payload/ek53361/ksyms/ek53361-g17aaa32c57d4.ksyms", 9061, "f13e206b7ff9c7ed22379ed8afd96136399fa9b13638e12143b97d7331501648")
 
-        // 9.624: raw tracefs is fail-closed; historical assets stay for audit but never match.
-        assertNull(Ek99491TracefsRaw.forKernel(rel))
-        assertFalse(Ek99491TracefsRaw.supports(rel))
-        assertAsset("payload/ek99491tracefsraw/ko/ek99491_kernel.ko", 484200, "47bca54a1312e160545e526aad6a76fe0f8e6748cc155cbdcae0344a22d4c10d")
-        assertAsset("payload/ek99491tracefsraw/syms/ek99491_syms-" + rel + ".txt", 8410, "e1af31acf8ac3ea02b2af996bbc0e7f299ac88052b676a9f06cbf8697a5e280d")
-        assertAsset("payload/ek99491tracefsraw/ek_patch", 896000, "a29ee73b715fc229cba522f38032bd622a81e7d8f9534a094ab72595fa48ddfd")
 
         // 99491 tracefs 非 raw 符号表
         val syms = ExtractEngine.SYMS_BY_RELEASE[rel]

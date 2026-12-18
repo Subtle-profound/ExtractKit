@@ -59,21 +59,42 @@ internal fun chainFailureText(stage: String, detail: String): String {
         stage == "WACOM_UNMATCHED" -> "wacom 链没有这颗内核的匹配（内置/标定都没有）"
         stage.startsWith("WACOM_") -> "wacom 链准备失败（" + stage.removePrefix("WACOM_") + "）"
 
-        // 98937：Ops 恒为空 => abi 恒判未验证；这条链在 App 侧不成立。
-        stage == Ek98937.GATE_UNVERIFIED -> "EK-98937 的 abi 校验必然失败（App 从未传 ops 计划）"
-        stage == Ek98937.GATE_PATCHED -> "这颗内核已经修掉了 CVE-2026-98937"
-        stage.startsWith("EK98937_") -> "EK-98937 链失败（" + stage.removePrefix("EK98937_") + "）"
-
         else -> null
     }
     return why ?: first ?: ("链路失败（" + stage + "）")
 }
 
-/** 最后一步：uid=0 到手但管理器没注册，和「读不到 /proc/modules」必须分开说。 */
-internal fun managerNotRegisteredText(): String =
+/**
+ * 状态栏只放最短的词（用户 m02414）：一行能看清「哪一步失败了」就够了，
+ * 长句一律走 chainFailureText() / *Detail() 进日志文件。
+ */
+internal fun failHeadline(stage: String): String = when {
+    stage == "SHELL_UNAVAILABLE" -> "Shizuku 断开"
+    stage == "SAME_BOOT" -> "本次开机已跑过"
+    stage == "NO_CFG" -> "缺偏移数据"
+    stage == "NO_TRACEFS" -> "tracefs 不可用"
+    stage == "DEPLOY" -> "推送失败"
+    stage == "PAYLOAD_EXEC" -> "payload 无法执行"
+    stage == "PARKED" -> "payload 停住"
+    stage == "EXPLOIT" -> "漏洞未命中"
+    stage == "CHAIN" || stage.startsWith("CHAIN_STOP:") -> "链路中断"
+    stage.startsWith("EK53361_") ->
+        EK53361_SHORT[stage.removePrefix("EK53361_")] ?: ("EK-53361 " + stage.removePrefix("EK53361_"))
+    stage.startsWith("EK99235_") ->
+        EK99235_SHORT[stage.removePrefix("EK99235_")] ?: ("EK-99235 " + stage.removePrefix("EK99235_"))
+    stage == "WACOM_UNSUPPORTED" -> "内核不支持"
+    stage == "WACOM_UNMATCHED" -> "无内核匹配"
+    stage.startsWith("WACOM_") -> "内核不匹配"
+    else -> "链路失败"
+}
+
+/** 最后一步的两串字：短词上状态栏，长句进日志。uid=0 到手但管理器没注册，和「读不到 /proc/modules」必须分开说。 */
+internal fun managerNotRegisteredText(): String = "注册管理器失败"
+internal fun managerNotRegisteredDetail(): String =
     "管理器未成功注册：已经拿到 uid=0，但 /proc/modules 里没有 ksud"
 
-internal fun moduleUnknownText(): String =
+internal fun moduleUnknownText(): String = "无法确认注册"
+internal fun moduleUnknownDetail(): String =
     "无法读取 /proc/modules，不能确认管理器是否注册（不等于未注册）"
 
 /** EK-53361 的 R 码表（来自 assets/payload/ek53361/ek53361_chain.sh 的 EK53361_RESULT=R* 行）。 */
@@ -119,4 +140,27 @@ private val EK53361_WHY: Map<String, String> = mapOf(
     "ksud_not_loaded" to "模块没加载（/proc/modules 里没有 kernelsu）",
     "child_not_uid0" to "子进程没拿到 uid=0",
     "no_child_report" to "收尾脚本没回报",
+)
+
+/** 状态栏短词：同一批 stage 码的缩写（R 码 + NO_* / FAILED）。 */
+private val EK53361_SHORT: Map<String, String> = mapOf(
+    "R0" to "前置检查不过", "R1" to "SELinux 未放开", "R2" to "读不到 cred",
+    "R3" to "能力写未命中", "R4" to "未拿到 uid0", "R5" to "无子进程回报",
+    "R6" to "模块未加载", "R7" to "收尾脚本未跑", "R8" to "收尾脚本失败",
+    "R9" to "链文件不全", "R10" to "装模块失败", "R11" to "锚点泄漏失败",
+    "R12" to "脚本锁被占", "R13" to "链文件不可信",
+    "NO_ENGINE" to "缺引擎", "NO_PROFILE" to "缺 profile", "NO_SCRIPT" to "缺链脚本",
+    "NO_POST" to "缺收尾脚本", "NO_MANAGER" to "未选管理器", "NO_DIR" to "建不了目录",
+    "PUSH_FAILED" to "推送失败", "NO_SHELL" to "Shizuku 断开", "READ_ERROR" to "读链输出失败",
+    "FAILED" to "链失败",
+)
+
+private val EK99235_SHORT: Map<String, String> = mapOf(
+    "NO_ENGINE" to "缺引擎", "NO_PROFILE" to "缺 profile", "NO_SCRIPT" to "缺链脚本",
+    "NO_MANAGER" to "未选管理器", "NO_DIR" to "建不了目录", "PUSH_FAILED" to "推送失败",
+    "NO_SHELL" to "Shizuku 断开", "READ_ERROR" to "读链输出失败",
+    "NO_HARNESS" to "缺 harness", "NO_KERNEL_RELEASE" to "读不到内核版本",
+    "MODULE_NOT_LIVE" to "模块未加载", "KSU_INSTALL_FAILED" to "注册管理器失败",
+    "NO_KASLR" to "拿不到 KASLR", "NO_STAGE" to "脚本下发失败", "NO_VERDICT" to "链无判定",
+    "FAILED" to "链失败",
 )

@@ -168,9 +168,6 @@ internal fun BackendSheet(onClose: () -> Unit) {
     var useEk53361 by remember { mutableStateOf(prefs.getBoolean("useEk53361", false)) }
     var useEk99235 by remember { mutableStateOf(prefs.getBoolean("useEk99235", false)) }
     var wacomMode by remember { mutableStateOf(prefs.getString("wacomMode", "tracefs") ?: "tracefs") }
-    // 该分支固定禁用：不把旧 prefs 残留当作可选中状态；任一次 pick 都会把它写回 false。
-    var useEk99491TracefsRaw by remember { mutableStateOf(false) }
-    var useEk98937 by remember { mutableStateOf(prefs.getBoolean("useEk98937", false)) }
 
     // 9.328：默认那条 98260 posix timer 链保留。9.527（m21649）：99491 只保留 tracefs 一支，
     // real_cred / no-tracefs 两支已整支删除（面板、标签、执行参数三处同步）。
@@ -180,24 +177,18 @@ internal fun BackendSheet(onClose: () -> Unit) {
         mode: String = "tracefs",
         ek: Boolean = false,
         ek99235: Boolean = false,
-        ek99491TracefsRaw: Boolean = false,
-        ek98937: Boolean = false,
     ) {
         useCALIB = cCALIB
         useEk99491tracefs = wacom
         wacomMode = mode
         useEk53361 = ek
         useEk99235 = ek99235
-        useEk99491TracefsRaw = ek99491TracefsRaw
-        useEk98937 = ek98937
         prefs.edit()
             .putBoolean("useCALIB", cCALIB)
             .putBoolean("useEk99491tracefs", wacom)
             .putString("wacomMode", mode)
             .putBoolean("useEk53361", ek)
             .putBoolean("useEk99235", ek99235)
-            .putBoolean("useEk99491TracefsRaw", ek99491TracefsRaw)
-            .putBoolean("useEk98937", ek98937)
             .apply()
         // 9.354: a picked chain is a finished interaction -- go back to the main page
         // instead of leaving the sheet open on top of the card it just changed.
@@ -205,22 +196,15 @@ internal fun BackendSheet(onClose: () -> Unit) {
     }
 
     Sheet("执行链路", onClose) {
-        val plain = !useCALIB && !useEk99491tracefs && !useEk53361 && !useEk99235 && !useEk99491TracefsRaw && !useEk98937
+        val plain = !useCALIB && !useEk99491tracefs && !useEk53361 && !useEk99235
         RowItem(
             "CVE-2026-98260 · posix timer UAF", "自带 payload",
             if (plain) SheetOk else SheetSub, { pick(false) },
             null,
         )
         RowItem(
-            "CVE-2026-98937 · GhostLock 自适应引擎",
-            "标定符号生成计划 · 原生 root → KSU 模块装载",
-            if (useEk98937) SheetOk else SheetSub,
-            { pick(false, ek98937 = true) },
-            null,
-        )
-        RowItem(
-            "CVE-2026-98937 · perf 标定",
-            "自有标定 → 98937 注入（CVE-2026-98260 判据）",
+            "自有标定 · 内核标定链",
+            "本机 boot 镜像抽 kallsyms + slide → 98260 注入（CVE-2026-98260 判据）",
             if (useCALIB) SheetOk else SheetSub,
             { pick(true) },
             null,
@@ -245,11 +229,6 @@ internal fun BackendSheet(onClose: () -> Unit) {
             { pick(false, ek99235 = true) },
             null,
         )
-        RowItem(
-            "CVE-2026-99491 · tracefs raw 分支", "结构上不受支持 · 9.624 起固定禁用（fail-closed）",
-            SheetSub, null,
-            null,
-        )
     }
 }
 
@@ -258,11 +237,9 @@ internal fun BackendSheet(onClose: () -> Unit) {
 /**
  * @param ek true = 53361 链在用：9.66x 起不再限制品牌（注册交给管理器自己的 ksud late-load），
  *           只是默认优先 Nova / SukiSU / KowSU 这几家。
- * @param raw true = 99491 tracefs raw 链在用：只认官方 KernelSU 管理器，
- *            自动选择、已安装列表和搜索都只看它，不沿用其它链的手动包名。
  */
 @Composable
-internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean = false, ksu: Boolean = false) {
+internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false) {
     val ctx = LocalContext.current
     val pm = ctx.packageManager
     val installed = remember {
@@ -270,8 +247,7 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
     }
     val prefs = remember { ctx.getSharedPreferences("manager", Context.MODE_PRIVATE) }
     var override by remember { mutableStateOf(prefs.getString("pkg", null)) }
-    // 其它链留下或 raw 链打开前留下的手动选择不算本链的选择；保留原偏好，切回其它链仍可用。
-    val activeOverride = if (raw || ksu) override?.takeIf { it == ManagerChooser.TRACEFSRAW_MANAGER } else override
+    val activeOverride = override
 
     // 0 = 已知管理器，1 = 从已安装应用里选
     // 9.600: 分页归 ui-rust 持有 —— 关面板 / 切 tab 都不丢，重开还是同一页
@@ -279,7 +255,6 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
     val iconPx = with(androidx.compose.ui.platform.LocalDensity.current) { 36.dp.roundToPx() }
     var apps by remember { mutableStateOf<List<Pair<AppEntry, androidx.compose.ui.graphics.ImageBitmap?>>?>(null) }
     var appsIconPx by remember { mutableStateOf(0) }
-    var appsRaw by remember { mutableStateOf<Boolean?>(null) }
     var query by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<String?>(null) }
 
@@ -287,26 +262,16 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
     androidx.activity.compose.BackHandler(enabled = page == 1) {
         UiStore.setManagerPage(0); pending = null; query = ""
     }
-    LaunchedEffect(page, iconPx, raw, ksu) {
-        if (page == 1 && (apps == null || appsIconPx != iconPx || appsRaw != raw)) {
+    LaunchedEffect(page, iconPx) {
+        if (page == 1 && (apps == null || appsIconPx != iconPx)) {
             apps = withContext(Dispatchers.IO) {
-                loadAppEntries(ctx, iconPx, if (raw || ksu) ManagerChooser.TRACEFSRAW_MANAGER else null)
+                loadAppEntries(ctx, iconPx, null)
             }
             appsIconPx = iconPx
-            appsRaw = raw
         }
     }
 
     fun save(pkg: String) {
-        // raw 链只装官方 KernelSU 的 ksud，管理器也必须是同一个官方包。
-        if (raw && pkg != ManagerChooser.TRACEFSRAW_MANAGER) {
-            UiStore.toast("99491 raw 链只支持官方 KernelSU 管理器")
-            return
-        }
-        if (ksu && pkg != ManagerChooser.TRACEFSRAW_MANAGER) {
-            UiStore.toast("98937 链只支持官方 KernelSU 管理器")
-            return
-        }
         val info = runCatching { ctx.packageManager.getApplicationInfo(pkg, 0) }.getOrNull()
         val label = info?.let { runCatching { ctx.packageManager.getApplicationLabel(it).toString() }.getOrNull() } ?: pkg
         // 用户选谁就用谁，不再按「像不像管理器」替用户做决定
@@ -318,25 +283,11 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
         query = ""
     }
 
-    // raw / 98937 链只列官方 KernelSU；其余链路（含 53361）保持全表 —— 53361 不再限制管理器
-    val allow = if (raw || ksu) setOf(ManagerChooser.TRACEFSRAW_MANAGER) else null
-    val present = GLASS_MANAGERS.filterKeys { it in installed && (allow == null || it in allow) }
+    val present = GLASS_MANAGERS.filterKeys { it in installed }
 
     if (page == 0) {
         Sheet("根管理器", onClose) {
-            if (raw) {
-                RowItem(
-                    "当前链路仅支持 KernelSU 管理器",
-                    "只使用官方 KernelSU",
-                    SheetSub,
-                )
-            } else if (ksu) {
-                RowItem(
-                    "当前链路仅支持 KernelSU 管理器",
-                    "只装载官方 KernelSU",
-                    SheetSub,
-                )
-            } else if (ek) {
+            if (ek) {
                 RowItem(
                     "当前链路可选 ${present.size} 个",
                     "任何已装管理器都能选：注册交给它自己的 ksud late-load，不再看品牌",
@@ -354,28 +305,25 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
 
             // 选了一个不在已知表里的包，也要能看见；受限链不展示范围外的旧选择
             activeOverride?.let { pkg ->
-                if (pkg !in present && pkg in installed && !raw && !ksu) {
+                if (pkg !in present && pkg in installed) {
                     RowItem("手动 · ${displayName(pkg, runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull(), GLASS_MANAGERS)}",
                         pkg, SheetOk, null, null)
                 }
             }
             if (present.isEmpty() && activeOverride == null) {
-                if (raw || ksu) RowItem("未检测到 KernelSU 管理器", "请先安装官方 KernelSU 管理器", SheetWarn)
-                else RowItem("没有检测到已知管理器", "可以从下面「已安装应用」里手动挑一个", SheetWarn)
+                RowItem("没有检测到已知管理器", "可以从下面「已安装应用」里手动挑一个", SheetWarn)
             }
 
-            if (!raw || present.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                RowItem("从已安装应用中选择…", if (raw || ksu) "仅显示 KernelSU 管理器" else "新品牌 / 改名包 / 隐私空间分身都能选", SheetOk,
-                    onClick = { UiStore.setManagerPage(1) }, trailing = "›")
-            }
+            Spacer(Modifier.height(4.dp))
+            RowItem("从已安装应用中选择…", "新品牌 / 改名包 / 隐私空间分身都能选", SheetOk,
+                onClick = { UiStore.setManagerPage(1) }, trailing = "›")
 
         }
         return
     }
 
     // ---- 已安装应用页 ----
-    val all = apps?.takeIf { appsRaw == raw }
+    val all = apps
     val known = GLASS_MANAGERS
     Sheet("选择应用 · ${all?.size ?: "…"}", { UiStore.setManagerPage(0); pending = null; query = "" }, scrollable = false) {
         if (all == null) {
@@ -393,17 +341,13 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false, raw: Boolean
                     .background(SheetPal.field)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 decorationBox = { inner ->
-                    if (query.isEmpty()) Text(if (raw) "搜索 KernelSU 管理器" else "搜索名称或包名", fontSize = 14.sp, color = SheetPal.faint)
+                    if (query.isEmpty()) Text("搜索名称或包名", fontSize = 14.sp, color = SheetPal.faint)
                     inner()
                 },
             )
             Spacer(Modifier.height(8.dp))
             if (filtered.isEmpty()) {
-                RowItem(
-                    if (raw) "没有匹配的 KernelSU 管理器" else "没有匹配的应用",
-                    if (raw) "此链路只支持官方 KernelSU 管理器" else null,
-                    SheetWarn,
-                )
+                RowItem("没有匹配的应用", null, SheetWarn)
             }
             androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 400.dp)) {
                 items(filtered.size) { i ->
@@ -708,8 +652,6 @@ internal fun KernelSheet(
     wacom: Boolean = false,
     ek: Boolean = false,
     ek99235: Boolean = false,
-    ek99491TracefsRaw: Boolean = false,
-    ek98937: Boolean = false,
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -717,9 +659,7 @@ internal fun KernelSheet(
     val builtin = remember { ConfigGen.PROFILES.map { it.release to it.name } }
     val local = remember { ProfileStore.loadAll(ctx).map { it.release to "本机 / 导入" } }
     val title = when {
-        ek98937 -> "CVE-2026-98937 · GhostLock 内置内核表"
         ek99235 -> "CVE-2026-99235 内置内核表"
-        ek99491TracefsRaw -> "CVE-2026-99491 · tracefs raw 内置内核表"
         ek -> "CVE-2026-53361 内置内核表"
         wacom -> "CVE-2026-99491 内置内核表"
         cCALIB -> "本机内核表"
@@ -729,34 +669,6 @@ internal fun KernelSheet(
         RowItem("当前内核", cur, SheetInk)
         Spacer(Modifier.height(6.dp))
         when {
-            // GhostLock：独立引擎，表里列的是适配内核（boot 镜像提取的 release），不是 payload 文件名
-            ek98937 -> {
-                Ek98937.KERNELS.forEach { rel ->
-                    val cut = rel.indexOf('-')
-                    val ver = if (cut > 0) rel.substring(0, cut) else rel
-                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
-                    val hit = rel == cur
-                    val hasLkm = Ek98937.lkmAsset(rel) != null
-                    RowItem(
-                        ver,
-                        rest,
-                        if (hit) SheetOk else SheetSub,
-                        trailing = if (hit) "★ 本机" else if (hasLkm) "已内置" else "需模块",
-                    )
-                }
-            }
-            // tracefs raw 独立链路有自己独立的内置表，不复用 98260 主链表
-            ek99491TracefsRaw -> {
-                val hit = Ek99491TracefsRaw.forKernel(cur)
-                Ek99491TracefsRaw.ENTRIES.forEach { rel ->
-                    val cut = rel.indexOf("-android")
-                    val ver = if (cut > 0) rel.substring(0, cut) else rel
-                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
-                    val isHit = hit == rel
-                    RowItem(ver, rest, if (isHit) SheetOk else SheetSub, trailing = if (isHit) "★ 本机" else "已内置")
-                }
-                if (hit == null) RowItem("当前 raw 符号状态", Ek99491Symbols.label(Ek99491Symbols.plan(ctx, cur)), SheetSub)
-            }
             // EK-99235：tracefs hist UAF，按 build token 精确匹配（与 53361 各自一张表）
             ek99235 -> {
                 val hitTok = Ek99235Table.forKernel(cur)?.token

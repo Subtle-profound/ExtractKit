@@ -271,7 +271,7 @@ class StreamLifecycleTest {
         File(marker).delete()
     }
 
-    // ------------------------------------------------------------ 9.644: 流结束清理决策（ExtractEngine.stream / Ek98937 共用）
+    // ------------------------------------------------------------ 9.644: 流结束清理决策（ExtractEngine.stream 的单出口）
 
     @Test fun streamEndAction_eofOnlyClosesLocally() {
         assertEquals(StreamEndAction.CLOSE, streamEndAction(eof = true, parked = false))

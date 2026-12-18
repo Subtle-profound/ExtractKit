@@ -110,7 +110,7 @@ class RunModelTest {
     fun backendLabelFollowsPref() {
         // 9.323: the chain list shows the vulnerability number plus its principle, so the
         // backend label carries the CVE id instead of the internal chain id.
-        assertEquals("CVE-2026-98937 · perf 标定", backendOf(prefCalib = true))
+        assertEquals("自有标定 · 内核标定链", backendOf(prefCalib = true))
         assertEquals("CVE-2026-98260 · posix timer UAF", backendOf(prefCalib = false))
         // 9.527（m21649）：99491 只保留 tracefs 一支，标签不再随 prefs 分叉；
         // 旧装机残留的 "real_cred"/"no-tracefs" 也必须落到同一个标签。
@@ -124,11 +124,14 @@ class RunModelTest {
     }
 
     @Test
-    fun backendLabelHasDedicatedGhostLockArm() {
-        assertEquals("CVE-2026-98937 · GhostLock 自适应引擎", backendOf(prefCalib = false, ek98937 = true))
-        assertEquals("CVE-2026-98937 · GhostLock 自适应引擎",
-            backendOf(prefCalib = true, wacom = true, ek = true, ek99235 = true, ek99491TracefsRaw = true, ek98937 = true))
-        assertEquals("CVE-2026-98937 · perf 标定", backendOf(prefCalib = true, ek98937 = false))
+    fun calibLabelWinsWhenSeveralChainsAreOn() {
+        // 98937 GhostLock 那一支已删：prefCalib 只表示「本机标定 → 98260 注入」这条链。
+        assertEquals(
+            "自有标定 · 内核标定链",
+            backendOf(prefCalib = true, wacom = true, ek = true, ek99235 = true),
+        )
+        // 与 selectedChain() 的优先级一致：CALIB 压过 53361 / 99235 / 99491。
+        assertEquals("CVE-2026-53361 · 内核提权链", backendOf(prefCalib = false, ek = true, ek99235 = true))
     }
 
     @Test
@@ -187,16 +190,18 @@ class RunModelTest {
         // 三处 + 门口那一次（preflight 里判「模块已在，不需要管理器」）
         assertEquals(4, Regex("moduleObservation\\(").findAll(src).count())
         assertTrue(src.contains("if (moduleObservation() == ModuleObservation.LOADED)"))
-        assertEquals(7, Regex("settleOnModule\\(").findAll(src).count())
+        // 一个定义 + 五个调用（四条链 + 门口那次「模块已在」早退）。98937 删除后少一个调用点。
+        assertEquals(6, Regex("settleOnModule\\(").findAll(src).count())
         // 每条链把自己的 Outcome 交给同一个裁决点：失败原因以链路自身为准。
-        assertEquals(6, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
-        assertEquals(5, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
-        assertTrue(src.contains("chainFailureText(chain.stage, chain.detail)"))
+        assertEquals(5, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
+        assertEquals(4, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
+        assertTrue(src.contains("failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)"))
         assertTrue(src.contains("managerNotRegisteredText()"))
         assertTrue(src.contains("moduleUnknownText()"))
         // 99491 tracefs raw 已固定禁用：RunModel 不再读取旧的 raw 开关，也不再有 raw 分支。
         assertFalse(src.contains("useEk99491TracefsRaw"))
         assertFalse(src.contains("runEk99491TracefsRaw"))
+        assertFalse(src.contains("ChainKind.EK98937"))
         assertFalse(src.contains("settleOnModule(managerPkg = null)"))
         assertTrue(src.contains("rooted = loaded"))
         assertTrue(src.contains("val state = moduleObservation(waitMs)"))
@@ -216,39 +221,42 @@ class RunModelTest {
     fun startRoutingOrderMatchesBackendLabelPriority() {
         val src = java.io.File("src/main/kotlin/com/extractkit/app/RunModel.kt").readText()
         val sel = src.substringAfter("private fun selectedChain(").substringBefore("private suspend fun beginRun")
-        val i98937 = sel.indexOf("ChainKind.EK98937")
         val iCalib = sel.indexOf("ChainKind.CALIB")
         val i53361 = sel.indexOf("ChainKind.EK53361")
         val i99235 = sel.indexOf("ChainKind.EK99235")
         val i99491 = sel.indexOf("ChainKind.EK99491")
-        // 98937 > CALIB > 53361 > 99235 > 99491 > 默认 uid0，与 backendOf() 的标签序一致。
-        assertTrue(i98937 >= 0 && iCalib > i98937 && i53361 > iCalib && i99235 > i53361 && i99491 > i99235)
+        // CALIB > 53361 > 99235 > 99491 > 默认 uid0，与 backendOf() 的标签序一致。
+        assertTrue(iCalib >= 0 && i53361 > iCalib && i99235 > i53361 && i99491 > i99235)
         // 门口（用户 m01283 第 1/7 条）：Shizuku 三态 → 可跑判据 → 才 beginRun。
         val pre = src.substringAfter("private suspend fun preflight(").substringBefore("private fun selectedChain(")
         assertTrue(pre.indexOf("ShellState.ABSENT") >= 0)
         assertTrue(pre.indexOf("ShellState.NO_PERM") >= 0)
-        assertTrue(pre.indexOf("ShellState.ABSENT") < pre.indexOf("ChainGate.reason"))
-        assertTrue(pre.indexOf("ShellState.NO_PERM") < pre.indexOf("ChainGate.reason"))
+        assertTrue(pre.indexOf("ShellState.ABSENT") < pre.indexOf("ChainGate.block"))
+        assertTrue(pre.indexOf("ShellState.NO_PERM") < pre.indexOf("ChainGate.block"))
         assertTrue(pre.indexOf("Chain.alive()") < 0)  // 不是在门口再造一个探测层
         assertTrue(pre.contains("shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())"))
         val start = src.substringAfter("fun start(").substringBefore("private suspend fun preflight")
         assertTrue(start.indexOf("preflight(app, managerPkg)") < start.indexOf("beginRun(app, plan, managerPkg)"))
         // 管理器选择也是起跑前就该说清的事：判在 preflight 里，beginRun 里只留兜底。
-        assertTrue(pre.contains("没选根管理器"))
+        // m02414：状态栏只放短词，长句进日志（refuse(title, detail)）。
+        assertTrue(pre.contains("未选择管理器"))
+        assertTrue(pre.contains("refuse("))
         assertTrue(start.contains("if (plan == null)"))
         // 门口不过：只留 notice，不建 run#N、不开日志文件、不动 busy 之外的运行态。
         assertTrue(start.indexOf("return@launch") < start.indexOf("beginRun(app, plan, managerPkg)"))
-        assertEquals("CVE-2026-98937 · perf 标定", backendOf(prefCalib = true, ek = true, ek99235 = true))
+        assertEquals("自有标定 · 内核标定链", backendOf(prefCalib = true, ek = true, ek99235 = true))
         assertEquals("CVE-2026-53361 · 内核提权链", backendOf(prefCalib = false, ek = true, ek99235 = true))
     }
     @Test
     fun onlyLoadedCertifiesSuccessAndUnreadableEvidenceIsNotSilentlySuccessful() {
         assertTrue(ksudModuleIsSuccess(ModuleObservation.LOADED))
-        assertEquals(null, ksudModuleFailureReason(ModuleObservation.LOADED))
         assertFalse(ksudModuleIsSuccess(ModuleObservation.ABSENT))
         assertFalse(ksudModuleIsSuccess(ModuleObservation.UNKNOWN))
-        assertTrue(ksudModuleFailureReason(ModuleObservation.ABSENT) != null)
-        assertTrue(ksudModuleFailureReason(ModuleObservation.UNKNOWN) != null)
+        // m02414：状态栏两串都是短词，长句只在 *Detail() 里（进日志）。
+        assertEquals("注册管理器失败", managerNotRegisteredText())
+        assertEquals("无法确认注册", moduleUnknownText())
+        assertTrue(managerNotRegisteredDetail().contains("uid=0"))
+        assertTrue(moduleUnknownDetail().contains("不等于未注册"))
     }
 
 }

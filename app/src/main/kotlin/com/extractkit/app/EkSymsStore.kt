@@ -178,7 +178,7 @@ internal object EkSymsStore {
         return null
     }
 
-    /** 98937 的地址与结构偏移只认 release 全串一致的标定，不跨本地构建戳借用。 */
+    /** 地址与结构偏移只认 release 全串一致的标定，不跨本地构建戳借用。 */
     fun textForExact(ctx: Context, kernel: String): ByteArray? {
         if (kernel.isBlank()) return null
         val exact = fileFor(ctx, kernel)

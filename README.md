@@ -25,7 +25,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 - 状态横幅：未就绪 / 进行中 / 已提权 / 失败四态，颜色区分；点横幅走 Shizuku 授权或重连；失败原因常驻，不被刷新覆盖。
 - 设备信息卡：设备 / 内核 release / 当前漏洞后端 / 内核适配档（EXACT/FAMILY/UNKNOWN）；点「内核适配」列出全部内置档 + 本机/导入 profile，当前命中打 ★。
 - 后端选择（`GlassSheets.kt` `BackendSheet`）：53361 / 99235 / 99491 / 98260 四条链，标签取 `RunModel.backendOf()`。
-- 根管理器选择（`ManagerSheet`）：自动识别 KernelSU / SukiSU / KernelSU Next / KowSU，识别不到时只列用户自己装的应用手动指定，结果存 `manager/pkg`。99491 tracefs raw 链（9.622+）例外：只允许官方 KernelSU（`me.weishu.kernelsu`），自动选择、列表、搜索与保存都不显示或采用其它包，也不回退到其它链记录的管理器；其它链保持原范围。
+- 根管理器选择（`ManagerSheet`）：自动识别 KernelSU / SukiSU / KernelSU Next / KowSU，识别不到时只列用户自己装的应用手动指定，结果存 `manager/pkg`。
 - 安全模式开关（`SafeToggle`）：开启态小字「加载前临时禁用已有模块并清理残留」；仅当开启时提权结束才清理 `/data/local/tmp`（见 `RunModel.cleanupTmpAfterRoot`）。
 - 主按钮「开始提权」；成功后自动拉起已选管理器。日志圆钮打开日志面板（`LogSheet`）。
 - 长 release 名设备可滚动：主 Column 加 `.verticalScroll(rememberScrollState())` + navigationBars insets（9.556 修）。
@@ -65,9 +65,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 - 98260 g142：补齐 init_cred 映射（9.659）、残留未解析符号定位（9.658）、6.12.58 内置符号表校正（9.657）、迁出 6.12 族字节与模块落盘权限修复（9.655）。
 - 98260 adaptive：扩展配置头解析修复（9.656）。
 - 全链内核自适应与失效封闭（9.653）；四链可靠性与开箱判据（9.644）；跨链复核（9.650）。
-- 99491 tracefs raw：两段原生自装载原理（9.620），仅当用户选择该后端时进入，`uname -r` 精确匹配九颗内置内核。
 
-> 逐步原理见 `docs/提权流程.md` 与各 `docs/chain-*.md`。历史链 CVE-2026-99490 / 98937 已按决定砍去或仅保留 perf 标定分支。
+> 逐步原理见 `docs/提权流程.md` 与各 `docs/chain-*.md`。历史链 CVE-2026-99490 / 98937 / 99491 tracefs raw 已删除（2026-12-18）；全符号表改为 `assets/symlib/kallsyms/` 一份共用。
 
 ---
 
@@ -130,7 +129,8 @@ extract-kit/
 │   │   ├── Ek53361.kt / Ek99235.kt / EkCalib.kt / KallsymsFinder.kt / BootImage.kt   # 链与解析
 │   │   ├── CalibrationModel.kt / ConfigGen.kt / EkProfileForge.kt / EkSymsStore.kt   # 标定
 │   │   └── EnvProbe.kt / Manager*.kt / Verdict.kt / *Table.kt / PayloadCatalog.kt    # 自检/判定/清单
-│   ├── assets/payload/        # ek-core-uid0 / ek-calib / ek53361 / ek98937 / ek99235 / ek99491tracefs(raw) / fam / SHA256SUMS
+│   ├── assets/payload/        # ek-core-uid0 / ek-calib / ek53361 / ek99235 / ek99491tracefs / fam / SHA256SUMS
+│   ├── assets/symlib/         # 全内核 kallsyms（各链共用）+ linux_kernel_index.tsv
 │   ├── res/drawable-nodpi/    # ic_ek_background.png / ic_ek_foreground.png（图标）
 │   └── AndroidManifest.xml    # Shizuku provider/service + FileProvider
 ├── app/src/test/              # JVM 单测（kotlin/ 为有效源码，java/ 为历史残留）

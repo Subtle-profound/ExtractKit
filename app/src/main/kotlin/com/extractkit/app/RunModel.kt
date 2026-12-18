@@ -133,12 +133,6 @@ internal fun classifyProcModulesRead(exitCode: Int, output: String): ModuleObser
 internal fun ksudModuleIsSuccess(state: ModuleObservation): Boolean = state == ModuleObservation.LOADED
 
 /** ABSENT and UNKNOWN are both uncertified; neither a chain marker nor another root probe replaces the module read. */
-internal fun ksudModuleFailureReason(state: ModuleObservation): String? = when (state) {
-    ModuleObservation.LOADED -> null
-    ModuleObservation.ABSENT -> "/proc/modules 未见 ksud 模块"
-    ModuleObservation.UNKNOWN -> "/proc/modules 无法读取，未能确认 ksud 模块"
-}
-
 /**
  * Like awaitKsudModuleLoaded, but never turns an unreadable /proc/modules into “module absent”.
  * The final probe decides ABSENT; a failed final transport is UNKNOWN even if earlier reads worked.
@@ -172,14 +166,10 @@ internal fun backendOf(
     wacomMode: String = "tracefs",
     ek: Boolean = false,
     ek99235: Boolean = false,
-    ek99491TracefsRaw: Boolean = false,
-    ek98937: Boolean = false,
 ): String =
     when {
-        ek98937 -> "CVE-2026-98937 · GhostLock 自适应引擎"
-        ek99491TracefsRaw -> "CVE-2026-99491 · 99491 tracefs raw 分支"
-        // 与 start() 的路由顺序保持一致：98937 > raw(已禁用) > CALIB > 53361 > 99235 > wacom > 默认。
-        prefCalib -> "CVE-2026-98937 · perf 标定"
+        // 与 selectedChain() 的路由顺序保持一致：CALIB > 53361 > 99235 > 99491(wacom) > 默认。
+        prefCalib -> "自有标定 · 内核标定链"
         ek -> "CVE-2026-53361 · 内核提权链"
         ek99235 -> "CVE-2026-99235 · tracefs hist UAF"
         wacom -> "CVE-2026-99491 · tracefs 分支"
@@ -283,16 +273,19 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         settledThisRun = true
         val loaded = ksudModuleIsSuccess(state)
         rooted = loaded
-        // 三层口径（用户口径 ③④⑤）：
+        // 三层口径（用户口径 ③④⑤）：状态栏只放最短的词（m02414），长句只进日志。
         //   链没跑完 / 链自己失败 → 报链原因（R0..R13、payload_tampered、ENOEXEC…）；
-        //   uid=0 拿到了但模块不在 → 这才是「管理器未成功注册」；
+        //   uid=0 拿到了但模块不在 → 这才是「注册管理器失败」；
         //   读不到 /proc/modules → 说读不到，别说没注册。
-        lastFail = when {
+        val fail: Pair<String, String>? = when {
             loaded -> null
-            chain != null && !chain.ok -> chainFailureText(chain.stage, chain.detail)
-            state == ModuleObservation.ABSENT -> managerNotRegisteredText()
-            else -> moduleUnknownText()
+            chain != null && !chain.ok ->
+                failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)
+            state == ModuleObservation.ABSENT ->
+                managerNotRegisteredText() to managerNotRegisteredDetail()
+            else -> moduleUnknownText() to moduleUnknownDetail()
         }
+        lastFail = fail?.first
         if (loaded) {
             cleanupTmpAfterRoot()
             if (!managerPkg.isNullOrBlank()) openManager = managerPkg
@@ -309,7 +302,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 succeededThisBoot = true
             }
         } else {
-            log("! 失败原因：" + lastFail)
+            log("! 失败原因：" + (fail?.second ?: ""))
         }
         return loaded
     }
@@ -483,7 +476,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 // Never wipe the whole /data/local/tmp: other chains keep their harness,
                 // profile and in-flight token files there. Remove only artifacts this app owns.
                 // Files only: never remove a chain directory, because a resident payload
-                // (98260 pause / 98937 relay) still reads files under its own dir after root.
+                // (98260 pause) still reads files under its own dir after root.
                 val owned = listOf(
                     "/data/local/tmp/ksu_stage.out", "/data/local/tmp/rooted",
                     "/data/local/tmp/uaf_progress", "/data/local/tmp/credchild",
@@ -521,7 +514,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             val plan = try {
                 preflight(app, managerPkg)
             } catch (t: Throwable) {
-                notice = "准备阶段失败：" + (t.message ?: t.javaClass.simpleName)
+                notice = "内部错误"
+                log("! 门口异常：" + (t.message ?: t.javaClass.simpleName))
                 null
             } finally {
                 gating = false
@@ -543,70 +537,77 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      * 三个 binder/latch 调用全部在 IO 上（Shell.connect 会 post 到主 looper 再 latch.await，主线程自锁）。
      */
     private suspend fun preflight(app: Application, managerPkg: String?): RunPlan? {
+        // m01774：门口一开始就把执行留痕打开 —— 从这一刻起，设备上每一条命令的 rc 与输出都进日志。
+        // m02414：状态栏只留短词，门口自己拒掉的长句也落进日志，不丢原因。
+        persistLogs = true
+        Shell.setTracer(::log)
+        log("== 门口 == 开始预检；还没有跑任何链路")
         val state = withContext(Dispatchers.IO) {
             shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())
         }
         shellState = state
+        log("· Shizuku " + state.name)
         when (state) {
-            ShellState.ABSENT -> {
-                notice = "未检测到 Shizuku：本次没有跑任何链路。点这里安装/启动它，再点开始提权"
-                return null
-            }
-            ShellState.NO_PERM -> {
-                notice = "Shizuku 未授权：本次没有跑任何链路。点这里授权，回来自动刷新"
-                return null
-            }
+            ShellState.ABSENT -> return refuse(
+                "未发现 Shizuku",
+                "未检测到 Shizuku：本次没有跑任何链路。点这里安装/启动它，再点开始提权",
+            )
+            ShellState.NO_PERM -> return refuse(
+                "Shizuku 未授权",
+                "Shizuku 未授权：本次没有跑任何链路。点这里授权，回来自动刷新",
+            )
             ShellState.GRANTED -> {
                 val ok = withContext(Dispatchers.IO) {
                     runCatching { engine.ensureShell() }.getOrDefault(false)
                 }
                 if (!ok) {
-                    notice = "Shizuku 已授权但服务连不上：本次没有跑任何链路（" +
-                        (Shell.error() ?: "unknown") + "）"
-                    return null
+                    return refuse(
+                        "Shizuku 连不上",
+                        "Shizuku 已授权但服务连不上：本次没有跑任何链路（" +
+                            (Shell.error() ?: "unknown") + "）",
+                    )
                 }
                 shellState = ShellState.CONNECTED
             }
             ShellState.CONNECTED -> Unit
         }
-        // m01774：门口一过就把执行留痕打开 —— 从这一刻开始，设备上每一条命令的 rc 与输出都进日志
-        // （含后面 uname -r、门口读 /proc/modules、被门口拒掉之前跑过的那几条）。
-        persistLogs = true
-        Shell.setTracer(::log)
-        log("== 门口 == Shizuku " + shellState.name + " 可用，开始预检；还没有跑任何链路")
         val kernel = withContext(Dispatchers.IO) {
             runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
         }
         if (kernel.isBlank()) {
-            notice = "读不到内核版本（uname -r 无输出）：本次没有跑任何链路"
-            return null
+            return refuse("读不到内核版本", "读不到内核版本（uname -r 无输出）：本次没有跑任何链路")
         }
         val kind = selectedChain(app)
-        val notRunnable = ChainGate.reason(app, kind, kernel)
-        if (notRunnable != null) {
-            notice = notRunnable
-            return null
-        }
+        val blocked = ChainGate.block(app, kind, kernel)
+        if (blocked != null) return refuse(blocked.title, blocked.detail)
         // 选没选根管理器同样是起跑前就能说清的事（不是执行期资源）：模块已经在 /proc/modules 里
-        // 时不需要它，其余情况没有管理器就装不了 ksud，没必要跑一轮再报「未成功注册」。
-        if (managerPkg.isNullOrBlank() && kind != ChainKind.EK98937) {
+        // 时不需要它，其余情况没有管理器就装不了 ksud，没必要跑一轮再报「注册管理器失败」。
+        if (managerPkg.isNullOrBlank()) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching { moduleObservation(0L) == ModuleObservation.LOADED }.getOrDefault(false)
             }
             if (!loaded) {
-                notice = "没选根管理器：长按管理器那一行先选一个；本次没有跑任何链路"
-                return null
+                return refuse(
+                    "未选择管理器",
+                    "没选根管理器：长按管理器那一行先选一个；本次没有跑任何链路",
+                )
             }
         }
         notice = null
         return RunPlan(kind, kernel)
     }
 
-    /** 路由顺序与 backendOf() 的标签顺序一致：98937 > CALIB > 53361 > 99235 > 99491(wacom) > 默认 uid0。 */
+    /** 门口拒绝：状态栏一句短词，日志一行长句（m02414）。永远返回 null，让调用点写成 return refuse(...)。 */
+    private fun refuse(title: String, detail: String): RunPlan? {
+        notice = title
+        log("! 门口：" + detail)
+        return null
+    }
+
+    /** 路由顺序与 backendOf() 的标签顺序一致：CALIB > 53361 > 99235 > 99491(wacom) > 默认 uid0。 */
     private fun selectedChain(app: Application): ChainKind {
         val b = app.getSharedPreferences("backend", Context.MODE_PRIVATE)
         return when {
-            b.getBoolean("useEk98937", false) -> ChainKind.EK98937
             b.getBoolean("useCALIB", false) -> ChainKind.CALIB
             b.getBoolean("useEk53361", false) -> ChainKind.EK53361
             b.getBoolean("useEk99235", false) -> ChainKind.EK99235
@@ -639,12 +640,12 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 }
                 return
             }
-            if (managerPkg.isNullOrBlank() && plan.kind != ChainKind.EK98937) {
-                lastFail = "没选根管理器：长按管理器那一行先选一个"
+            if (managerPkg.isNullOrBlank()) {
+                lastFail = "未选择管理器"
+                log("! 门口：没选根管理器：长按管理器那一行先选一个")
                 return
             }
             when (plan.kind) {
-                ChainKind.EK98937 -> runEk98937(managerPkg, plan.kernel)
                 ChainKind.CALIB -> runCalib(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK53361 -> runEk53361(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK99235 -> runEk99235(managerPkg.orEmpty(), plan.kernel)
@@ -657,7 +658,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             log("! run#" + rid + " cancelled")
             throw ce
         } catch (t: Throwable) {
-            lastFail = t.message ?: t.javaClass.simpleName
+            lastFail = "内部错误"
             log("! exception: " + (t.message ?: t.javaClass.simpleName))
         } finally {
             // 先关留痕：本轮之后刷新探测打的命令不该混进这一轮的日志。
@@ -699,19 +700,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
     }
 
-    /** EK-98937（GhostLock 原生引擎）独立链路：提权与 ksud 装载由原生引擎完成，成败统一由 /proc/modules 判定。 */
-    private suspend fun runEk98937(managerPkg: String?, kernel: String) {
-        val app = getApplication<Application>()
-        log("==== start: EK-98937 (GhostLock native engine) ====")
-        log("· kernel: " + kernel)
-        val outcome = withContext(Dispatchers.IO) {
-            Ek98937.run(app, kernel, ::log, ::stage, onPhase = ::markPhase)
-        }
-        log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
-        if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
-    }
-
     private suspend fun runEk99235(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
         log("==== start: EK-99235 (tracefs hist UAF -> five writes -> 99491 stage) ====")
@@ -744,7 +732,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun runCalib(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
-        log("==== start: CVE-2026-98937 calibrate -> CVE-2026-98260 inject ====")
+        log("==== start: 本机标定 → CVE-2026-98260 注入 ====")
         log("· manager: " + managerPkg)
         log("· kernel: " + kernel)
 
@@ -758,7 +746,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         val lastOk = prefs.getString("last_ok_boot", null)
         if (bootId.isNotEmpty() && bootId == lastOk) {
             log("[guard] already succeeded this boot (boot_id=" + bootId.take(8) + "); refuse repeat run")
-            lastFail = "本次开机已经成功过一次；同一颗内核一次开机只跑一次，重启后再试"
+            lastFail = "本次开机已跑过"
+            log("! 失败原因：本次开机已经成功过一次；同一颗内核一次开机只跑一次，重启后再试")
             return
         }
         log("[guard] boot_id=" + bootId.take(8).ifEmpty { "?" } + " lastOk=" + (lastOk?.take(8) ?: "none"))

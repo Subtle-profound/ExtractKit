@@ -139,28 +139,4 @@ object ManagerChooser {
         "com.sukisu.ultra",
         "com.kowx712.supermanager",
     )
-
-    /**
-     * 99491 tracefs raw 链只使用官方 KernelSU 的 ko / ksud，管理器也只认官方包。
-     * 其它 KSU 衍生管理器、未知包名和旧的手动选择都不得泄漏到这条链的自动选择或列表中。
-     */
-    const val TRACEFSRAW_MANAGER = "me.weishu.kernelsu"
-    val TRACEFSRAW_MANAGERS = listOf(TRACEFSRAW_MANAGER)
-
-    /** raw 链的限定选择：只返回官方 KernelSU；其它管理器无论是否安装、是否手选都不算候选。 */
-    fun forTracefsRaw(
-        installed: Collection<String>,
-        labels: Map<String, String>,
-        override: String? = null,
-    ): ManagerChoice {
-        val manual = override?.takeIf { it == TRACEFSRAW_MANAGER }
-        val onlyKernelSu = mapOf(TRACEFSRAW_MANAGER to (labels[TRACEFSRAW_MANAGER] ?: "KernelSU"))
-        val picked = choose(manual, installed, TRACEFSRAW_MANAGERS, onlyKernelSu)
-        val why = when {
-            picked.pkg == null -> "raw 链限定 KernelSU 管理器（未安装）"
-            picked.auto -> "raw 链限定 KernelSU 管理器（已安装）"
-            else -> "raw 链手动指定 KernelSU 管理器"
-        }
-        return picked.copy(reason = why)
-    }
 }

@@ -120,13 +120,4 @@ class PayloadChainRegressionTest {
         assertFalse(fallback.contains("symdata ="))
     }
 
-    @Test fun ek98937RelayAndRuntimeSymbolsStayLiteralInTheScript() {
-        val sh = text("assets/payload/ek98937/ek98937_chain.sh")
-        assertTrue(sh.contains("__ek_rc=\\\$?; echo %s=\\\$__ek_rc"))
-        assertFalse(sh.contains("__ek_rc=\$?; echo %s=\$__ek_rc"))
-        assertTrue(sh.contains("grep -q \" 0x\" \"\$SYMS\""))
-        // 9.7xx: gl3 符号计数只是日志，却每次多 fork 一个 grep -c，已删；空表告警那一行保留。
-        assertFalse(sh.contains("grep -c \" 0x\" \"\$SYMS\""))
-        assertTrue(sh.contains("grep -E \"C98937_(STATUS|SLIDE)\""))
-    }
 }
