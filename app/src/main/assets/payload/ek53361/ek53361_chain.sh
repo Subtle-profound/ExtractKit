@@ -112,6 +112,10 @@ if [ -f "$D/post.sh" ]; then
   PIN_FAIL=0
   pin() {
     _want=$1; _f=$2; _lbl=$3
+    if [ -z "$_lbl" ] || [ -z "$_f" ]; then
+      PIN_FAIL=1; echo "EK53361_PIN=badargs what=$_lbl file=$_f"
+      return 0
+    fi
     if [ -z "$_want" ]; then return 0; fi
     if [ ! -f "$_f" ]; then PIN_FAIL=1; echo "EK53361_PIN=missing what=$_lbl file=$_f"; return 0; fi
     _got=$(sha256sum "$_f" 2>/dev/null | awk '{print $1}')
@@ -120,9 +124,9 @@ if [ -f "$D/post.sh" ]; then
     if [ "$_got" = "$_want" ]; then echo "EK53361_PIN=ok what=$_lbl"; return 0; fi
     PIN_FAIL=1; echo "EK53361_PIN=mismatch what=$_lbl got=$_got want=$_want"
   }
-  pin __POST_SHA__ "$D/post.sh" post
-  pin __PROFILE_SHA__ "$P" profile
-  pin __ENGINE_SHA__ "$E" engine
+  pin "__POST_SHA__" "$D/post.sh" post
+  pin "__PROFILE_SHA__" "$P" profile
+  pin "__ENGINE_SHA__" "$E" engine
   if [ "$PIN_FAIL" -ne 0 ]; then
     echo "EK53361_RESULT=R13 ok=0 why=payload_tampered"
     rmdir "$LOCK" 2>/dev/null
@@ -471,6 +475,12 @@ echo "EK53361_STAGE=ksud"
         echo "[!] 随包自打 ko 的主.次 与本机内核（$(uname -r)）不符，按约定不换管理器 so 里那颗，本轮没装模块。"
         echo "[!] uid=0 已经拿到；换一颗同 KMI 的 ko 再做一次。"
         exit 7 ;;
+      payload_tampered)
+        echo "EK53361_RESULT=R13 ok=0 why=payload_tampered"
+        echo "EK53361_TAMPER_VERDICT=payload_tampered"
+        echo "[!] $D 里待 exec 的字节与本轮下发的不一致（或 pin 参数错位），已按 fail-closed 拒跑 —— 这不是内核拒绝。"
+        echo "[!] uid=0 已经拿到；清空 $D 再推一次即可重试。"
+        exit 13 ;;
       kmi_unknown)
         echo "EK53361_RESULT=R10 ok=0 why=kmi_unknown"
         echo "EK53361_KO_VERDICT=kmi_unknown"

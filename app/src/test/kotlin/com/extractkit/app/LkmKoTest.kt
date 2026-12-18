@@ -82,7 +82,7 @@ class LkmKoTest {
     @Test
     fun postPrefersBundledKoAndOnlyFallsBackWhenMissing() {
         val sh = asset("payload/ek53361/ek53361_post.sh").readText()
-        assertTrue("没有钉 ko 字节", sh.contains("pin __KO_SHA__ \"\$D/kernelsu.ko\" ko"))
+        assertTrue("没有钉 ko 字节", sh.contains("pin \"__KO_SHA__\" \"\$D/kernelsu.ko\" ko"))
         assertTrue("没有优先用 App 推来的 ko", sh.contains("KO_SRC=apk"))
         assertTrue("没有 KMI 自检", sh.contains("EK53361_KO_LKM_REJECT=1"))
         assertTrue("主.次 不符没有失败退出", sh.contains("FAIL_WHY=ko_kmi_mismatch"))

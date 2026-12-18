@@ -162,6 +162,13 @@ trap 'restore_enforcing; exit 143' INT TERM HUP
 PIN_FAIL=0
 pin() {
   _want=$1; _f=$2; _lbl=$3
+  # 9.677（真机 20261218-205848）：占位符为空时必须仍是一个空参数。原先 pin 的期望值
+  #   没加引号，空串渲染后直接消失，位置参数整体左移 —— 实测把 "$D/EK-53361-SIG"
+  #   当成期望值、把 "sig" 当成文件，于是每次运行都 abort。参数不足一律 fail-closed。
+  if [ -z "$_lbl" ] || [ -z "$_f" ]; then
+    PIN_FAIL=1; say "EK53361_PIN=badargs what=$_lbl file=$_f"
+    return 0
+  fi
   if [ -z "$_want" ]; then return 0; fi
   if [ ! -f "$_f" ]; then PIN_FAIL=1; say "EK53361_PIN=missing what=$_lbl file=$_f"; return 0; fi
   _got=$(sha256sum "$_f" 2>/dev/null | awk '{print $1}')
@@ -171,11 +178,11 @@ pin() {
   PIN_FAIL=1
   say "EK53361_PIN=mismatch what=$_lbl got=$_got want=$_want"
 }
-pin __ENGINE_SHA__ "$ENGINE" engine
-pin __SIG_SHA__ "$D/EK-53361-SIG" sig
-pin __KSUD_SHA__ "$D/ksud" ksud
+pin "__ENGINE_SHA__" "$ENGINE" engine
+pin "__SIG_SHA__" "$D/EK-53361-SIG" sig
+pin "__KSUD_SHA__" "$D/ksud" ksud
 # 9.676（m07797）：自打 ko 也要钉 —— 它是本轮唯一会被 finit_module 的字节。
-pin __KO_SHA__ "$D/kernelsu.ko" ko
+pin "__KO_SHA__" "$D/kernelsu.ko" ko
 if [ "$PIN_FAIL" -ne 0 ]; then
   FAIL_WHY=payload_tampered
   say "EK53361_PIN_ABORT=1（$D 里将被 exec 的字节与本轮下发的资产不一致，拒绝继续）"
