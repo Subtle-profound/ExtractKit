@@ -116,15 +116,16 @@ finish() {
 # ---- 9.678：管理器认领的取证与补救（参考套件 CVE-2026-53361-g142 的判据面） ----
 #   9.677 真机（20261218-210619）的事实：链成功、su 可用，但 EK53361_DYNREG=setuid_unsupported ——
 #   随包 ksud 3.3.2 没有 `dynamic set-uid` 子命令（对 cleanroom 二进制的字符串取证：无 set-uid、
-#   无 Crowning），而参考套件真正的判据是 dmesg 里那行 "Crowning manager: <pkg>(uid=<uid>)"，
-#   不是命令的返回值。v3.3.2 模块里与认领有关的打印只有三处：
-#     Crowning manager: %d\n
-#     packages.list detected: %d
+#   无 Crowning），而参考套件在注释里写的判据是 "Crowning manager: <pkg>(uid=<uid>)" —— 这颗 ko
+#   实际只打 "Crowning manager: uid=%d"（没有包名），所以 9.679 的判据改成按 uid 比，不是命令返回值。
+#   v3.3.2 模块里与认领有关的打印只有三处：
+#     KernelSU: Crowning manager: uid=%d
+#     KernelSU: packages.list detected: %d
 #     KernelSU: %s: open /data/system/packages.list failed: %ld
 #   do_track_throne() 用的是 finit_module 那个进程的 cred；53361 的 root child 只有
 #   SETUID/FSETID/FOWNER/SYS_MODULE（没有 CAP_DAC_OVERRIDE），读 0640 的 packages.list 得
 #   EACCES(-13) ⇒ 永不 crowning ⇒ su 能用、管理器 UI 一直「未安装」。
-#   下面这段只读 dmesg，不改任何状态；唯一会碰 packages.list 的是 3.7c，且无条件恢复原 mode。
+#   下面这段只读 dmesg，不改任何状态；唯一会碰 packages.list 的是 3.7 的借窗，且无条件恢复原 mode。
 MGR_DMSG="$D/dmesg.mgr.log"
 MGR_STATE=unprobed
 MGR_UID_SEEN=""
@@ -167,23 +168,16 @@ mgr_dump_dmesg() {
   return 0
 }
 
-# 一次 su 往返里等 crowning 出现；打印 EK53361_CROWN_HIT=1|0，拿不到 su 就打空串。
-mgr_crown_poll() {
-  _m=$1
-  for _su in /data/adb/ksu/bin/su /system/bin/su; do
-    [ -x "$_su" ] || continue
-    _o=$(/system/bin/timeout 40 "$_su" -c "
-      i=0
-      while [ \$i -lt 10 ]; do
-        if dmesg 2>/dev/null | grep -Fq \"Crowning manager: $_m(uid=\"; then echo EK53361_CROWN_HIT=1; exit 0; fi
-        i=\$((i+1)); sleep 0.6
-      done
-      echo EK53361_CROWN_HIT=0
-    " 2>/dev/null)
-    case "$_o" in *EK53361_CROWN_HIT=*) printf '%s' "$_o"; return 0 ;; esac
-  done
-  printf ''
-  return 0
+# 数 dmesg 里的 crowning 行（9.679）。v3.3.2 的 ko 只打 "KernelSU: Crowning manager: uid=%d"，
+#   没有包名，所以判据只能落在 uid 上：给了 uid 就只数这一颗，没给就数所有 crowning 行。
+mgr_crown_count() {
+  _want=$1
+  mgr_dump_dmesg
+  if [ -n "$_want" ] && [ "$_want" != "0" ]; then
+    grep -F "Crowning manager:" "$MGR_DMSG" 2>/dev/null | grep -Fc "uid=$_want"
+  else
+    grep -Fc "Crowning manager:" "$MGR_DMSG" 2>/dev/null
+  fi
 }
 
 mgr_write_state() {
@@ -215,13 +209,18 @@ mgr_probe() {
     case "$MGR_PROBE_SRC" in
       none|nofile) MGR_STATE=no_dmesg ;;
       *)
-        _c=$(grep -F "Crowning manager: $MGR(uid=" "$MGR_DMSG" 2>/dev/null | tail -n 1)
+        _c=$(grep -F "Crowning manager:" "$MGR_DMSG" 2>/dev/null | tail -n 1)
+        _cu=$(printf '%s' "$_c" | awk -F'uid=' 'NF>1{print $2+0}')
         _d=$(grep -F "open /data/system/packages.list failed" "$MGR_DMSG" 2>/dev/null | tail -n 1)
         _p=$(grep -F "packages.list detected" "$MGR_DMSG" 2>/dev/null | tail -n 1)
         if [ -n "$_c" ]; then
-          MGR_STATE=crowned
-          MGR_UID_SEEN=$(printf '%s' "$_c" | sed -n 's/.*Crowning manager: .*(uid=\([0-9][0-9]*\)).*/\1/p')
           MGR_KMSG=$_c
+          MGR_UID_SEEN=$_cu
+          case "$MGR_APPID" in
+            ''|*[!0-9]*) MGR_STATE=crowned ;;
+            0) MGR_STATE=crowned ;;
+            *) [ "$_cu" = "$MGR_APPID" ] && MGR_STATE=crowned || MGR_STATE=crowned_other_uid ;;
+          esac
         elif [ -n "$_d" ]; then
           MGR_STATE=denied13; MGR_KMSG=$_d
         elif [ -n "$_p" ]; then
@@ -5686,162 +5685,153 @@ say "EK53361_LATELOAD=$LATELOAD"
 #   late-load 只保证「管理器自己的 ksud 跑过 userspace 段」，它改成没改 ksu_manager_appid
 #   只能在 dmesg 里看。这里不改任何状态，失败也只是证据。
 mgr_probe
-# ---- 3.7) 管理器注册的用户态补刀（9.66x）：best-effort 证据，不是门禁 ----
-#   与 CVE-2026-53361-g142 套件 cve53361-post.sh 的 3.6/4.5 同构：真正的认领在 3.6 由管理器
-#   自己的 ksud late-load --package-name 完成（它自己去读 packages.list）。这里只额外跑一次
-#   ksud dynamic set-uid，让带 Crowning 逻辑的内核在同一个 permissive 窗口里打
-#   "Crowning manager: <pkg>(uid=<uid>)"。
-#   在已经被 late-load 认领过的设备上这条命令照样返回 E0005，所以：
-#     · rc 非 0 只是证据（setuid_rc_nonzero），不改 STATUS、不影响 su/root；
-#     · 唯一的成功证据是 dmesg 里那行计数增长（rc=0 本身可能是空转）；
-#     · 本段绝不 chmod / 替换 /data/system/packages.list：借窗只在 3.7c，且只对 denied13 做一次、无条件恢复。
+# ---- 3.7) 管理器 crowning：照参考套件 cve53361-post.sh 的 4.5 重写（9.679）----
+#   参考套件（cve53361-post.sh:399-465）是整份脚本里唯一「让内核把管理器认下来」的补刀，注释
+#   明写 never gate the chain。它的四步在这里原样保留，只换掉与本机不通的器件：
+#     ① uid：su 里 `cmd package list packages -U <pkg>`（3.5 已取过 MGR_APPID，优先用现成的）
+#     ② packages.list 的 stat / chmod **全部走 su**。post 子进程的 cred 是 finit_module 调用者
+#        的快照（SETUID/FSETID/FOWNER/SYS_MODULE，没有 DAC_OVERRIDE），裸 chmod 0644 在 9.678
+#        真机上就是 window_failed reason=chmod_denied mode=640。
+#     ③ 触发重扫：参考用 `ksud dynamic set-uid`（SET_DYNAMIC_MANAGERS 强制 rescan）。随包 ksud
+#        3.3.2 没有这个子命令（真机 rc=2 usage），所以那次调用只留作取证，真正的触发换成
+#        「exec 一次管理器 + 窗口里再列一遍包」，让内核 kretprobe 走 track_throne。
+#     ④ 判据只看 dmesg 的 crowning 行，且必须按这颗 ko 的真实格式 `uid=%d` 匹配：参考套件写的
+#        `<pkg>(uid=<uid>)` 在这颗 ko（与参考 hb-manager.ko 同一字节）上永远匹配不到。
+#   任何出口都恢复原 mode（mgr_pl_restore 幂等，EXIT/INT/TERM/HUP trap 兜底）。失败只是证据。
 DYNREG=not_applicable
 DYN_EVIDENCE=none
 DYN_UID=""
 DYN_SETUID_RC=""
-case "$MGR" in
-  ''|*[!A-Za-z0-9._]*)
-    DYNREG=skipped
-    say "EK53361_DYNREG_SKIP_REASON=bad_pkg pkg=${MGR:-none}"
-    ;;
-  *)
-    if [ "$SETUP_OK" != "1" ]; then
-      DYNREG=skipped
-      say "EK53361_DYNREG_SKIP_REASON=setup_not_ok"
-    elif [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" != "0" ]; then
-      DYNREG=skipped
-      say "EK53361_DYNREG_SKIP_REASON=not_permissive_window"
-    elif [ ! -x "$KSUD" ]; then
-      DYNREG=skipped
-      say "EK53361_DYNREG_SKIP_REASON=no_ksud"
-    else
-      # 一次往返里取 uid + 发 set-uid；旧版是「探 su → 取 uid → dynamic --help → set-uid」四段
-      DYN_SU=""
-      DYN_OUT=""
-      for SU in /data/adb/ksu/bin/su /system/bin/su; do
-        [ -x "$SU" ] || continue
-        DYN_OUT=$(/system/bin/timeout 30 "$SU" -c "
-          U=\$(/system/bin/cmd package list packages -U "$MGR" 2>/dev/null | grep -F "package:$MGR " | sed -n 's/.*uid:\([0-9][0-9]*\).*/\1/p' | sort -u | head -n 1)
-          echo EK53361_DYN_UID=\$U
-          [ -n \"\$U\" ] || exit 0
-          export LD_LIBRARY_PATH="$LDP"
-          "$KSUD" dynamic set-uid \$U
-          echo EK53361_DYNSETUID_RC=\$?
-        " 2>&1)
-        case "$DYN_OUT" in
-          *"EK53361_DYN_UID="*) DYN_SU=$SU; break ;;
-        esac
-      done
-      DYN_UID=$(printf '%s\n' "$DYN_OUT" | sed -n 's/^EK53361_DYN_UID=\([0-9][0-9]*\)$/\1/p' | head -n 1)
-      DYN_SETUID_RC=$(printf '%s\n' "$DYN_OUT" | sed -n 's/^EK53361_DYNSETUID_RC=\(-\{0,1\}[0-9]\{1,\}\)$/\1/p' | head -n 1)
-      if [ -z "$DYN_SU" ]; then
-        DYNREG=skipped
-        say "EK53361_DYNREG_SKIP_REASON=no_su"
-      elif [ -z "$DYN_UID" ]; then
-        DYNREG=skipped
-        say "EK53361_DYNREG_SKIP_REASON=uid_unavailable"
-      elif [ "$DYN_SETUID_RC" != "0" ]; then
-        DYNREG=setuid_rc_nonzero
-        DYN_EVIDENCE=setuid_rc_nonzero
-        # 9.72x：KowSU 等 3.3.x 的 ksud 没有 `dynamic set-uid` 子命令，rc=2 且只打 usage。
-        #   要和「子命令存在、被内核拒绝」分开记，否则日志会把「没有这个子命令」读成「注册被拒」。
-        case "$DYN_OUT" in
-          *Usage:*|*"unexpected argument"*|*"unrecognized subcommand"*)
-            DYNREG=setuid_unsupported
-            DYN_EVIDENCE=setuid_unsupported
-            say "EK53361_DYNREG_NOTE=ksud_has_no_dynamic_setuid rc=$DYN_SETUID_RC"
-            ;;
-        esac
-        printf '%s\n' "$DYN_OUT" | tail -n 5 | sed 's/^/[dynsetuid] /' >> "$L" 2>/dev/null
-      else
-        DYNREG=setuid_accepted
-        DYN_BEFORE=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d ' \t')
-        case "$DYN_BEFORE" in ''|*[!0-9]*) DYN_BEFORE=0 ;; esac
-        DYN_AFTER=$DYN_BEFORE
-        DYN_I=0
-        while [ "$DYN_I" -lt 6 ]; do
-          DYN_AFTER=$(/system/bin/timeout 10 "$DYN_SU" -c '/system/bin/dmesg' 2>/dev/null | grep -cF "Crowning manager: $MGR(uid=$DYN_UID)" | tr -d ' \t')
-          case "$DYN_AFTER" in ''|*[!0-9]*) DYN_AFTER=0 ;; esac
-          if [ "$DYN_AFTER" -gt "$DYN_BEFORE" ]; then DYN_EVIDENCE=dmesg_new_line; DYNREG=registered; break; fi
-          DYN_I=$((DYN_I+1))
-          [ "$DYN_I" -lt 6 ] && sleep 0.4
-        done
-        if [ "$DYNREG" = "registered" ]; then
-          say "EK53361_DYNREG_CROWNED=1 pkg=$MGR uid=$DYN_UID"
-          /system/bin/am force-stop "$MGR" >/dev/null 2>&1
-        fi
-        say "EK53361_DYNREG_EVIDENCE=$DYN_EVIDENCE dmesg_before=$DYN_BEFORE dmesg_after=$DYN_AFTER"
-      fi
-    fi
-    ;;
-esac
-say "EK53361_DYNREG=$DYNREG pkg=${MGR:-none} uid=${DYN_UID:-none}"
-# ---- 3.7c) packages.list 借窗补救（9.678）：只在「内核明确报了 EACCES(-13)」时做一次 ----
-#   参考套件 3.5/4.5 的做法是让自己拿 su 之后 dynamic set-uid 触发 rescan；而 3.3.2 没有这个
-#   子命令，所以这里只借同一件事：把 packages.list 临时弄成 world-readable，让已经在跑的
-#   throne tracker 下一次读它时能成功，然后立刻恢复原 mode（幂等函数 + EXIT trap 兜底）。
-#   全程 best-effort：不改 STATUS、不影响 su/root，失败也只是证据。
 MGR_RETRY=not_needed
-# MGR 会被拼进 su -c 的双引号脚本（mgr_crown_poll 的 grep 串），先按 3.7 同一口径挡掉怪字符，
-# 否则一个带引号的包名就能把整段 trigger 脚本改写掉。
+MGR_PLF=""
+MGR_PLM=""
+MGR_UID=""
+MGR_SU=""
 case "$MGR" in
   ''|*[!A-Za-z0-9._]*) MGR_PKGBAD=1 ;;
   *) MGR_PKGBAD=0 ;;
 esac
-if [ "$MGR_STATE" = "crowned" ]; then
-  MGR_RETRY=not_needed
-elif [ "$MGR_STATE" != "denied13" ]; then
-  MGR_RETRY=skipped
-  say "EK53361_MGR_RETRY=skipped reason=state_$MGR_STATE"
-elif [ "$MGR_PKGBAD" = 1 ]; then
-  MGR_RETRY=skipped
+if [ "$MGR_PKGBAD" = 1 ]; then
+  DYNREG=skipped; MGR_RETRY=skipped
+  say "EK53361_DYNREG_SKIP_REASON=bad_pkg pkg=${MGR:-none}"
   say "EK53361_MGR_RETRY=skipped reason=bad_pkg"
-elif [ "$DYNREG" = "registered" ]; then
-  MGR_RETRY=skipped
-  say "EK53361_MGR_RETRY=skipped reason=dynreg_registered"
 elif [ "$SETUP_OK" != "1" ]; then
-  MGR_RETRY=skipped
+  DYNREG=skipped; MGR_RETRY=skipped
+  say "EK53361_DYNREG_SKIP_REASON=setup_not_ok"
   say "EK53361_MGR_RETRY=skipped reason=setup_not_ok"
-elif [ ! -f /data/system/packages.list ]; then
-  MGR_RETRY=skipped
-  say "EK53361_MGR_RETRY=skipped reason=no_packages_list"
 elif [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" != "0" ]; then
-  MGR_RETRY=skipped
+  DYNREG=skipped; MGR_RETRY=skipped
+  say "EK53361_DYNREG_SKIP_REASON=not_permissive_window"
   say "EK53361_MGR_RETRY=skipped reason=not_permissive_window"
 else
+  # ① su 通道 + uid（参考套件先找 SU_PATH，再用它取 uid）
+  for SU in /data/adb/ksu/bin/su /system/bin/su; do
+    [ -x "$SU" ] || continue
+    [ -n "$MGR_SU" ] || MGR_SU=$SU
+    _u=$(/system/bin/timeout 30 "$SU" -c "/system/bin/cmd package list packages -U $MGR" 2>/dev/null | grep -F "package:$MGR " | awk -F'uid:' 'NF>1{print $2+0}' | head -n 1)
+    case "$_u" in
+      ''|*[!0-9]*) : ;;
+      *) [ "$_u" -gt 0 ] && MGR_UID=$_u ;;
+    esac
+    [ -n "$MGR_UID" ] && break
+  done
+  case "$MGR_APPID" in ''|*[!0-9]*) MGR_APPID=0 ;; esac
+  if [ -z "$MGR_UID" ] && [ "$MGR_APPID" -gt 0 ]; then MGR_UID=$MGR_APPID; fi
+  DYN_UID=$MGR_UID
+  say "EK53361_DYN_UID=${MGR_UID:-none} via=${MGR_SU:-none} appid=${MGR_APPID:-0}"
+  # ③ 参考套件的 rescan 触发命令：存在就跑、rc 只作证据（3.3.x 上它本身常回 E0005）
+  if [ ! -x "$KSUD" ]; then
+    DYNREG=skipped
+    say "EK53361_DYNREG_SKIP_REASON=no_ksud"
+  elif [ -z "$MGR_SU" ] || [ -z "$MGR_UID" ]; then
+    DYNREG=skipped
+    say "EK53361_DYNREG_SKIP_REASON=no_su_or_uid"
+  else
+    /system/bin/timeout 30 "$MGR_SU" -c "export LD_LIBRARY_PATH='$LDP'; $KSUD dynamic set-uid $MGR_UID" > "$D/dynsetuid.out" 2>&1
+    DYN_SETUID_RC=$?
+    tail -n 3 "$D/dynsetuid.out" 2>/dev/null | sed 's/^/[dynsetuid] /' >> "$L" 2>/dev/null
+    if [ "$DYN_SETUID_RC" = 0 ]; then
+      DYNREG=setuid_accepted; DYN_EVIDENCE=setuid_rc0
+    else
+      DYNREG=setuid_rc_nonzero; DYN_EVIDENCE=setuid_rc_nonzero
+      if grep -qE 'Usage:|unexpected argument|unrecognized subcommand' "$D/dynsetuid.out" 2>/dev/null; then
+        DYNREG=setuid_unsupported; DYN_EVIDENCE=setuid_unsupported
+        say "EK53361_DYNREG_NOTE=ksud_has_no_dynamic_setuid rc=$DYN_SETUID_RC"
+      fi
+    fi
+    say "EK53361_DYNSETUID_RC=$DYN_SETUID_RC"
+  fi
+  # ②④ crowning 窗口（参考套件 4.5）：只做一次，无论成败都恢复
   PLF=/data/system/packages.list
-  _pm=$(stat -c '%a' "$PLF" 2>/dev/null)
-  _ol=${_pm#"${_pm%?}"}
-  case "$_pm" in
-    ''|*[!0-7]*) MGR_RETRY=skipped; say "EK53361_MGR_RETRY=skipped reason=mode_unknown mode=${_pm:-none}" ;;
-    *)
-      case "$_ol" in
-        4|5|6|7) MGR_RETRY=skipped; say "EK53361_MGR_RETRY=skipped reason=mode_already_world_readable mode=$_pm" ;;
-        *)
-          chmod 0644 "$PLF" 2>/dev/null
-          if [ "$(stat -c '%a' "$PLF" 2>/dev/null)" != "644" ]; then
-            MGR_RETRY=window_failed
-            say "EK53361_MGR_RETRY=window_failed reason=chmod_denied mode=$_pm"
+  _cnt1=0
+  if [ -z "$MGR_SU" ]; then
+    MGR_RETRY=skipped
+    say "EK53361_MGR_RETRY=skipped reason=no_su"
+  elif [ ! -f "$PLF" ]; then
+    MGR_RETRY=skipped
+    say "EK53361_MGR_RETRY=skipped reason=no_packages_list"
+  elif [ -z "$MGR_UID" ]; then
+    MGR_RETRY=skipped
+    say "EK53361_MGR_RETRY=skipped reason=uid_unavailable"
+  elif [ "$MGR_STATE" = "crowned" ]; then
+    MGR_RETRY=not_needed
+    say "EK53361_MGR_RETRY=not_needed reason=already_crowned uid=$MGR_UID"
+  else
+    _pm=$(/system/bin/timeout 15 "$MGR_SU" -c "stat -c %a $PLF" 2>/dev/null | awk 'NF{print $1}' | tail -n 1)
+    case "$_pm" in ''|*[!0-7]*) _pm=$(stat -c '%a' "$PLF" 2>/dev/null) ;; esac
+    case "$_pm" in ''|*[!0-7]*) _pm=640 ;; esac
+    _ol=${_pm#"${_pm%?}"}
+    case "$_ol" in
+      4|5|6|7)
+        MGR_RETRY=skipped
+        say "EK53361_MGR_RETRY=skipped reason=mode_already_world_readable mode=$_pm"
+        ;;
+      *)
+        # chmod 只要可能动过字节，就先登记原 mode：后面任何出口（含 trap）都按它恢复
+        MGR_PLF="$PLF"; MGR_PLM="$_pm"
+        /system/bin/timeout 15 "$MGR_SU" -c "chmod 0644 $PLF" >/dev/null 2>&1
+        _now=$(/system/bin/timeout 15 "$MGR_SU" -c "stat -c %a $PLF" 2>/dev/null | awk 'NF{print $1}' | tail -n 1)
+        case "$_now" in ''|*[!0-7]*) _now=$(stat -c '%a' "$PLF" 2>/dev/null) ;; esac
+        if [ "$_now" != "644" ]; then
+          MGR_RETRY=window_failed
+          say "EK53361_MGR_RETRY=window_failed reason=chmod_denied mode=$_pm now=${_now:-unknown} via=$MGR_SU"
+          mgr_pl_restore
+        else
+          MGR_RETRY=window_open
+          say "EK53361_MGR_PL_WINDOW=open file=$PLF was=$_pm now=644 via=$MGR_SU uid=$MGR_UID (restore guaranteed)"
+          launch_mgr >/dev/null 2>&1
+          /system/bin/timeout 20 "$MGR_SU" -c "/system/bin/cmd package list packages -U $MGR" >/dev/null 2>&1
+          _cnt0=$(mgr_crown_count "$MGR_UID")
+          case "$_cnt0" in ''|*[!0-9]*) _cnt0=0 ;; esac
+          _hit=0; _i=0
+          while [ "$_i" -lt 10 ]; do
+            sleep 0.5
+            _i=$((_i+1))
+            _cnt1=$(mgr_crown_count "$MGR_UID")
+            case "$_cnt1" in ''|*[!0-9]*) _cnt1=0 ;; esac
+            if [ "$_cnt1" -gt "$_cnt0" ]; then _hit=1; break; fi
+          done
+          say "EK53361_CROWN_HIT=$_hit round=$_i before=$_cnt0 after=$_cnt1"
+          if [ "$_hit" = 1 ]; then
+            MGR_RETRY=window_crowned
+            DYNREG=registered; DYN_EVIDENCE=crowning_dmesg
           else
-            MGR_PLF="$PLF"; MGR_PLM="$_pm"
-            MGR_RETRY=window_open
-            say "EK53361_MGR_PL_WINDOW=open file=$PLF was=$_pm now=644 (restore guaranteed)"
-            # 触发点只有「让管理器再被 exec 一次」：throne tracker 在读 packages.list 时才判。
-            launch_mgr >/dev/null 2>&1
-            _hit=$(mgr_crown_poll "$MGR")
-            case "$_hit" in
-              *EK53361_CROWN_HIT=1*) MGR_RETRY=window_crowned ;;
-              *EK53361_CROWN_HIT=0*) MGR_RETRY=window_no_effect ;;
-              *) MGR_RETRY=window_unverified ;;
-            esac
-            say "EK53361_MGR_RETRY=$MGR_RETRY what=packages_list_window"
-            mgr_pl_restore
+            MGR_RETRY=window_no_effect
           fi
-          ;;
-      esac
-      ;;
-  esac
+          say "EK53361_MGR_RETRY=$MGR_RETRY what=packages_list_window"
+          mgr_pl_restore
+          if [ "$_hit" = 1 ]; then
+            say "EK53361_DYNREG_CROWNED=1 pkg=$MGR uid=$MGR_UID"
+            /system/bin/timeout 15 "$MGR_SU" -c "/system/bin/am force-stop $MGR" >/dev/null 2>&1
+          fi
+        fi
+        ;;
+    esac
+  fi
 fi
+say "EK53361_DYNREG=$DYNREG pkg=${MGR:-none} uid=${MGR_UID:-none} setuid_rc=${DYN_SETUID_RC:-none}"
+say "EK53361_MGR_RETRY_FINAL=$MGR_RETRY evidence=$DYN_EVIDENCE"
+
 # ---- 3.7d) 复测：补救之后用最终 dmesg 重算一次（chain.sh 只认最后一条 MGR_STATE） ----
 mgr_probe
 

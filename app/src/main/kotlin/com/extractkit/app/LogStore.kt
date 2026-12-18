@@ -13,7 +13,6 @@ import java.util.Locale
 class LogStore(private val ctx: Context) {
 
     private val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
-    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
 
     private val dir: File by lazy {
         val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
@@ -40,7 +39,7 @@ class LogStore(private val ctx: Context) {
     @Synchronized
     fun append(line: String) {
         runCatching {
-            file.appendText("[${timeFmt.format(Date())}] $line\n")
+            file.appendText("$line\n")
         }
     }
 
@@ -50,8 +49,9 @@ class LogStore(private val ctx: Context) {
     fun name(): String = file.name
 
     /**
-     * 9.674（m07384）：整份读某个历史文件。导日志要的是「落盘全量」—— 带时间戳、
-     * 未被屏幕过滤器裁掉的每一行；以前导出走的是内存环（已过滤），所以只有 30 行。
+     * 9.674（m07384）：整份读某个历史文件。导日志要的是「落盘全量」—— 未被屏幕过滤器裁掉的
+     * 每一行；9.679（m08438）起落盘行不再带 [HH:mm:ss.SSS] 前缀（文件名仍带时间戳）。
+     * 以前导出走的是内存环（已过滤），所以只有 30 行。
      */
     fun readAll(f: File): String = runCatching { f.readText() }.getOrDefault("")
 

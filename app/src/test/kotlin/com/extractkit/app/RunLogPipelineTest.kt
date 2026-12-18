@@ -159,7 +159,8 @@ class RunLogPipelineTest {
 
     @Test
     fun exportSharesTheFullDiskLogNotTheFilteredRing() {
-        // 9.674（m07384 第 1 条）：导出要给落盘全量（带时间戳、未被过滤的每一行）。
+        // 9.674（m07384 第 1 条）：导出要给落盘全量（未被过滤的每一行）。
+        // 9.679（m08438）：落盘行不再带 [HH:mm:ss.SSS] 前缀，文件名仍然带时间戳。
         val ui = main("GlassSheets.kt")
         assertTrue(ui.contains("store.readAll(store.file)"))
         assertTrue(ui.contains("val live = memory.isNotEmpty()"))
@@ -167,6 +168,8 @@ class RunLogPipelineTest {
         val disk = main("LogStore.kt")
         assertTrue(disk.contains("fun readAll(f: File): String"))
         assertTrue(disk.contains("fun name(): String = file.name"))
+        assertFalse(disk.contains("timeFmt"))
+        assertFalse(disk.contains("SimpleDateFormat(\"HH:"))
     }
 
     @Test
