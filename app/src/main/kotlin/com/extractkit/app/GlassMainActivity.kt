@@ -430,13 +430,12 @@ class GlassMainActivity : ComponentActivity() {
             val toastPx = with(toastDensity) { 16.dp.toPx() }
             val toastShape = remember(toastPx) { RoundedRectShape(toastPx) }
             val toastOffset = with(toastDensity) { 18.dp.roundToPx() }
-            // 9.647：toast 淡入 240ms，缩放由轻弹簧托起，位移走完整的 18dp ease-out；
-            // 退场走同向 ease-out（不加速坠落），减弱动态时仅短淡入淡出。
+            // 9.672：进场不淡入 —— 半透明玻璃在浅色页面上按 alpha 叠色，会先发白再变深；
+            // 改成整层 alpha 恒为 1，只走缩放 + 上浮，颜色全程一致。退场仍淡出（走掉了就无所谓）。
             val toastEnter = if (reducedMotion) {
-                androidx.compose.animation.fadeIn(animationSpec = tween(160, easing = GlassMotion.EASE_OUT))
+                androidx.compose.animation.EnterTransition.None
             } else {
-                androidx.compose.animation.fadeIn(animationSpec = tween(GlassMotion.TOAST_ENTER_MS, easing = GlassMotion.EASE_OUT)) +
-                    androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = GlassMotion.toastIn()) +
+                androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = GlassMotion.toastIn()) +
                     androidx.compose.animation.slideInVertically(
                         initialOffsetY = { toastOffset },
                         animationSpec = tween<androidx.compose.ui.unit.IntOffset>(GlassMotion.TOAST_ENTER_MS, easing = GlassMotion.EASE_OUT),
@@ -452,11 +451,7 @@ class GlassMainActivity : ComponentActivity() {
                         animationSpec = tween<androidx.compose.ui.unit.IntOffset>(GlassMotion.TOAST_EXIT_MS, easing = GlassMotion.EASE_OUT),
                     )
             }
-            // 9.650：toast 宿主下沿停在悬浮标签栏顶边；阴影用紧凑参数，进出场图层把完整投影包进透明留白。
-            // 表面底部到栏顶的视觉间隙 = 2r + offsetY = 28dp（原为 12dp，且旧图层把向下投影硬切）。
-            val toastShadowRadius = 12.dp
-            val toastShadowOffsetY = 4.dp
-            val toastShadowClearance = toastShadowRadius * 2 + toastShadowOffsetY
+            // 9.650 → 9.672：toast 去投影，只要和悬浮标签栏留 10dp 间隙，不再为投影预留透明留白。
             val toastBottomPad = tabBarBottomPadding() + TAB_BAR_HEIGHT_DP.dp
             Box(
                 Modifier.fillMaxSize().padding(bottom = toastBottomPad).clipToBounds(),
@@ -468,27 +463,20 @@ class GlassMainActivity : ComponentActivity() {
                     exit = toastExit,
                 ) {
                     val pal = paletteFor(EkTheme.mixCoarse)
-                    // 进出场期间只跳过实时 blur/saturate；阴影固定在 toast 表面内随外层淡入、缩放、位移。
-                    val toastAnimating = transition.currentState != transition.targetState
+                    // 9.672：全程用实时采样（不再在「无玻璃 / 有玻璃」之间跳色），也不带投影。
                     Box(
-                        Modifier.padding(toastShadowClearance),
+                        Modifier.padding(bottom = 10.dp).glassSheet(
+                            pageBackdrop, toastShape, EkTheme.dark, static = false,
+                            castShadow = false,
+                        ).padding(horizontal = 18.dp, vertical = 12.dp),
                     ) {
-                        Box(
-                            Modifier.glassSheet(
-                                pageBackdrop, toastShape, EkTheme.dark, static = toastAnimating,
-                                shadowRadius = toastShadowRadius,
-                                shadowOffsetY = toastShadowOffsetY,
-                                shadowAlpha = 0.26f,
-                            ).padding(horizontal = 18.dp, vertical = 12.dp),
-                        ) {
-                            Text(
-                                heldToast.value,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = pal.ink,
-                                maxLines = 2,
-                            )
-                        }
+                        Text(
+                            heldToast.value,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = pal.ink,
+                            maxLines = 2,
+                        )
                     }
                 }
             }
@@ -2062,7 +2050,8 @@ internal class TopRoundedShape(private val radiusPx: Float) : com.kyant.shapes.R
     }
 }
 
-/** 底部面板 / toast（网页 #toast）：background:var(--glass2) + backdrop-filter:blur(18px) saturate(1.6) + box-shadow:0 12px 30px rgba(0,0,0,.28) + 1px 描边 + inset 顶光。 */
+/** 底部面板 / toast（网页 #toast）：background:var(--glass2) + backdrop-filter:blur(18px) saturate(1.6) + 1px 描边 + inset 顶光。
+ * castShadow=false 时不挂投影（9.672：toast 去阴影，不再为投影留白）。 */
 @Composable
 internal fun Modifier.glassSheet(
     backdrop: com.kyant.backdrop.Backdrop,
@@ -2072,21 +2061,29 @@ internal fun Modifier.glassSheet(
     shadowRadius: androidx.compose.ui.unit.Dp = 30.dp,
     shadowOffsetY: androidx.compose.ui.unit.Dp = 12.dp,
     shadowAlpha: Float = 0.28f,
+    castShadow: Boolean = true,
 ): Modifier = run {
-    // 面板与 toast 的阴影始终带着走；static 只负责在进场变换期停掉实时采样。
+    // 面板阴影始终带着走；static 只负责在进场变换期停掉实时采样。
     return@run this.drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
-            // 进场期跳过实时采样；阴影随 static 以 alpha 220ms 淡出/淡入。
             if (!static) {
                 colorControls(saturation = 1.6f)
                 blur(18.dp.toPx())
             }
         },
         highlight = null,
-        shadow = {
-            Shadow(radius = shadowRadius, offset = DpOffset(0.dp, shadowOffsetY), color = Color.Black.copy(alpha = shadowAlpha))
+        shadow = if (!castShadow) {
+            null
+        } else {
+            {
+                Shadow(
+                    radius = shadowRadius,
+                    offset = DpOffset(0.dp, shadowOffsetY),
+                    color = Color.Black.copy(alpha = shadowAlpha),
+                )
+            }
         },
         innerShadow = null,
         onDrawSurface = { drawRect(paletteFor(EkTheme.mixCoarse).glassSoft) },

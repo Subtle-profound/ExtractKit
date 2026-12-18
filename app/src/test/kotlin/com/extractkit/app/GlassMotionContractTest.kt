@@ -234,7 +234,10 @@ class GlassMotionContractTest {
         assertTrue(flat.contains("alpha = if (EkTheme.dark) 0.9f else 0.7f"))
         assertTrue(sheet.contains("color = Color.Black.copy(alpha = shadowAlpha)"))
         assertTrue("sheets keep their original shadow defaults", sheet.contains("shadowAlpha: Float = 0.28f"))
-        assertTrue(main.contains("static = toastAnimating"))
+        assertFalse("toast must not blink from flat paint to live glass as its enter finishes", main.contains("static = toastAnimating"))
+        assertTrue("toast samples live glass from the first frame to the last", main.contains("pageBackdrop, toastShape, EkTheme.dark, static = false,"))
+        assertTrue("toast is the only surface that opts out of the projection", main.contains("castShadow = false,"))
+        assertTrue(sheet.contains("castShadow: Boolean = true,"))
         val tabs = source("src/main/kotlin/com/extractkit/app/KitTabs.kt")
         // 9.650：找包形变和下载胶囊入场全程保留实时采样，不再按进度临时抽掉 blur/lens。
         assertTrue(tabs.contains(".then(Modifier.glass(backdrop, shape))"))

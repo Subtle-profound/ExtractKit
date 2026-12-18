@@ -88,20 +88,23 @@ class FindSurfaceMorphTest {
         assertFalse("capsule must not swap to flat paint as cap approaches one", dl.contains("static = cap < 0.99f"))
     }
 
-    @Test fun toastShadowFitsInsideAnimatedFootprintAboveBar() {
+    @Test fun toastSitsDirectlyOnTheBarWithoutProjection() {
         val main = source("src/main/kotlin/com/extractkit/app/GlassMainActivity.kt")
         val tabs = source("src/main/kotlin/com/extractkit/app/KitTabs.kt")
         assertTrue(main.contains("import androidx.compose.ui.draw.clipToBounds"))
         assertTrue(main.contains("val toastBottomPad = tabBarBottomPadding() + TAB_BAR_HEIGHT_DP.dp"))
-        assertTrue(main.contains("val toastShadowClearance = toastShadowRadius * 2 + toastShadowOffsetY"))
-        assertTrue("animated bounds include room for the projection", main.contains("Modifier.padding(toastShadowClearance),"))
-        assertTrue("the surface keeps a visible gap above the bar", main.contains("视觉间隙 = 2r + offsetY = 28dp"))
-        val toast = main.substringAfter("val toastShadowRadius = 12.dp").substringBefore("// ── 首次启动免责声明")
-        assertTrue(toast.contains("shadowRadius = toastShadowRadius"))
-        assertTrue(toast.contains("shadowOffsetY = toastShadowOffsetY"))
-        assertTrue(toast.contains("shadowAlpha = 0.26f"))
+        // 9.672：toast 去投影 —— 不再有投影半径/偏移/留白三件套，也不再为它预留透明边。
+        assertFalse("toast keeps no shadow constants", main.contains("toastShadow"))
+        assertFalse("toast reserves no shadow clearance", main.contains("Modifier.padding(toastShadowClearance),"))
+        assertTrue("host sits the surface 10dp above the bar", main.contains("Modifier.padding(bottom = 10.dp).glassSheet("))
         assertTrue(main.contains("Modifier.fillMaxSize().padding(bottom = toastBottomPad).clipToBounds()"))
         assertFalse("fixed 96dp host let shadow spill over the bar", main.contains(".padding(bottom = 96.dp)"))
+        val toast = main.substringAfter("// 9.672：全程用实时采样").substringBefore("// ── 首次启动免责声明")
+        assertTrue("toast asks glassSheet for no projection", toast.contains("castShadow = false,"))
+        assertTrue("toast keeps live sampling for its whole lifetime", toast.contains("static = false,"))
+        val sheet = main.substringAfter("internal fun Modifier.glassSheet(").substringBefore("/** 背景层")
+        assertTrue("every other sheet keeps its projection by default", sheet.contains("castShadow: Boolean = true,"))
+        assertTrue(sheet.contains("shadow = if (!castShadow) {"))
         assertTrue(tabs.contains("internal const val TAB_BAR_HEIGHT_DP = 64"))
         assertTrue(tabs.contains("internal fun tabBarBottomPadding(): Dp"))
         val helper = compact(tabs.substringAfter("internal fun tabBarBottomPadding(): Dp").substringBefore("@Composable"))
