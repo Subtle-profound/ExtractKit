@@ -397,6 +397,9 @@ object Shell {
      * 模块是 payload 装的，管理器 appid 却是 payload 自己认的包名，所以 MapleSu/XEC 都显示未安装。
      * 候选按参考实现可能落地的位置排序，命中一个就缓存；命中判据只有 `id -u` == 0。
      */
+    /** 否结果缓存时长：足够挡住一轮里的重复探测，又不至于把晚出现的 su 永久判死。 */
+    private const val ROOT_NEG_TTL_MS = 20_000L
+
     private val ROOT_CANDIDATES = listOf(
         "/data/local/tmp/su -c",
         "su -c",
@@ -405,7 +408,8 @@ object Shell {
     )
 
     @Volatile private var rootPrefix: String? = null
-    @Volatile private var rootProbed = false
+    /** 上次探测（无论成败）的时刻；0 表示从未探测。 */
+    @Volatile private var rootProbedAt = 0L
 
     /** 用 root 通道执行一条 shell 命令；没有通道返回 (255, "no root channel")。 */
     /**
@@ -416,9 +420,14 @@ object Shell {
         if (!force) {
             val cached = rootPrefix
             if (cached != null) return cached
-            if (rootProbed) return null
+            // 9.7xx: 「没找到」不再永久缓存。以前 rootProbed 一旦置真就恒返回 null，
+            // 于是「开跑前 su 还没授权 / payload 刚装好 su 还没出现」会让本次进程内
+            // execRoot 永远拿 255，后续判据、清理、ksu_stage 全走不可用分支。
+            // 现在负结果只保活 NEG_TTL_MS，过点重新探；命中路径仍然永久缓存。
+            val at = rootProbedAt
+            if (at != 0L && System.currentTimeMillis() - at < ROOT_NEG_TTL_MS) return null
         }
-        rootProbed = true
+        rootProbedAt = System.currentTimeMillis()
         rootPrefix = null
         for (cand in ROOT_CANDIDATES) {
             val r = exec(cand + " " + shQuote("id -u 2>&1"))

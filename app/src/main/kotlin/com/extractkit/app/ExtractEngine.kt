@@ -481,6 +481,7 @@ class ExtractEngine(
             )
         }
         log("[guard] boot_id=${bootId.take(8).ifEmpty { "?" }} lastOk=${lastOkBoot?.take(8) ?: "none"}")
+        if (bootIdRaw.isNotEmpty()) clearStaleEvidence("chain")
 
         // 9.199：late-load 脚本由 App 下发，不再依赖 payload 内嵌的那份。
         // 原因：6.6 钉回 9.192 字节（= 9.104 二进制）后，内嵌脚本是旧的
@@ -604,6 +605,7 @@ class ExtractEngine(
         onStageUpdate("env probe")
         val env = probe()
         log("[env] ${env.kernel} / ${env.match.level} / SELinux=${env.selinux}")
+        clearStaleEvidence("single")
         // 9.293：shell 通道废掉时必须报 SHELL_UNAVAILABLE，绝不能滑到 NO_TRACEFS ——
         // 后者会让人以为内核不给 tracefs，从而去改标定/payload，方向完全错了。
         if (env.shellError != null) {
@@ -861,6 +863,20 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
     // ---------------------------------------------------------------- late-load / deploy helpers
 
 
+    /**
+     * 9.7xx（G14-02）：每轮开跑前清掉上一轮留下的证据文件。
+     *
+     * root_uid / mgr_registered 由 payload 与 ksu_stage.sh 在 0777 工作目录里以 0666 写出，
+     * 全树只有「成功且开安全模式」才会删（RunModel.cleanupTmpAfterRoot）。留下上一轮的
+     * root_uid=0，会被本轮 verify 读成「本轮已有 root」，也会让 mgr_registered 显示上一轮
+     * 的管理器注册结果。清掉的成本是一条 exec；不清的代价是跨轮假阳性。
+     */
+    private fun clearStaleEvidence(where: String) {
+        val r = Shell.exec("rm -f " + ROOT_UID_FILE + " " + WORK_DIR + "/mgr_registered 2>/dev/null; echo CLEANED")
+        if (r.second.contains("CLEANED")) log("\u00b7 stale evidence cleared (" + where + ")")
+        else log("! stale evidence NOT cleared (" + where + "): " + ShellFailure.summary(r.second, 120))
+    }
+
     private fun isRooted(verify: List<String>): Boolean =
         verify.firstOrNull { it.startsWith("su \u2192") }?.contains("uid=0") == true
 
@@ -887,18 +903,25 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         val mgrRaw = parts.getOrNull(1).orEmpty().trim()
         val idRaw = parts.getOrNull(2).orEmpty().trim()
         val enfRaw = parts.getOrNull(3).orEmpty().trim()
+        // 9.7xx（本轮审查 G2-02 / G14-02）：root_uid 是 payload 在 0777 工作目录里写的 0666 文件，
+        // 任何同域进程都能预先写一个 "0" 进去，所以它只能进日志，**不再参与 rooted 判定**。
+        // 以前那种 "rootSu!=255 && root_uid==0 -> uid=0 (payload root-cmd, one-shot)" 等于
+        // 把「谁都能写的文件」当作 root 证据，可以在完全没提权时把本轮报成 rooted。
+        // 现在判 root 只有一条路：真的执行一次 id 并看到 uid=0。
         val su = when {
             rootSu.first == 0 && rootSu.second.contains("uid=0") -> rootSu.second.trim()
-            rootSu.first != 255 && oneShotRaw == "0" -> "uid=0 (payload root-cmd, one-shot)"
             rootSu.first == 255 -> ""
             else -> Shell.exec("su -c id 2>&1").second.trim()
         }
+        val claim = if (oneShotRaw.isNotEmpty()) {
+            " [payload claim root_uid=" + oneShotRaw.take(16) + ", not evidence]"
+        } else ""
         val mgr = mgrRaw.ifEmpty { "(unregistered)" }
         val ks = mods.split(" ").filter { it.isNotBlank() }.take(3).joinToString(" ").ifEmpty { "(none)" }
         val suId = shortId(su).replace("\n", " ")
         return listOf(
             "id \u2192 " + shortId(idRaw).replace("\n", " "),
-            "su \u2192 " + suId,
+            "su \u2192 " + suId + claim,
             "manager \u2192 " + mgr,
             koAlias() + " -> " + ks,
             "getenforce \u2192 " + enfRaw,
