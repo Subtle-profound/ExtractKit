@@ -42,3 +42,23 @@ NDK=/path/to/android-ndk ./tools/build-payload.sh
 3. 先用「只读自检」验证 `[check] READY`，再跑「泄漏」确认能拿到 cred 地址
 
 需要的常量清单和取值方法见仓库根目录 `README.md` 第 6 节。
+
+## `src/ksu_stage.h` 是生成物
+
+uid0 payload 会把 stage 脚本内嵌一份，作为 `ksu_stage.sh` 推不上去时的兜底
+（`src/ek-core-uid0.c` 里 `write(fd, KSU_STAGE_SCRIPT, ...)`）。这份 C 字符串由
+`app/src/main/assets/stage/ksu_stage.sh` 生成，**不要手改**：
+
+```bash
+python tools/gen-ksu-stage.py          # 重新生成 src/ksu_stage.h
+python tools/gen-ksu-stage.py --check  # 与资产不一致就 exit 1（build-payload.sh 会先跑这个）
+```
+
+## 随包字节与源码不同代（已知事实）
+
+`app/src/main/assets/payload/ek98260` 是**上游 9.211 那代**编出来的 496,336 B，
+本仓库源码是后来继续改的（多了 parking / `[check]` 判据等）。用 NDK r30 按
+`tools/build-payload.sh` 的参数重编得到的是**同功能、不同字节**的新产物（重编后
+必须先过「只读自检」`[check] READY`、再跑 leak，再决定是否替换随包字节并同步
+`PayloadCatalog.kt` 的 `sha256` 与两份 `SHA256SUMS.txt`）。历史上这份源码一度
+编不过（多余的一个 `}` + 缺 `ksu_stage.h`），现已修好：`-fsyntax-only` 0 error。

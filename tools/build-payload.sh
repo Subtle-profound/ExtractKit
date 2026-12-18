@@ -33,6 +33,18 @@ if [[ ! -x "$CLANG" && ! -x "$CLANG.cmd" ]]; then
   exit 1
 fi
 
+# payload/src/ksu_stage.h 是生成物（来自 app/src/main/assets/stage/ksu_stage.sh）。
+# 生成物过期就先停下——否则编出来的 payload 内嵌的是旧脚本，和 App 推给设备的那份不一致。
+PY_BIN=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys" >/dev/null 2>&1; then PY_BIN="$cand"; break; fi
+done
+if [ -n "$PY_BIN" ]; then
+  "$PY_BIN" "$ROOT/tools/gen-ksu-stage.py" --check || exit 1
+else
+  echo "[build] 跳过 gen-ksu-stage --check（本机没有 python）" >&2
+fi
+
 mkdir -p "$(dirname "$OUT")"
 
 echo "[build] $SRC -> $OUT"

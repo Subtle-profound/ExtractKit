@@ -2711,7 +2711,6 @@ int main(int argc, char **argv)
 				return 3;
 			}
 		}
-	}
 
 	/* 必须在 "wait" 分支之前：子进程 execve 回来时走的就是那条路，
 	   解析晚了 g_mgr_pkg 会停在默认的 com.sukisu.ultra。 */
