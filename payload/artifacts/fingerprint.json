@@ -29,7 +29,6 @@
       ],
       "forbidden": []
     },
-
     {
       "path": "payload/ek98260",
       "size": 496336,
@@ -102,19 +101,6 @@
         "sig_enforce"
       ],
       "forbidden": []
-    },
-    {
-      "path": "payload/ek-calib",
-      "size": 424848,
-      "sha256": "1dc7f286bbde3059d7805b7e94785467998777d42ce7675b1166013f977b62a7",
-      "origin": "payload/src/ek-calib.c 更早一代（日志前缀 [calib]）",
-      "reproducible": "partial",
-      "required": [
-        "[calib]"
-      ],
-      "forbidden": [
-        "EXKEXT01"
-      ]
     }
   ]
 }

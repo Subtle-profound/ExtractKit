@@ -44,19 +44,13 @@ object RunEnv {
         name: String,
         args: String,
         pkg: String?,
-        slideHex: String? = null,
-        pfnBaseHex: String? = null,
         stageScript: String? = null,
     ): String {
         val tail = if (args.isBlank()) "" else " $args"
-        val slide = if (slideHex.isNullOrBlank()) "" else "EXTRACTKIT_SLIDE=$slideHex "
-        // 9.188：6.1 支的 pfnbase（linear-map base）由 EK-CALIB 标定器给出，
-        // payload 侧 brm_main 读 PC98260_PFNBASE，静态符号就不再需要自己标定。
-        val pfn = if (pfnBaseHex.isNullOrBlank()) "" else "PC98260_PFNBASE=$pfnBaseHex "
         // 9.199：late-load 脚本改由 App 下发（assets/stage/ksu_stage.sh）。payload 内嵌的
         // 那份只在没有 EXTRACTKIT_STAGE 时才用，所以哪怕某支 payload 是旧字节
         // （6.6 钉回 9.192 = 9.104 二进制），实际跑的也一定是最新脚本。
         val stage = if (stageScript.isNullOrBlank()) "" else "EXTRACTKIT_STAGE=$stageScript "
-        return "cd $workDir && $slide$pfn$stage${prefix(pkg)}./$name$tail"
+        return "cd $workDir && $stage${prefix(pkg)}./$name$tail"
     }
 }

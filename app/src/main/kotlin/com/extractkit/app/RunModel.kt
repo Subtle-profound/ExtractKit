@@ -161,15 +161,13 @@ internal suspend fun awaitKsudModuleLoaded(waitMs: Long, intervalMs: Long = 150L
     observeKsudModule(waitMs, intervalMs) == ModuleObservation.LOADED
 
 internal fun backendOf(
-    prefCalib: Boolean,
     wacom: Boolean = false,
     wacomMode: String = "tracefs",
     ek: Boolean = false,
     ek99235: Boolean = false,
 ): String =
     when {
-        // 与 selectedChain() 的路由顺序保持一致：CALIB > 53361 > 99235 > 99491(wacom) > 默认。
-        prefCalib -> "自有标定 · 内核标定链"
+        // 与 selectedChain() 的路由顺序保持一致：53361 > 99235 > 99491(wacom) > 默认。
         ek -> "CVE-2026-53361 · 内核提权链"
         ek99235 -> "CVE-2026-99235 · tracefs hist UAF"
         wacom -> "CVE-2026-99491 · tracefs 分支"
@@ -242,7 +240,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         stage = phase?.let { it.label + " · " + text } ?: text
     }
 
-    /** 段只往前走，不回退：CALIB 链在 ② 里再调一次 engine.run，引擎开头的 ① 不应把标签拽回去。 */
+    /** 段只往前走，不回退：引擎在 ② 里先跑预热再跑主链，标签不能被拽回 ①。 */
     private fun markPhase(p: RunPhase) {
         val cur = phase
         if (cur != null && p.ordinal < cur.ordinal) return
@@ -290,7 +288,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             cleanupTmpAfterRoot()
             if (!managerPkg.isNullOrBlank()) openManager = managerPkg
             // 9.668: 所有链路共用同一成功判据，也在同一处落盘 boot 级成功记录；
-            // 之前只有通用链 / EK-CALIB 写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
+            // 之前只有通用链写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
             val app = getApplication<Application>()
             val bootId = ExtractEngine.localBootId()
             if (bootId.isNotEmpty()) {
@@ -604,11 +602,10 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    /** 路由顺序与 backendOf() 的标签顺序一致：CALIB > 53361 > 99235 > 99491(wacom) > 默认 uid0。 */
+    /** 路由顺序与 backendOf() 的标签顺序一致：53361 > 99235 > 99491(wacom) > 默认 uid0。 */
     private fun selectedChain(app: Application): ChainKind {
         val b = app.getSharedPreferences("backend", Context.MODE_PRIVATE)
         return when {
-            b.getBoolean("useCALIB", false) -> ChainKind.CALIB
             b.getBoolean("useEk53361", false) -> ChainKind.EK53361
             b.getBoolean("useEk99235", false) -> ChainKind.EK99235
             b.getBoolean("useEk99491tracefs", false) -> ChainKind.EK99491
@@ -646,7 +643,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             when (plan.kind) {
-                ChainKind.CALIB -> runCalib(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK53361 -> runEk53361(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK99235 -> runEk99235(managerPkg.orEmpty(), plan.kernel)
                 // 99491 的放行与字节选择在引擎里（它按 useEk99491tracefs 走 wacom 分支）。
@@ -706,7 +702,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         log("· manager: " + managerPkg)
         log("· kernel: " + kernel)
         // 9.540: 开箱即用 —— 99235 直接走 53361 引擎 kaslrleak 运行时算 slide，
-        // 不依赖 ek-calib / device.cfg 预标定（未标定的内核那条路会白跑一趟）。
+        // 不依赖 device.cfg 预标定（未标定的内核那条路会白跑一趟）。
         val outcome = withContext(Dispatchers.IO) {
             Ek99235.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
         }
@@ -730,76 +726,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
     }
 
-    private suspend fun runCalib(managerPkg: String, kernel: String) {
-        val app = getApplication<Application>()
-        log("==== start: 本机标定 → CVE-2026-98260 注入 ====")
-        log("· manager: " + managerPkg)
-        log("· kernel: " + kernel)
-
-        // 同一次开机只能安全跑一次（UAF 是一次性资源；注入成功后还会留下驻留进程 + 僵尸）。
-        // EK-CORE 分支由 ExtractEngine 判；EK-CALIB 走自己的前置流程，必须自己判一次。
-        val bootId = withContext(Dispatchers.IO) {
-            runCatching { Shell.exec("cat /proc/sys/kernel/random/boot_id 2>/dev/null").second.trim() }
-                .getOrDefault("")
-        }
-        val prefs = app.getSharedPreferences("run", Context.MODE_PRIVATE)
-        val lastOk = prefs.getString("last_ok_boot", null)
-        if (bootId.isNotEmpty() && bootId == lastOk) {
-            log("[guard] already succeeded this boot (boot_id=" + bootId.take(8) + "); refuse repeat run")
-            lastFail = "本次开机已跑过"
-            log("! 失败原因：本次开机已经成功过一次；同一颗内核一次开机只跑一次，重启后再试")
-            return
-        }
-        log("[guard] boot_id=" + bootId.take(8).ifEmpty { "?" } + " lastOk=" + (lastOk?.take(8) ?: "none"))
-
-        // 9.7xx: tracefs 放行度探测 + 事件自检原先无条件跑在关键路径上（3–4 次往返、
-        // 一次 push 脚本），结果只进日志、不决定成败。现在挪到标定失败的兜底分支：
-        // 标定成功时它们纯属噪声，失败时才是解释「为什么退到 call_site 注入」的证据。
-        markPhase(RunPhase.EXEC)
-        stage = "标定（自有）"
-        val own = withContext(Dispatchers.IO) { EkCalib.calibrateOwn(app, ::log) }
-        val slideHex: String?
-        if (own == null) {
-            slideHex = null
-            val allowed = EkCalib.tracefsAllowed(app)
-            stage = "事件自检"
-            val preflightOk = EkCalib.preflight(app, ::log)
-            log("· tracefs check: " + (if (allowed) "ok" else "restricted (calibration uses perf)"))
-            log("· preflight: " + (if (preflightOk) "tracefs events available" else "tracefs events denied (calibration falls back to perf)"))
-            log("! calibration gave no slide: fall back to CVE-2026-98260 base (call_site); inject anyway")
-        } else {
-            slideHex = own.first
-            val pageHex = own.second.ifBlank { "0xffffff7f80000000" }
-            log("✓ calibrate: slide=" + slideHex + " page_offset=" + pageHex)
-        }
-
-        stage = "注入（CVE-2026-98260 判据）"
-        val outcome = withContext(Dispatchers.IO) {
-            engine.run(
-                Modes.byId("chain_uid0"),
-                allowUnmatched = true,
-                onStageUpdate = ::log,
-                managerPkg = managerPkg,
-                safeMode = false,
-                slideHex = slideHex,
-                pfnBaseHex = own?.second?.ifBlank { null },
-                // 本轮已在本方法内跑过 calibrateOwn：不要再让 ExtractEngine 在
-                // needsExternalCal 分支里重跑一遍（+7 次往返）。
-                skipExternalCal = true,
-                onPhase = ::markPhase,
-            )
-        }
-        log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
-        if (outcome.detail.isNotBlank()) log(outcome.detail)
-        // Only the live module counts. Neither the flow report nor a second su probe is a verdict.
-        // settleOnModule 已经统一把 last_ok_boot / last_ok_manager 落盘，这里只补一条日志。
-        if (settleOnModule(managerPkg, outcome)) {
-            log("✓ /proc/modules 已有 ksud；open manager")
-            if (bootId.isNotEmpty()) {
-                log("[guard] recorded success for this boot (boot_id=" + bootId.take(8) + ")")
-            }
-        }
-    }
     private fun probeSuDirectly(): Boolean = parseSuUid(
         runCatching {
             val p = ProcessBuilder("/system/bin/sh", "-c", "su -c id 2>/dev/null || /system/bin/su -c id 2>/dev/null")

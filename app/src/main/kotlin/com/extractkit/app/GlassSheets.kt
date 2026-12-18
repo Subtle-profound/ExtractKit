@@ -163,7 +163,6 @@ private fun SheetAction(label: String, color: Color, enabled: Boolean = true, on
 internal fun BackendSheet(onClose: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("backend", Context.MODE_PRIVATE) }
-    var useCALIB by remember { mutableStateOf(prefs.getBoolean("useCALIB", false)) }
     var useEk99491tracefs by remember { mutableStateOf(prefs.getBoolean("useEk99491tracefs", false)) }
     var useEk53361 by remember { mutableStateOf(prefs.getBoolean("useEk53361", false)) }
     var useEk99235 by remember { mutableStateOf(prefs.getBoolean("useEk99235", false)) }
@@ -172,19 +171,16 @@ internal fun BackendSheet(onClose: () -> Unit) {
     // 9.328：默认那条 98260 posix timer 链保留。9.527（m21649）：99491 只保留 tracefs 一支，
     // real_cred / no-tracefs 两支已整支删除（面板、标签、执行参数三处同步）。
     fun pick(
-        cCALIB: Boolean,
         wacom: Boolean = false,
         mode: String = "tracefs",
         ek: Boolean = false,
         ek99235: Boolean = false,
     ) {
-        useCALIB = cCALIB
         useEk99491tracefs = wacom
         wacomMode = mode
         useEk53361 = ek
         useEk99235 = ek99235
         prefs.edit()
-            .putBoolean("useCALIB", cCALIB)
             .putBoolean("useEk99491tracefs", wacom)
             .putString("wacomMode", mode)
             .putBoolean("useEk53361", ek)
@@ -196,37 +192,30 @@ internal fun BackendSheet(onClose: () -> Unit) {
     }
 
     Sheet("执行链路", onClose) {
-        val plain = !useCALIB && !useEk99491tracefs && !useEk53361 && !useEk99235
+        val plain = !useEk99491tracefs && !useEk53361 && !useEk99235
         RowItem(
             "CVE-2026-98260 · posix timer UAF", "自带 payload",
-            if (plain) SheetOk else SheetSub, { pick(false) },
-            null,
-        )
-        RowItem(
-            "自有标定 · 内核标定链",
-            "本机 boot 镜像抽 kallsyms + slide → 98260 注入（CVE-2026-98260 判据）",
-            if (useCALIB) SheetOk else SheetSub,
-            { pick(true) },
+            if (plain) SheetOk else SheetSub, { pick() },
             null,
         )
         RowItem(
             "CVE-2026-53361 · 内核提权链",
             "环境闸门 → 泄漏 cred → 写权限 → uid0 → 装模块",
             if (useEk53361) SheetOk else SheetSub,
-            { pick(false, ek = true) },
+            { pick(ek = true) },
             null,
         )
         RowItem(
             "CVE-2026-99491 · tracefs 分支", "tracepoint 泄 cred · 需 tracefs 可用",
             if (useEk99491tracefs) SheetOk else SheetSub,
-            { pick(false, wacom = true, mode = "tracefs") },
+            { pick(wacom = true, mode = "tracefs") },
             null,
         )
         RowItem(
             "CVE-2026-99235 · tracefs hist UAF",
             "hist field_var UAF · selinux+cred 五写 · 需 tracefs 可用",
             if (useEk99235) SheetOk else SheetSub,
-            { pick(false, ek99235 = true) },
+            { pick(ek99235 = true) },
             null,
         )
     }
@@ -648,7 +637,6 @@ private fun saveQrToGallery(ctx: android.content.Context) {
 
 @Composable
 internal fun KernelSheet(
-    cCALIB: Boolean,
     wacom: Boolean = false,
     ek: Boolean = false,
     ek99235: Boolean = false,
@@ -656,13 +644,10 @@ internal fun KernelSheet(
 ) {
     val ctx = LocalContext.current
     val cur = remember { System.getProperty("os.version").orEmpty() }
-    val builtin = remember { ConfigGen.PROFILES.map { it.release to it.name } }
-    val local = remember { ProfileStore.loadAll(ctx).map { it.release to "本机 / 导入" } }
     val title = when {
         ek99235 -> "CVE-2026-99235 内置内核表"
         ek -> "CVE-2026-53361 内置内核表"
         wacom -> "CVE-2026-99491 内置内核表"
-        cCALIB -> "本机内核表"
         else -> "内置内核表"
     }
     Sheet(title, onClose) {
@@ -765,25 +750,6 @@ internal fun KernelSheet(
                     val ver = if (cut > 0) rel.substring(0, cut) else rel
                     val rest = if (cut > 0) rel.substring(cut + 1) else ""
                     RowItem(ver, rest, SheetSub, trailing = "需标定")
-                }
-            }
-            // EK-CALIB：要本机内核表（本机标定 / 内置 profile）
-            cCALIB -> {
-                builtin.forEach { (rel, name) ->
-                    val hit = ConfigGen.sameKernel(rel, cur)
-                    RowItem(
-                        name,
-                        ConfigGen.prettyRelease(rel),
-                        if (hit) SheetOk else SheetSub,
-                        trailing = if (hit) "★ 已内置" else "已内置",
-                    )
-                }
-                local.forEach { (rel, name) ->
-                    val hit = rel.take(24).let { cur.startsWith(it) }
-                    RowItem(name, ConfigGen.prettyRelease(rel), if (hit) SheetOk else SheetSub, trailing = "本机")
-                }
-                if (builtin.isEmpty() && local.isEmpty()) {
-                    RowItem("没有可用内核表", "先去「标定」导入本机固件包", SheetSub)
                 }
             }
             // EK-CORE：内置内核逐条列出（9.517 修 m20050：列表没跟着标题换）

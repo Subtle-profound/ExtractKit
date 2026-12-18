@@ -25,13 +25,12 @@ python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 v
 | `payload/fam/ek98260-6.12-adaptive` | 127,408 | 1e1ada1cd855… | 同上 + `EXKEXT01` cfg 扩展 | 部分 |
 | `payload/ek99235/ek99235` | 395,096 | 9e23e02842b9… | `_dl99235` 更晚修订（9.54x/9.64x 世代） | **否** |
 | `payload/ek99491tracefs/ek99491tracefs-6.6` | 131,776 | 862425225847… | `_upstream-live` 99491 **revision C**（第三方 KSU 段无源码） | 部分 |
-| `payload/ek-calib` | 424,848 | 1dc7f286bbde… | `payload/src/ek-calib.c` 的**更早一代**（日志前缀 `[calib]`，无 `EXKEXT01`） | 部分：能编、字节不等 |
 
 ### 为什么大部分「不可重建」
 
 1. **上游源码不在盘上。** 53361 两个引擎都需 `bindko.rs` / `mgrreg.rs` / `extractko.rs`，三份本地快照全缺；
    99235 随包二进制来自一个比手上源码树更晚、未公开的修订（源码树编出来连 `cmd` 模式都不存在）。
-2. **不同代。** `payload/src/ek-core-uid0.c` 是 9.213 代，随包 `ek98260` 是 9.211 代；`ek-calib.c` 与随包 `ek-calib`
+2. **不同代。** `payload/src/ek-core-uid0.c` 是 9.213 代，随包 `ek98260` 是 9.211 代；`ek-calib.c` 与（9.670 起已随标定链一起删掉的）`ek-calib`
    的日志前缀都不一样。重编得到的是**另一代行为**，不能直接替换。
 3. **工具链不同。** 98260 6.12 是 clang 21.0.0（r563880c）编的 ET_DYN；本机 NDK r30 是 r574158c。
    本机无 rustc（`stable-x86_64-pc-windows-msvc` 缺 `rustc.exe`），53361/99235 的 Rust 引擎无法重编

@@ -110,40 +110,28 @@ class RunModelTest {
     fun backendLabelFollowsPref() {
         // 9.323: the chain list shows the vulnerability number plus its principle, so the
         // backend label carries the CVE id instead of the internal chain id.
-        assertEquals("自有标定 · 内核标定链", backendOf(prefCalib = true))
-        assertEquals("CVE-2026-98260 · posix timer UAF", backendOf(prefCalib = false))
+        assertEquals("CVE-2026-98260 · posix timer UAF", backendOf())
         // 9.527（m21649）：99491 只保留 tracefs 一支，标签不再随 prefs 分叉；
         // 旧装机残留的 "real_cred"/"no-tracefs" 也必须落到同一个标签。
-        assertEquals("CVE-2026-99491 · tracefs 分支", backendOf(prefCalib = false, wacom = true))
+        assertEquals("CVE-2026-99491 · tracefs 分支", backendOf(wacom = true))
         assertEquals("CVE-2026-99491 · tracefs 分支",
-            backendOf(prefCalib = false, wacom = true, wacomMode = "tracefs"))
+            backendOf(wacom = true, wacomMode = "tracefs"))
         assertEquals("CVE-2026-99491 · tracefs 分支",
-            backendOf(prefCalib = false, wacom = true, wacomMode = "real_cred"))
+            backendOf(wacom = true, wacomMode = "real_cred"))
         assertEquals("CVE-2026-99491 · tracefs 分支",
-            backendOf(prefCalib = false, wacom = true, wacomMode = "no-tracefs"))
-    }
-
-    @Test
-    fun calibLabelWinsWhenSeveralChainsAreOn() {
-        // 98937 GhostLock 那一支已删：prefCalib 只表示「本机标定 → 98260 注入」这条链。
-        assertEquals(
-            "自有标定 · 内核标定链",
-            backendOf(prefCalib = true, wacom = true, ek = true, ek99235 = true),
-        )
-        // 与 selectedChain() 的优先级一致：CALIB 压过 53361 / 99235 / 99491。
-        assertEquals("CVE-2026-53361 · 内核提权链", backendOf(prefCalib = false, ek = true, ek99235 = true))
+            backendOf(wacom = true, wacomMode = "no-tracefs"))
     }
 
     @Test
     fun backendLabelHasDedicated99235Arm() {
         // 9.535: 99235 是独立第 4 条链路，标签必须与另外三条区分。
         assertEquals("CVE-2026-99235 · tracefs hist UAF",
-            backendOf(prefCalib = false, ek99235 = true))
+            backendOf(ek99235 = true))
         assertEquals("CVE-2026-99235 · tracefs hist UAF",
-            backendOf(prefCalib = false, wacom = true, ek99235 = true))
+            backendOf(wacom = true, ek99235 = true))
         // 53361 仍然压过 99235。
         assertEquals("CVE-2026-53361 · 内核提权链",
-            backendOf(prefCalib = false, wacom = true, ek99235 = true, ek = true))
+            backendOf(wacom = true, ek99235 = true, ek = true))
     }
 
     @Test
@@ -190,11 +178,12 @@ class RunModelTest {
         // 三处 + 门口那一次（preflight 里判「模块已在，不需要管理器」）
         assertEquals(4, Regex("moduleObservation\\(").findAll(src).count())
         assertTrue(src.contains("if (moduleObservation() == ModuleObservation.LOADED)"))
-        // 一个定义 + 五个调用（四条链 + 门口那次「模块已在」早退）。98937 删除后少一个调用点。
-        assertEquals(6, Regex("settleOnModule\\(").findAll(src).count())
+        // 一个定义 + 四个调用（三条链 + 门口那次「模块已在」早退）。
+        // 98937、CALIB 两条链删除后各少一个调用点。
+        assertEquals(5, Regex("settleOnModule\\(").findAll(src).count())
         // 每条链把自己的 Outcome 交给同一个裁决点：失败原因以链路自身为准。
-        assertEquals(5, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
-        assertEquals(4, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
+        assertEquals(4, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
+        assertEquals(3, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
         assertTrue(src.contains("failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)"))
         assertTrue(src.contains("managerNotRegisteredText()"))
         assertTrue(src.contains("moduleUnknownText()"))
@@ -221,12 +210,13 @@ class RunModelTest {
     fun startRoutingOrderMatchesBackendLabelPriority() {
         val src = java.io.File("src/main/kotlin/com/extractkit/app/RunModel.kt").readText()
         val sel = src.substringAfter("private fun selectedChain(").substringBefore("private suspend fun beginRun")
-        val iCalib = sel.indexOf("ChainKind.CALIB")
         val i53361 = sel.indexOf("ChainKind.EK53361")
         val i99235 = sel.indexOf("ChainKind.EK99235")
         val i99491 = sel.indexOf("ChainKind.EK99491")
-        // CALIB > 53361 > 99235 > 99491 > 默认 uid0，与 backendOf() 的标签序一致。
-        assertTrue(iCalib >= 0 && i53361 > iCalib && i99235 > i53361 && i99491 > i99235)
+        // 53361 > 99235 > 99491 > 默认 uid0，与 backendOf() 的标签序一致；
+        // 标定链（ChainKind.CALIB）已整条删除，路由里不许再有它的分支。
+        assertFalse(sel.contains("ChainKind.CALIB"))
+        assertTrue(i53361 >= 0 && i99235 > i53361 && i99491 > i99235)
         // 门口（用户 m01283 第 1/7 条）：Shizuku 三态 → 可跑判据 → 才 beginRun。
         val pre = src.substringAfter("private suspend fun preflight(").substringBefore("private fun selectedChain(")
         assertTrue(pre.indexOf("ShellState.ABSENT") >= 0)
@@ -244,8 +234,8 @@ class RunModelTest {
         assertTrue(start.contains("if (plan == null)"))
         // 门口不过：只留 notice，不建 run#N、不开日志文件、不动 busy 之外的运行态。
         assertTrue(start.indexOf("return@launch") < start.indexOf("beginRun(app, plan, managerPkg)"))
-        assertEquals("自有标定 · 内核标定链", backendOf(prefCalib = true, ek = true, ek99235 = true))
-        assertEquals("CVE-2026-53361 · 内核提权链", backendOf(prefCalib = false, ek = true, ek99235 = true))
+        assertEquals("CVE-2026-53361 · 内核提权链", backendOf(ek = true, ek99235 = true))
+        assertFalse(src.contains("runCalib("))
     }
     @Test
     fun onlyLoadedCertifiesSuccessAndUnreadableEvidenceIsNotSilentlySuccessful() {

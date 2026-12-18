@@ -70,8 +70,6 @@ class RunEnvTest {
             "ek-core-uid0-6.6",
             "",
             "dev.maplesu.manager",
-            null,
-            null,
             "/data/local/tmp/extract-kit/ksu_stage.sh",
         )
         assertEquals(

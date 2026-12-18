@@ -26,8 +26,6 @@ enum class RunPhase(val label: String) {
 internal enum class ChainKind {
     /** 通用链：ek98260 族字节，判据是 device.cfg 有没有（内置表命中或已标定）。 */
     UID0,
-    /** 标定链本身：不依赖任何表，它就是产出表的那一步。 */
-    CALIB,
     EK53361,
     EK99235,
     /** ek99491 tracefs：内置表 / 标定名单 / 本机标定三源任一命中。 */
@@ -42,7 +40,6 @@ internal object ChainGate {
     fun block(ctx: Context, kind: ChainKind, kernel: String): GateBlock? {
         val rel = kernel.ifBlank { "未知内核" }
         return when (kind) {
-            ChainKind.CALIB -> null
             // 两件事算「有字节」：① 有 cfgl（内置 profile / 本机标定 / 导入的 device.cfg）；
             // ② 这颗 release 精确命中族内编死常量的随包字节（6.12 三条白名单），后者不读 cfg。
             // 6.6 族不走 ② —— 它要 payload 自己解析 device.cfg，没 cfg 在引擎里必然 NO_CFG。

@@ -148,12 +148,6 @@ object Payloads {
         return UID0
     }
 
-    val CALIB = Payload(
-        "calib",
-        "payload/ek-calib",
-        "1dc7f286bbde3059d7805b7e94785467998777d42ce7675b1166013f977b62a7",
-        "只读标定 census（9.213 字节）",
-    )
 
 }
 

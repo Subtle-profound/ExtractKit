@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.669 (versionCode 858) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.669.apk` |
+| 当前版本 | 9.670 (versionCode 859) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.670.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -139,7 +139,7 @@ extract-kit/
 │   │   ├── Ek53361.kt / Ek99235.kt / EkCalib.kt / KallsymsFinder.kt / BootImage.kt   # 链与解析
 │   │   ├── CalibrationModel.kt / ConfigGen.kt / EkProfileForge.kt / EkSymsStore.kt   # 标定
 │   │   └── Manager*.kt / Verdict.kt / *Table.kt / PayloadCatalog.kt                # 自检/判定/清单
-│   ├── assets/payload/        # ek-core-uid0 / ek-calib / ek53361 / ek99235 / ek99491tracefs / fam / SHA256SUMS
+│   ├── assets/payload/        # ek-core-uid0 / ek53361 / ek99235 / ek99491tracefs / fam / SHA256SUMS
 │   ├── assets/symlib/         # 全内核 kallsyms（各链共用）+ linux_kernel_index.tsv
 │   ├── assets/stage/          # ksu_stage.sh（唯一源，payload/src/ksu_stage.h 由它生成）
 │   ├── res/drawable-nodpi/    # ic_ek_background.png / ic_ek_foreground.png（图标）

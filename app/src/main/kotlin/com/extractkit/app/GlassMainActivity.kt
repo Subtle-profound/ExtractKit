@@ -176,17 +176,16 @@ class GlassMainActivity : ComponentActivity() {
                     kotlinx.coroutines.delay(50L)
                 }
             }
-            var backendCALIB by remember { mutableStateOf(backendPrefs.getBoolean("useCALIB", false)) }
             var backendEk99491tracefs by remember { mutableStateOf(backendPrefs.getBoolean("useEk99491tracefs", false)) }
             var backendEk99235 by remember { mutableStateOf(backendPrefs.getBoolean("useEk99235", false)) }
     var backendEk by remember { mutableStateOf(backendPrefs.getBoolean("useEk53361", false)) }
             var backendEk99491tracefsMode by remember {
                 mutableStateOf(backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs")
             }
-            val adapt = remember(backendCALIB, backendEk99491tracefs, backendEk99235, backendEk, kernel) {
-                adaptLabel(kernel, backendCALIB, backendEk99491tracefs, backendEk, backendEk99235)
+            val adapt = remember(backendEk99491tracefs, backendEk99235, backendEk, kernel) {
+                adaptLabel(kernel, backendEk99491tracefs, backendEk, backendEk99235)
             }
-            val choice = remember(backendCALIB, model.rooted, sheet) {
+            val choice = remember(model.rooted, sheet) {
                 val ov = managerOverride()
                 // 手动选的应用可能不在已知 8 家里，名字从 PackageManager 取，别直接显示包名
                 val labels = if (ov != null && ov !in MANAGERS) {
@@ -271,7 +270,7 @@ class GlassMainActivity : ComponentActivity() {
                 manager = runChoice.summary,
                 managerLocked = false,
                 backendLabel =
-            backendOf(backendCALIB, backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235),
+            backendOf(backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235),
                 adaptLabel = adapt,
                 banner = model.banner,
                 busy = model.busy,
@@ -391,12 +390,10 @@ class GlassMainActivity : ComponentActivity() {
                 when (held) {
                     SheetKind.BACKEND -> BackendSheet(onClose = {
                         UiStore.closeSheet()
-                        backendCALIB = backendPrefs.getBoolean("useCALIB", false)
                         backendEk99491tracefs = backendPrefs.getBoolean("useEk99491tracefs", false)
                         backendEk99235 = backendPrefs.getBoolean("useEk99235", false)
             backendEk = backendPrefs.getBoolean("useEk53361", false)
                         backendEk99491tracefsMode = backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs"
-                        AppState.lastBackendCalib = backendCALIB
                     })
                     SheetKind.MANAGER -> ManagerSheet(
                         ek = backendEk,
@@ -405,7 +402,6 @@ class GlassMainActivity : ComponentActivity() {
                     SheetKind.LOG -> LogSheet(onClose = { UiStore.closeSheet() }, memory = model.logs)
                     SheetKind.SUPPORT -> SupportSheet(onClose = { UiStore.closeSheet() })
                     SheetKind.KERNEL -> KernelSheet(
-                        cCALIB = backendCALIB,
                         wacom = backendEk99491tracefs,
                         ek = backendEk,
                         ek99235 = backendEk99235,
@@ -509,7 +505,6 @@ class GlassMainActivity : ComponentActivity() {
     /** 四级文案：本机 cfg > 内置 profile > 已收录（未验证）> 未知 */
     private fun adaptLabel(
         kernel: String,
-        cCALIB: Boolean,
         wacom: Boolean = false,
         ek: Boolean = false,
         ek99235: Boolean = false,
@@ -554,16 +549,6 @@ class GlassMainActivity : ComponentActivity() {
                 return "已适配"
             }
             return "需标定"
-        }
-        if (cCALIB) {
-            val hasCfg = runCatching { ConfigGen.cfgBytesForCurrentKernel(this) != null }.getOrDefault(false)
-            if (hasCfg) return "已适配"
-            val hit = ConfigGen.PROFILES.firstOrNull { ConfigGen.sameKernel(it.release, kernel) }
-            return when {
-                hit == null -> "需标定"
-                (hit.symbols["do_timer_create"] ?: 0L) != 0L -> "已适配"
-                else -> "已适配"
-            }
         }
         val hasCfg = runCatching { ConfigGen.cfgBytesForCurrentKernel(this) != null }.getOrDefault(false)
         if (hasCfg) return "已适配"

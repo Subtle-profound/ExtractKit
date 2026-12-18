@@ -2688,7 +2688,7 @@ object ConfigGen {
             bootSha256 = "d8bc330a0c9cfc94eb480ec6b9b2e4da6148c9a2f30c907742387eaaef7c0499",
             provenance = "D:/fw135/boot.img（ANDROID! v4 头、kernel_size=17,791,162、raw Image 未压缩）静态反解；未真机标定",
         ),
-        // ---- 9.541：用户 boot 补齐 ek-calib 锚点表（4 颗，精确 kallsyms 7 符号 + 同族 offsets 近似）----
+        // ---- 9.541：用户 boot 补齐标定锚点表（4 颗，精确 kallsyms 7 符号 + 同族 offsets 近似）----
         Profile(
             name = "AAK-AN00 / 6.6.139-android15-8 (boot.img)",
             prefix = "6.6.139-android15-8-g160d27909d27",

@@ -455,10 +455,6 @@ class ExtractEngine(
         onStageUpdate: (String) -> Unit = onStage,
         managerPkg: String? = null,
         safeMode: Boolean = false,
-        slideHex: String? = null,
-        pfnBaseHex: String? = null,
-        /** 调用方（runCalib）已经自己跑过一轮标定；别再重复跑一遍。 */
-        skipExternalCal: Boolean = false,
         /** ① 推送文件 / ② 执行提权 两段由调用方上屏。 */
         onPhase: ((RunPhase) -> Unit)? = null,
     ): Outcome = withContext(Dispatchers.IO) {
@@ -469,7 +465,7 @@ class ExtractEngine(
             // 单步模式也要走 App 下发的 late-load 脚本（9.199）
             val singleStage = if (ManagerAudit.deploy(ctx)) ManagerAudit.SCRIPT else null
             return@withContext runSingle(
-                mode, allowUnmatched, onStageUpdate, managerPkg, safeMode, slideHex, pfnBaseHex,
+                mode, allowUnmatched, onStageUpdate, managerPkg, safeMode,
                 singleStage, onPhase,
             )
         }
@@ -508,42 +504,6 @@ class ExtractEngine(
             null
         }
 
-        // 9.185：真机上主链卡在 base 标定 —— trace 的 raw 读口被 SELinux 拒。
-        // EK-CALIB 标定器不依赖那条读口，先用它把 slide 标出来注入 payload。
-        var slide = slideHex
-        var pfnBase = pfnBaseHex
-        val famNow = ReleaseMatrix.familyOf(System.getProperty("os.version"))
-        // 6.1 支走 ma 那套「静态符号 + 外部 slide/base」，所以即使 slide 已有，
-        // 也要问 EK-CALIB 要一次 page_offset（它同时算 slide 和 linear-map base）。
-        // 9.272：EK-CALIB 标定器只在「用户真的选了 EK-CALIB 后端」或「6.1 支必须外部 slide」
-        // 时才跑。默认关掉的原因：6.6 支的 payload 自己会从 trace 算 linear-map base
-        // （真机日志 [base] candidates=46 votes=300），标定器跑一遍纯属多跑一个
-        // perf_event_open，既拖时间又在日志里塞一堆 EK-CALIB 的行，用户会以为选错了链路。
-        val backendPrefs = ctx.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE)
-        val wantsCalib = backendPrefs.getBoolean("useCALIB", false)
-        val wantsWacom = backendPrefs.getBoolean("useEk99491tracefs", false)
-        // EK-W1 链自己从 tracefs 泄漏 KASLR，不需要外部标定。
-        val needExternalCal = (wantsCalib || famNow == "6.1") && !wantsWacom && !skipExternalCal
-        if (needExternalCal && ConfigGen.cfgBytesForCurrentKernel(ctx) != null
-            && (slide.isNullOrBlank() || (famNow == "6.1" && pfnBase.isNullOrBlank()))
-        ) {
-            onStageUpdate("本机标定（boot 镜像）")
-            log("---- 本机标定：从 boot 镜像抽 kallsyms 与 slide（基址回落） ----")
-            val own = EkCalib.calibrateOwn(ctx) { log(it) }
-            if (own != null) {
-                slide = own.first
-                log("· external calibration: slide=$slide")
-                if (own.second.isNotBlank()) {
-                    pfnBase = own.second
-                    log("· external calibration: page_offset=$pfnBase")
-                }
-            } else {
-                log("· external calibration empty; payload derives base from trace")
-            }
-        } else if (!skipExternalCal) {
-            log("· external calibration skipped (EK-CALIB backend off; payload derives base itself)")
-        }
-
         val total = mode.steps.size
         var last: Outcome? = null
         for ((index, id) in mode.steps.withIndex()) {
@@ -553,7 +513,7 @@ class ExtractEngine(
             // 9.233：stageScript 必须传下去。runSingle 里 EK_KSU_MODE/EXTRACTKIT_STAGE
             // 都依赖它非空，漏传就退回纯 uid0（真机表现：uid=0 成功但管理器没加载）。
             val out = runSingle(
-                step, allowUnmatched, onStageUpdate, managerPkg, safeMode, slide, pfnBase, stageScript, onPhase,
+                step, allowUnmatched, onStageUpdate, managerPkg, safeMode, stageScript, onPhase,
             )
             last = out
             if (!out.ok) {
@@ -585,8 +545,6 @@ class ExtractEngine(
         onStageUpdate: (String) -> Unit = onStage,
         managerPkg: String? = null,
         safeMode: Boolean = false,
-        slideHex: String? = null,
-        pfnBaseHex: String? = null,
         stageScript: String? = null,
         onPhase: ((RunPhase) -> Unit)? = null,
     ): Outcome = withContext(Dispatchers.IO) {
@@ -732,7 +690,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             log("---- warm-up: ${pickedPayload.name} ${warmArgs.trim()} (arms tracefs events only) ----")
             val warm = stream(
                 cmd = RunEnv.command(
-                    WORK_DIR, pickedPayload.name, warmArgs, managerPkg, slideHex, pfnBaseHex, stageScript,
+                    WORK_DIR, pickedPayload.name, warmArgs, managerPkg, stageScript,
                 ),
                 markers = warmMarkers,
                 timeoutSec = 150,
@@ -755,7 +713,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         onPhase?.invoke(RunPhase.EXEC)
         val res = stream(
             cmd = RunEnv.command(
-                WORK_DIR, pickedPayload.name, mode.args, managerPkg, slideHex, pfnBaseHex, stageScript,
+                WORK_DIR, pickedPayload.name, mode.args, managerPkg, stageScript,
             ),
             markers = if (pickedPayload.name == "ek98260-6.6") listOf(Verdict.MARKER_CHILD_UID0) else mode.successMarkers,
             timeoutSec = mode.timeoutSec,
