@@ -409,9 +409,11 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                             cs.detail.forEach { log("   $it") }
                         }
                         ?: run {
+                            // 9.7xx（G5-01）：这条分支只负责提示与置失败态。真正的拦截在 evaluate()：
+                            // 下面 buildProfile() 会把 timer/cred/task 三个 0 带过去，evaluate 的非零门禁
+                            // 会把它判成「找不到调用点」并让 canSave=false —— 以前这里被 6.6 基线常量掩盖了。
                             showAdvanced = true
-                            log("! call site not derived; advanced fields expanded for manual entry")
-                            fail("漏洞已修复或不支持：找不到 kmem_cache_alloc 调用点")
+                            fail("漏洞已修复或不支持：找不到 kmem_cache_alloc 调用点（call site 反解失败，不出 profile）")
                         }
 
                     if (missing.isEmpty()) {
@@ -626,10 +628,14 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         ioLogs.forEach { log(it) }
         val btfTaskSize = btf?.sizeOf("task_struct")
         val measured = ConfigGen.Measured(
-            timerSiteOffset = parseHex(advTimer, 0x94),
-            credSiteLow21 = parseHex(advCred, 0x38458),
-            taskAllocLow21 = parseHex(advTask, 0x1CB240),
-            taskAllocBytes = btfTaskSize ?: parseHex(advTaskBytes, 0x12C0),
+            // 9.7xx（G5-01）：这里原来在字段为空时回落到 6.6 基线的实测常量
+            // （timer=0x94 / cred=0x38458 / task=0x1CB240）。那等于「反解失败就编一个数字」，
+            // 会让 evaluate() 的三道非零门禁全部通过、UI 打出「✓ 可提权」，
+            // 并把 6.6 的 call-site 写进 device.cfg 推给任意内核。缺值一律 0，让 evaluate 拦。
+            timerSiteOffset = parseHex(advTimer, 0),
+            credSiteLow21 = parseHex(advCred, 0),
+            taskAllocLow21 = parseHex(advTask, 0),
+            taskAllocBytes = btfTaskSize ?: parseHex(advTaskBytes, 0),
             evCacheAlloc = ev?.get(0) ?: 269,
             evCacheFree = ev?.get(1) ?: 272,
             evPageAlloc = ev?.get(2) ?: 275,
@@ -680,10 +686,14 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         val rel = if (release == "?" || release.isBlank()) ConfigGen.Baseline.release else release
         val ev = if (Shell.connected()) TraceEvents.read { } else null
         val measured = ConfigGen.Measured(
-            timerSiteOffset = parseHex(advTimer, 0x94),
-            credSiteLow21 = parseHex(advCred, 0x38458),
-            taskAllocLow21 = parseHex(advTask, 0x1CB240),
-            taskAllocBytes = btf?.sizeOf("task_struct") ?: parseHex(advTaskBytes, 0x12C0),
+            // 9.7xx（G5-01）：这里原来在字段为空时回落到 6.6 基线的实测常量
+            // （timer=0x94 / cred=0x38458 / task=0x1CB240）。那等于「反解失败就编一个数字」，
+            // 会让 evaluate() 的三道非零门禁全部通过、UI 打出「✓ 可提权」，
+            // 并把 6.6 的 call-site 写进 device.cfg 推给任意内核。缺值一律 0，让 evaluate 拦。
+            timerSiteOffset = parseHex(advTimer, 0),
+            credSiteLow21 = parseHex(advCred, 0),
+            taskAllocLow21 = parseHex(advTask, 0),
+            taskAllocBytes = btf?.sizeOf("task_struct") ?: parseHex(advTaskBytes, 0),
             credReq = off.credSize,
             credAlloc = ConfigGen.credSlabObjectBytes(off.credSize),
             evCacheAlloc = ev?.get(0) ?: 269,
@@ -699,7 +709,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
             measured = measured,
             timerAbs = lastCall?.timerAbs,
             credAbs = lastCall?.credAbs,
-            timerFallback = parseHex(advTimer, 0x94),
+            timerFallback = parseHex(advTimer, 0),
         )
     }
 
