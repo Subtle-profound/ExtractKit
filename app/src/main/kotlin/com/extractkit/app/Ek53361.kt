@@ -1,6 +1,7 @@
 package com.extractkit.app
 
 import android.content.Context
+import android.os.Build
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -45,6 +46,10 @@ internal object Ek53361 {
     private const val ENGINE = "$DIR/EK-53361"
     private const val PROFILE = "$DIR/EK-53361.profile"
     private const val POST = "$DIR/post.sh"
+    // 9.676（用户 m07797）：ko 一律用随包自打的那六颗（assets/payload/ek53361/lkm/），
+    //   管理器 .so 里的 extractko 只在「随包没有本机 KMI」时作回落，见 post.sh 的 EK53361_KO_FALLBACK。
+    private const val LKM_ASSET_DIR = "payload/ek53361/lkm"
+    private const val KO = "$DIR/kernelsu.ko"
 
     /** 三段加起来最长约 8×200 + 3×300 次尝试，留足 30 分钟。 */
     private const val DEADLINE_SEC = 1800L
@@ -112,8 +117,14 @@ internal object Ek53361 {
         val sigSha = sigBytes?.let { sha256Hex(it) }.orEmpty()
         // 预拷的 $D/ksud 也会被 post.sh exec，同样钉字节（读的是管理器自家 lib/arm64 下的原始 .so）。
         val ksudSha = ksuSo?.let { sha256OfFile(it) }.orEmpty()
+        // 9.676（用户 m07797）：ko 用随包自打的那颗，字节钉一起渲染进 post.sh。
+        val koAsset = lkmAssetFor(kernel, Build.VERSION.SDK_INT)
+        val ko = koAsset?.let { asset(ctx, it) }
+        val koSha = ko?.let { sha256Hex(it) }.orEmpty()
+        val koKmi = koAsset?.let { lkmKmiOf(it) }.orEmpty()
         val post = renderPost(
             String(postTpl, Charsets.UTF_8), managerPkg, ksuSo.orEmpty(), kernel, engineSha, sigSha, ksudSha,
+            koSha, koKmi,
         )
             .toByteArray(Charsets.UTF_8)
         val script = renderChain(String(scriptTpl, Charsets.UTF_8), sha256Hex(post), sha256Hex(prof), engineSha)
@@ -131,7 +142,16 @@ internal object Ek53361 {
         )
         log(
             "· ek53361: 引擎 ${engine.size} B / profile ${prof.size} B / 脚本 ${script.size} B" +
-                " / post ${post.size} B (mgr=$managerPkg) · 9.511 不带随包 ko，模块取自管理器 .so",
+                " / post ${post.size} B (mgr=$managerPkg)",
+        )
+        // 9.676（用户 m07797）：ko 来源明确写在 ① 段，别让人再猜「装的是谁的模块」。
+        log(
+            if (ko != null) {
+                "· ek53361: 自打 ko " + koKmi + " " + ko.size + " B → " + KO + "（sha256 " + koSha.take(12) + "…）"
+            } else {
+                "! ek53361: 随包只有 5.15 / 6.1 / 6.6 / 6.12 / 6.18 五组 ko，本机 KMI（" +
+                    Ek53361Table.kmiOf(kernel) + "）没有对应，只能回落到管理器 .so 里抽"
+            },
         )
         // 9.478: 先诊断再落盘 —— 上一版 push 在设备侧 stat 到 0 B 却没有任何异常，
         // 所以把身份 / 目录属主 / 剩余空间 / 残留一起打进日志，清干净再推。
@@ -149,6 +169,7 @@ internal object Ek53361 {
             Triple(SCRIPT, script, true),
             Triple(POST, post, true),
         )
+        if (ko != null) pushes.add(Triple(KO, ko, false))
         // 9.509: 只有 profile 带 sig_enforce_link 才带签名原语引擎（省 621 KB，也避免没锚点还去试）。
         if (String(prof, Charsets.UTF_8).contains("sig_enforce_link=")) {
             val sig = sigBytes
@@ -440,6 +461,49 @@ internal object Ek53361 {
     internal fun safePath(v: String): String = v.filter { it.code >= 0x20 && it.code != 0x7f }
 
     /**
+     * 9.676（用户 m07797）：随包六颗 lkm 的索引（androidN, 主.次, 文件名）。
+     * 5.15 有两颗（android13 / android14），所以只按主.次 选不出来，必须 androidN 一起看。
+     */
+    private val LKM_TABLE: List<Triple<Int, String, String>> = listOf(
+        Triple(13, "5.15", "kernelsu-android13-5.15.ko"),
+        Triple(14, "5.15", "kernelsu-android14-5.15.ko"),
+        Triple(14, "6.1", "kernelsu-android14-6.1.ko"),
+        Triple(15, "6.6", "kernelsu-android15-6.6.ko"),
+        Triple(16, "6.12", "kernelsu-android16-6.12.ko"),
+        Triple(17, "6.18", "kernelsu-android17-6.18.ko"),
+    )
+
+    /**
+     * 按本机 KMI 选随包 ko，返回 asset 相对路径；选不到返回 null（交给 post.sh 回落管理器 so）。
+     *
+     * 判据就是 GKI 的两条既有约定：主.次 是 ABI 边界；同一 5.15 下再按 androidN 分 android13 / android14。
+     * androidN 优先从 `uname -r` 的 `androidNN` 段取，取不到才用 SDK_INT 推（34→14 / 35→15 / 36→16）。
+     * 主.次 只对应一颗时（6.1 / 6.6 / 6.12 / 6.18）不知道 androidN 也能命中；5.15 不行，宁可不选。
+     */
+    internal fun lkmAssetFor(kernel: String, sdk: Int): String? {
+        val rel = safeKernelRelease(kernel)
+        val mm = Regex("[0-9]+\\.[0-9]+").find(rel)?.value ?: return null
+        val android = Regex("android([0-9]+)").find(rel)?.groupValues?.get(1)?.toIntOrNull()
+            ?: sdkToAndroid(sdk)
+        val same = LKM_TABLE.filter { it.second == mm }
+        if (android != null) same.firstOrNull { it.first == android }?.let { return LKM_ASSET_DIR + "/" + it.third }
+        return same.singleOrNull()?.let { LKM_ASSET_DIR + "/" + it.third }
+    }
+
+    /** KMI 标签，例如 `android14-6.1`；只用于日志与 post.sh 的 KO_WANT。 */
+    internal fun lkmKmiOf(assetPath: String): String =
+        assetPath.substringAfterLast('/').removePrefix("kernelsu-").removeSuffix(".ko")
+
+    private fun sdkToAndroid(sdk: Int): Int? = when (sdk) {
+        in 31..32 -> 12
+        33 -> 13
+        34 -> 14
+        35 -> 15
+        36 -> 16
+        else -> null
+    }
+
+    /**
      * 按 ek53361_post.sh 里的使用位置填占位符：
      *  - `MGR=__MGR__` / `KSO=__KSU_SO__` 是模板里仅有的两个取值占位符（裸赋值位，模板里不带引号），
      *    填入的是「净化 + 单引号包起来」的完整 shell word，换行/引号/分号/$ 都不会变成语法；
@@ -454,6 +518,8 @@ internal object Ek53361 {
         engineSha: String = "",
         sigSha: String = "",
         ksudSha: String = "",
+        koSha: String = "",
+        koKmi: String = "",
     ): String =
         template
             .replace("__MGR__", shSingleQuote(safePkgName(managerPkg)))
@@ -464,6 +530,9 @@ internal object Ek53361 {
             .replace("__ENGINE_SHA__", hashWord(engineSha))
             .replace("__SIG_SHA__", hashWord(sigSha))
             .replace("__KSUD_SHA__", hashWord(ksudSha))
+            // 9.676（m07797）：自打 ko 的字节钉与 KMI 标签，同样只放白名单字符，注入不进来。
+            .replace("__KO_SHA__", hashWord(koSha))
+            .replace("__KO_KMI__", kmiWord(koKmi))
 
     /**
      * 链脚本同样带三个字节钉：post.sh / profile / 引擎。chain.sh 以 uid 2000 跑，
@@ -478,6 +547,10 @@ internal object Ek53361 {
     /** 只接受 64 位小写 hex，其它一律当「无期望值」处理，避免把注入串送进脚本。 */
     private fun hashWord(v: String): String =
         if (v.length == 64 && v.all { (it in '0'..'9') || (it in 'a'..'f') }) v else ""
+
+    /** KMI 标签白名单 [a-z0-9.-]，最长 24；其它字符（换行、引号、分号）一律剔除。 */
+    private fun kmiWord(v: String): String =
+        v.filter { (it in 'a'..'z') || (it in '0'..'9') || it == '.' || it == '-' }.take(24)
 
     /**
      * 目标是一个 shell 读得到的路径（管理器 lib/arm64 下的 .so）：让 shell 算一次摘要，

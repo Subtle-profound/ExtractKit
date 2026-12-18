@@ -157,7 +157,7 @@ trap 'restore_enforcing; exit 143' INT TERM HUP
 # ---- 9.7xx（审查 G1-02/G2-01）：exec 之前钉字节 ----
 #   $D 必须是 0777（uid0 子进程没有 CAP_DAC_OVERRIDE，落盘/读回都要可写），
 #   于是「写进去」到「被 exec」之间有一个同域应用可插手的窗口。期望值由 App 以字面量
-#   渲染进本脚本（__ENGINE_SHA__ / __SIG_SHA__），攻击者改不了脚本本身，所以只能换字节，
+#   渲染进本脚本（__ENGINE_SHA__ / __SIG_SHA__ / __KSUD_SHA__ / __KO_SHA__），攻击者改不了脚本本身，所以只能换字节，
 #   一换即对不上。没有 sha256sum 的机器上只告警不拦（保持原行为），有则失败即中止。
 PIN_FAIL=0
 pin() {
@@ -174,6 +174,8 @@ pin() {
 pin __ENGINE_SHA__ "$ENGINE" engine
 pin __SIG_SHA__ "$D/EK-53361-SIG" sig
 pin __KSUD_SHA__ "$D/ksud" ksud
+# 9.676（m07797）：自打 ko 也要钉 —— 它是本轮唯一会被 finit_module 的字节。
+pin __KO_SHA__ "$D/kernelsu.ko" ko
 if [ "$PIN_FAIL" -ne 0 ]; then
   FAIL_WHY=payload_tampered
   say "EK53361_PIN_ABORT=1（$D 里将被 exec 的字节与本轮下发的资产不一致，拒绝继续）"
@@ -288,24 +290,39 @@ else
 fi
 KSUD=/data/adb/ksud
 
-# ---- 1.2) ko 来源：只从选中的管理器 .so 里按本机 KMI 抽（9.511 起不再随包 ko）----
+# ---- 1.2) ko 来源：优先装 App 推来的自打 ko（9.676 / 用户 m07797）----
 REL=$(uname -r 2>/dev/null)
 PS=$(getconf PAGE_SIZE 2>/dev/null)
 [ -n "$PS" ] || PS=$(getconf PAGESIZE 2>/dev/null)
 [ -n "$PS" ] || PS=4096
 say "EK53361_KO_REL=$REL pagesize=$PS"
 KMI_MM=$(printf '%s' "$REL" | cut -d. -f1,2)
-# 9.501~9.510 随包带 6.1/6.6/6.12 三颗 ko，本意是「同 KMI 保证导出符号」，但代价是模块版本被冻结：
-#   换成 35115 的管理器后，管理器是 35115，内核完整版本却还是 v3.0.0-r1-12387d42@main（35102），
-#   卡片写「版本 35102-6」，看着就是没换过来。
-# 9.511（用户 m18569）：随包 ko 整个删掉。KMI 只由「主.次」决定 —— 6.6.118 与 6.6.127 同属 KMI 6.6，
-#   GKI 在同一 KMI 内保证 ABI 与导出符号稳定，管理器 so 里那颗 6.6.x 的 ko 直接就能装在 6.6.118 上，
-#   不需要逐版本随包复制一份。
-#   KMI 自检保留：抽出来的 ko 的 vermagic 主.次必须等于 uname -r 的主.次，防止 6.1 的机器抽到 6.6 那颗。
-# 9.512（用户 m18886）：变量拆成 KMI_MM（主.次，比 vermagic 用）与 KSU_KMI（androidN-主.次，喂 ksud 用）。
-#   原先两处共用 $KMI，先存 "6.6" 后改写成 "android15-6.6"，全靠行号顺序不重叠才没炸。
+# 9.676（用户 m07797）：「ko 一律以我发的为准，不从安装的管理器拉取」。
+#   App 按 androidN + 主.次 从随包六颗里选一颗推成 $D/kernelsu.ko，并把它的 sha256 与 KMI 标签
+#   渲染进本脚本（__KO_SHA__ 已在上面 pin 过 / __KO_KMI__ 只用于日志）。这里的三条次序：
+#     ① 有 $D/kernelsu.ko 且字节钉通过 → vermagic 主.次 等于本机 KMI 就装它（KO_SRC=apk）
+#     ② vermagic 不符 → 打 EK53361_KO_LKM_REJECT 并直接失败：跨 KMI 装上去只会 Unknown symbol，
+#        而且「偷偷换管理器 so 里那颗」正是不让发生的事
+#     ③ App 没推（本机 KMI 不在六颗里，例如 5.10）→ 才回落到管理器 .so 的 extractko
+#   历史：9.501~9.510 随包带过 3 颗（模块版本被冻结），9.511 全删改成只抽管理器 so；
+#   那套抽取逻辑保留在下面，只作回落。
+KO_SHA=__KO_SHA__
+KO_WANT='__KO_KMI__'
 KO=""
 KO_SRC=""
+if [ -s "$D/kernelsu.ko" ] && [ -n "$KO_SHA" ]; then
+  LKM_VM=$(grep -a -o 'vermagic=[0-9][0-9]*\.[0-9][0-9]*' "$D/kernelsu.ko" 2>/dev/null | head -n 1 | cut -d= -f2)
+  say "EK53361_KO_LKM=1 kmi=$KO_WANT vermagic=${LKM_VM:-unknown} size=$(wc -c < "$D/kernelsu.ko" 2>/dev/null)"
+  if [ -n "$LKM_VM" ] && [ "$LKM_VM" = "$KMI_MM" ]; then
+    KO=$D/kernelsu.ko
+    KO_SRC=apk
+  else
+    say "EK53361_KO_LKM_REJECT=1 lkm_kmi=${LKM_VM:-unknown} want=$KMI_MM（随包 ko 与本机主.次 不符，拒绝装载）"
+    FAIL_WHY=ko_kmi_mismatch
+    finish
+  fi
+fi
+
 # 9.512（用户 m18886）：这个函数的唯一 stdout 必须是 ko 路径。
 #   原来用 say 打进度，say 会 echo 到 stdout，被上层 CAND=$(extract_mgr_ko) 一并捕获，
 #   CAND 变成多行字符串，[ -s "$CAND" ] 直接把整串当路径判假 —— 抽取永远"失败"，
@@ -327,22 +344,27 @@ extract_mgr_ko() {
   [ -s "$P" ] || P=""
   printf '%s\n' "$P"
 }
-if [ -x "$ENGINE" ] && [ -f "$BEST" ]; then
-  CAND=$(extract_mgr_ko | tail -n 1)
-  if [ -n "$CAND" ] && [ -s "$CAND" ]; then
-    MK=$(grep -a -o 'vermagic=[0-9][0-9]*\.[0-9][0-9]*' "$CAND" 2>/dev/null | head -n 1 | cut -d= -f2)
-    say "EK53361_KO_MGR=$CAND size=$(wc -c < "$CAND" 2>/dev/null) mgr_kmi=${MK:-unknown}"
-    if [ -z "$MK" ] || [ "$MK" = "$KMI_MM" ]; then
-      KO=$CAND
-      KO_SRC=manager
+# 9.676：只有 App 没推 ko（本机 KMI 不在随包六颗里）才走这条回落。
+if [ -z "$KO" ]; then
+  say "EK53361_KO_FALLBACK=manager kmi=$KMI_MM（随包没覆盖本机 KMI，回到管理器 so 里抽）"
+  if [ -x "$ENGINE" ] && [ -f "$BEST" ]; then
+    CAND=$(extract_mgr_ko | tail -n 1)
+    if [ -n "$CAND" ] && [ -s "$CAND" ]; then
+      MK=$(grep -a -o 'vermagic=[0-9][0-9]*\.[0-9][0-9]*' "$CAND" 2>/dev/null | head -n 1 | cut -d= -f2)
+      say "EK53361_KO_MGR=$CAND size=$(wc -c < "$CAND" 2>/dev/null) mgr_kmi=${MK:-unknown}"
+      if [ -z "$MK" ] || [ "$MK" = "$KMI_MM" ]; then
+        KO=$CAND
+        KO_SRC=manager
+      else
+        say "EK53361_KO_MGR_REJECT=1 mgr_kmi=$MK want=$KMI_MM（跨 KMI 会 Unknown symbol）"
+      fi
     else
-      say "EK53361_KO_MGR_REJECT=1 mgr_kmi=$MK want=$KMI_MM（跨 KMI 会 Unknown symbol）"
+      say "EK53361_KO_MGR=extract_failed"
     fi
-  else
-    say "EK53361_KO_MGR=extract_failed"
   fi
 fi
-# 9.72x：管理器 so 里那颗 ko 的 vermagic 补丁级可能与本机不同（GKI 同 KMI 才视为兼容）。
+
+# 9.72x：ko 的 vermagic 补丁级可能与本机不同（GKI 同 KMI 才视为兼容）。
 #   这里只打一行证据，用来事后判断「模块装上了、内核随后崩了」是否由跨补丁级 ko 引起；不拦链路。
 if [ -n "$KO" ] && [ -s "$KO" ]; then
   KO_VM=$(grep -a -o 'vermagic=[0-9A-Za-z._-]*' "$KO" 2>/dev/null | head -n 1 | cut -d= -f2)
@@ -361,7 +383,7 @@ fi
 if [ -n "$KO" ] && [ -f "$KO" ]; then
   say "EK53361_KO=$KO_SRC kmi=$KMI_MM path=$KO size=$(wc -c < "$KO" 2>/dev/null)"
 else
-  say "EK53361_KO=none src=$KO_SRC mgr=$MGR manager-so-carried-no-such-kmi=$KMI_MM"
+  say "EK53361_KO=none src=$KO_SRC mgr=$MGR no-ko-for-kmi=$KMI_MM（随包 lkm 与管理器 so 都没有这颗）"
   FAIL_WHY=ko_missing
   finish
 fi

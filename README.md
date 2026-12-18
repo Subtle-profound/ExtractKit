@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.675 (versionCode 864) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.675.apk` |
+| 当前版本 | 9.676 (versionCode 865) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.676.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -51,7 +51,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 
 | 后端 | 入口 | 漏洞 / 手法 | 流程内诊断（不是最终成功认证） |
 | --- | --- | --- | --- |
-| CVE-2026-53361 | `Ek53361.kt` | AF_UNIX GC OOB，__skb_unlink 满宽写 | 提取内核 .ko / bindko / loadko / 动态管理器注册；uid0 + 模块 live + 管理器显示工作 |
+| CVE-2026-53361 | `Ek53361.kt` | AF_UNIX GC OOB，__skb_unlink 满宽写 | 用随包自打的 ko（`assets/payload/ek53361/lkm/` 六颗，按 androidN + 主.次 选）；bindko / loadko / 动态管理器注册；uid0 + 模块 live + 管理器显示工作 |
 | CVE-2026-99235 | `Ek99235.kt` | tracefs hist field_var UAF，写 __static_call_update + prepare_creds → KSU | KSU_LOADED（唯一带 CFI 绕过） |
 | CVE-2026-99491 | `WacomBuiltin` + payload | Wacom / ksu_stage 装载 | tracefs 分支判定 |
 | CVE-2026-98260 | `ConfigGen.PROFILES` | POSIX timer UAF，6.12 专用 | 8 字节归零 |
