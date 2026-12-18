@@ -184,10 +184,16 @@ class RunModelTest {
         assertFalse(src.contains("moduleLoadedNow"))
         assertFalse(src.contains("= awaitKsudModuleLoaded"))
         // One preflight read, one probe in the shared helper; every branch uses that helper.
-        assertEquals(3, Regex("moduleObservation\\(").findAll(src).count())
+        // 三处 + 门口那一次（preflight 里判「模块已在，不需要管理器」）
+        assertEquals(4, Regex("moduleObservation\\(").findAll(src).count())
         assertTrue(src.contains("if (moduleObservation() == ModuleObservation.LOADED)"))
         assertEquals(7, Regex("settleOnModule\\(").findAll(src).count())
-        assertEquals(5, Regex("settleOnModule\\(managerPkg\\)").findAll(src).count())
+        // 每条链把自己的 Outcome 交给同一个裁决点：失败原因以链路自身为准。
+        assertEquals(6, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
+        assertEquals(5, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
+        assertTrue(src.contains("chainFailureText(chain.stage, chain.detail)"))
+        assertTrue(src.contains("managerNotRegisteredText()"))
+        assertTrue(src.contains("moduleUnknownText()"))
         // 99491 tracefs raw 已固定禁用：RunModel 不再读取旧的 raw 开关，也不再有 raw 分支。
         assertFalse(src.contains("useEk99491TracefsRaw"))
         assertFalse(src.contains("runEk99491TracefsRaw"))
@@ -209,22 +215,32 @@ class RunModelTest {
     @Test
     fun startRoutingOrderMatchesBackendLabelPriority() {
         val src = java.io.File("src/main/kotlin/com/extractkit/app/RunModel.kt").readText()
-        val start = src.substringAfter("fun start(").substringBefore("private suspend fun runEk98937")
-        val iCalib = start.indexOf("val useCALIB =")
-        val i53361 = start.indexOf("val useEk53361 =")
-        val i99235 = start.indexOf("val useEk99235 =")
-        // CALIB > 53361 > 99235；98937 在最前提前返回，默认链路兜底。
-        assertTrue(iCalib >= 0 && i53361 > iCalib && i99235 > i53361)
-        assertTrue(start.indexOf("if (native98937)") in 0 until iCalib)
-        assertTrue(start.contains("val outcome = engine.run(mode, false, ::stage, managerPkg, safeMode)"))
-        // 本轮落定后 finally 不得再 refresh 覆盖。
-        assertTrue(start.contains("settledThisRun = false"))
-        assertTrue(start.contains("if (!settledThisRun && !rooted) refresh()"))
-        // 标签侧同序：CALIB 优先于 53361，53361 优先于 99235。
+        val sel = src.substringAfter("private fun selectedChain(").substringBefore("private suspend fun beginRun")
+        val i98937 = sel.indexOf("ChainKind.EK98937")
+        val iCalib = sel.indexOf("ChainKind.CALIB")
+        val i53361 = sel.indexOf("ChainKind.EK53361")
+        val i99235 = sel.indexOf("ChainKind.EK99235")
+        val i99491 = sel.indexOf("ChainKind.EK99491")
+        // 98937 > CALIB > 53361 > 99235 > 99491 > 默认 uid0，与 backendOf() 的标签序一致。
+        assertTrue(i98937 >= 0 && iCalib > i98937 && i53361 > iCalib && i99235 > i53361 && i99491 > i99235)
+        // 门口（用户 m01283 第 1/7 条）：Shizuku 三态 → 可跑判据 → 才 beginRun。
+        val pre = src.substringAfter("private suspend fun preflight(").substringBefore("private fun selectedChain(")
+        assertTrue(pre.indexOf("ShellState.ABSENT") >= 0)
+        assertTrue(pre.indexOf("ShellState.NO_PERM") >= 0)
+        assertTrue(pre.indexOf("ShellState.ABSENT") < pre.indexOf("ChainGate.reason"))
+        assertTrue(pre.indexOf("ShellState.NO_PERM") < pre.indexOf("ChainGate.reason"))
+        assertTrue(pre.indexOf("Chain.alive()") < 0)  // 不是在门口再造一个探测层
+        assertTrue(pre.contains("shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())"))
+        val start = src.substringAfter("fun start(").substringBefore("private suspend fun preflight")
+        assertTrue(start.indexOf("preflight(app, managerPkg)") < start.indexOf("beginRun(app, plan, managerPkg)"))
+        // 管理器选择也是起跑前就该说清的事：判在 preflight 里，beginRun 里只留兜底。
+        assertTrue(pre.contains("没选根管理器"))
+        assertTrue(start.contains("if (plan == null)"))
+        // 门口不过：只留 notice，不建 run#N、不开日志文件、不动 busy 之外的运行态。
+        assertTrue(start.indexOf("return@launch") < start.indexOf("beginRun(app, plan, managerPkg)"))
         assertEquals("CVE-2026-98937 · perf 标定", backendOf(prefCalib = true, ek = true, ek99235 = true))
         assertEquals("CVE-2026-53361 · 内核提权链", backendOf(prefCalib = false, ek = true, ek99235 = true))
     }
-
     @Test
     fun onlyLoadedCertifiesSuccessAndUnreadableEvidenceIsNotSilentlySuccessful() {
         assertTrue(ksudModuleIsSuccess(ModuleObservation.LOADED))

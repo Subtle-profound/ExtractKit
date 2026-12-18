@@ -53,8 +53,23 @@ internal fun bannerFor(
      */
     succeededThisBoot: Boolean = false,
     okManagerPkg: String? = null,
+    /** 状态栏一次性提示（Shizuku 权限没通过之类），不产生 run、不写日志文件。 */
+    notice: String? = null,
 ): Banner = when {
     busy -> Banner("执行中", stage.ifBlank { "正在准备…" }, 0xFF9A6A00, BannerAction.SHOW_LOG)
+    // 门口拒绝优先于上一次的失败：notice 的来源是「这一次点了但什么都没跑」，
+    // 它必须压过陈旧的 lastFail，否则用户看到的是上一轮的失败原因（m01283 第 1/3 条）。
+    notice != null -> Banner(
+        "无法开始",
+        notice,
+        0xFF9A6A00,
+        // 只有「权限没过」才让点一下去修权限；表未命中 / 未标定这类门口提示点了也没用（不建 run、无日志可看）。
+        when (shell) {
+            ShellState.ABSENT -> BannerAction.INSTALL_SHIZUKU
+            ShellState.NO_PERM -> BannerAction.REQUEST_PERM
+            else -> BannerAction.NONE
+        },
+    )
     // 失败但还没拿到 shell 上下文：点状态栏先申请授权，别直接甩一屏日志
     // 失败优先：本次跑失败了就报失败，不能因为「设备本来就有 root」显示成
     // 已提权（那是上一次或别的来源的 root）。
@@ -78,6 +93,17 @@ internal fun bannerFor(
 
 internal fun shouldAutoOpenManager(ok: Boolean, rooted: Boolean, pkg: String?): Boolean =
     ok && rooted && !pkg.isNullOrBlank()
+
+/**
+ * 一次 binder 探测的三个结果 → 四态（纯函数，便于单测）。
+ * 点「开始提权」的门口判据与 refresh() 共用这一份逻辑，避免两处判得不一样。
+ */
+internal fun shellStateOf(alive: Boolean, granted: Boolean, connected: Boolean): ShellState = when {
+    !alive -> ShellState.ABSENT
+    !granted -> ShellState.NO_PERM
+    connected -> ShellState.CONNECTED
+    else -> ShellState.GRANTED
+}
 
 /**
  * 9.588：成功判定收口 —— 只看 /proc/modules 里有没有 ksud/kernelsu 内核模块。
@@ -176,9 +202,16 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         private set
     var busy by mutableStateOf(false)
         private set
+
+    /** 门口判据（Shizuku 权限 / 可跑判据）正在探测：此时再点按钮不叠加第二次探测。 */
+    private var gating = false
     var stage by mutableStateOf("")
         private set
     var lastFail by mutableStateOf<String?>(null)
+        private set
+
+    /** 只在状态栏显示的提示（点「开始提权」时权限/可跑判据没过）：不建 run、不写日志文件、不碰设备。 */
+    var notice by mutableStateOf<String?>(null)
         private set
 
     /** 9.384：本次开机已经成功过一次 —— 由 prefs 的 boot_id 决定，不看 Shizuku。 */
@@ -196,7 +229,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         private set
 
     val banner: Banner
-        get() = bannerFor(shellState, rooted, busy, stage, lastFail, succeededThisBoot, okManagerPkg)
+        get() = bannerFor(shellState, rooted, busy, stage, lastFail, succeededThisBoot, okManagerPkg, notice)
 
     /** 9.384：这次开机「已提权」只往日志里写一次。 */
     private var bootSuccessLogged = false
@@ -212,8 +245,19 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         if (persistLogs) store.append(line)
     }
 
+    /** 当前三段中的哪一段（推文件 / 跑链 / 查模块）。引擎与链只上报细粒度进度，段由这里加前缀。 */
+    private var phase: RunPhase? = null
+
     private fun stage(text: String) {
-        stage = text
+        stage = phase?.let { it.label + " · " + text } ?: text
+    }
+
+    /** 段只往前走，不回退：CALIB 链在 ② 里再调一次 engine.run，引擎开头的 ① 不应把标签拽回去。 */
+    private fun markPhase(p: RunPhase) {
+        val cur = phase
+        if (cur != null && p.ordinal < cur.ordinal) return
+        phase = p
+        stage = p.label
     }
 
     /**
@@ -226,14 +270,29 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      * Final verdict shared by every running chain. Engine markers, uid, manager registration and
      * cmd exit codes are diagnostic only. Always probe the module list, even after an engine failure.
      */
-    private suspend fun settleOnModule(managerPkg: String?, waitMs: Long = 2_000L): Boolean {
+    private suspend fun settleOnModule(
+        managerPkg: String?,
+        /** 链自己交回的结果：它失败了就把它的原因当原因，不能让「/proc/modules 没 ksud」顶替。 */
+        chain: Outcome? = null,
+        waitMs: Long = 2_000L,
+    ): Boolean {
+        markPhase(RunPhase.CHECK)
         val state = moduleObservation(waitMs)
         // 每次落定裁决都推进代次：并发中的 refresh() 只能写比它更早的观测。
         verdictSeq++
         settledThisRun = true
         val loaded = ksudModuleIsSuccess(state)
         rooted = loaded
-        lastFail = ksudModuleFailureReason(state)
+        // 三层口径（用户口径 ③④⑤）：
+        //   链没跑完 / 链自己失败 → 报链原因（R0..R13、payload_tampered、ENOEXEC…）；
+        //   uid=0 拿到了但模块不在 → 这才是「管理器未成功注册」；
+        //   读不到 /proc/modules → 说读不到，别说没注册。
+        lastFail = when {
+            loaded -> null
+            chain != null && !chain.ok -> chainFailureText(chain.stage, chain.detail)
+            state == ModuleObservation.ABSENT -> managerNotRegisteredText()
+            else -> moduleUnknownText()
+        }
         if (loaded) {
             cleanupTmpAfterRoot()
             if (!managerPkg.isNullOrBlank()) openManager = managerPkg
@@ -250,7 +309,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 succeededThisBoot = true
             }
         } else {
-            log("! module check: $lastFail")
+            log("! 失败原因：" + lastFail)
         }
         return loaded
     }
@@ -263,14 +322,15 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             val gen = runSeq
             val vgen = verdictSeq
             val state = withContext(Dispatchers.IO) {
-                when {
-                    !Shell.alive() -> ShellState.ABSENT
-                    !Shell.granted() -> ShellState.NO_PERM
-                    Shell.connected() -> ShellState.CONNECTED
-                    else -> ShellState.GRANTED
-                }
+                shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())
             }
             shellState = state
+            // 授权恢复后把「Shizuku 未授权/未检测到」那条门口提示擦掉；链路级提示（表未命中、未标定）保留。
+            if (notice?.let { isAuthFail(it) } == true &&
+                (state == ShellState.GRANTED || state == ShellState.CONNECTED)
+            ) {
+                notice = null
+            }
             // 9.338: 授权成功后清掉授权类失败，横幅才会自己转绿；链路失败保留当证据
             if (state == ShellState.CONNECTED && !busy && runSeq == gen) {
                 val stale = lastFail
@@ -441,206 +501,282 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 门口判据通过后要跑的那条链，以及一次探测拿到的内核版本。 */
+    private data class RunPlan(val kind: ChainKind, val kernel: String)
+
+    /**
+     * 点「开始提权」。
+     *
+     * 用户口径：先读一遍 Shizuku 权限，不通过只在状态栏说一句 —— 不建 run、不写日志文件、
+     * 不碰设备、不改 rooted/lastFail；通过之后才按四段跑：
+     * ① 推送文件 → ② 执行提权 → ③ 检查管理器注册（/proc/modules）。
+     * 可跑判据也在门口：该链内置表里有这颗内核，或这颗内核已经标定成功。
+     */
     fun start(managerPkg: String?) {
-        if (busy) {
-            // a repeated tap while busy is normal; stay quiet
-            return
+        if (busy || gating) return
+        gating = true
+        // 9.644: LAZY 保证 runJob 先赋值再启动协程体，cancelCurrentRun/onCleared 不会漏掉它。
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val app = getApplication<Application>()
+            val plan = try {
+                preflight(app, managerPkg)
+            } catch (t: Throwable) {
+                notice = "准备阶段失败：" + (t.message ?: t.javaClass.simpleName)
+                null
+            } finally {
+                gating = false
+            }
+            if (plan == null) {
+                // 门口没过：只留在状态栏，不进日志文件、不建 run#N。
+                busy = false
+                stage = ""
+                return@launch
+            }
+            beginRun(app, plan, managerPkg)
         }
+        runJob = job
+        job.start()
+    }
+
+    /**
+     * 门口的三件事：Shizuku 权限、可跑判据、内核版本。任一条不过就写 notice 返回 null。
+     * 三个 binder/latch 调用全部在 IO 上（Shell.connect 会 post 到主 looper 再 latch.await，主线程自锁）。
+     */
+    private suspend fun preflight(app: Application, managerPkg: String?): RunPlan? {
+        val state = withContext(Dispatchers.IO) {
+            shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())
+        }
+        shellState = state
+        when (state) {
+            ShellState.ABSENT -> {
+                notice = "未检测到 Shizuku：本次没有跑任何链路。点这里安装/启动它，再点开始提权"
+                return null
+            }
+            ShellState.NO_PERM -> {
+                notice = "Shizuku 未授权：本次没有跑任何链路。点这里授权，回来自动刷新"
+                return null
+            }
+            ShellState.GRANTED -> {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { engine.ensureShell() }.getOrDefault(false)
+                }
+                if (!ok) {
+                    notice = "Shizuku 已授权但服务连不上：本次没有跑任何链路（" +
+                        (Shell.error() ?: "unknown") + "）"
+                    return null
+                }
+                shellState = ShellState.CONNECTED
+            }
+            ShellState.CONNECTED -> Unit
+        }
+        val kernel = withContext(Dispatchers.IO) {
+            runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
+        }
+        if (kernel.isBlank()) {
+            notice = "读不到内核版本（uname -r 无输出）：本次没有跑任何链路"
+            return null
+        }
+        val kind = selectedChain(app)
+        val notRunnable = ChainGate.reason(app, kind, kernel)
+        if (notRunnable != null) {
+            notice = notRunnable
+            return null
+        }
+        // 选没选根管理器同样是起跑前就能说清的事（不是执行期资源）：模块已经在 /proc/modules 里
+        // 时不需要它，其余情况没有管理器就装不了 ksud，没必要跑一轮再报「未成功注册」。
+        if (managerPkg.isNullOrBlank() && kind != ChainKind.EK98937) {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching { moduleObservation(0L) == ModuleObservation.LOADED }.getOrDefault(false)
+            }
+            if (!loaded) {
+                notice = "没选根管理器：长按管理器那一行先选一个；本次没有跑任何链路"
+                return null
+            }
+        }
+        notice = null
+        return RunPlan(kind, kernel)
+    }
+
+    /** 路由顺序与 backendOf() 的标签顺序一致：98937 > CALIB > 53361 > 99235 > 99491(wacom) > 默认 uid0。 */
+    private fun selectedChain(app: Application): ChainKind {
+        val b = app.getSharedPreferences("backend", Context.MODE_PRIVATE)
+        return when {
+            b.getBoolean("useEk98937", false) -> ChainKind.EK98937
+            b.getBoolean("useCALIB", false) -> ChainKind.CALIB
+            b.getBoolean("useEk53361", false) -> ChainKind.EK53361
+            b.getBoolean("useEk99235", false) -> ChainKind.EK99235
+            b.getBoolean("useEk99491tracefs", false) -> ChainKind.EK99491
+            else -> ChainKind.UID0
+        }
+    }
+
+    /** 门口过了才动状态：从这里开始才有 run#N、日志文件、busy 与 rooted 复位。 */
+    private suspend fun beginRun(app: Application, plan: RunPlan, managerPkg: String?) {
         // 点「开始提权」才开始记日志（含新建文件），打开软件时不生成
         persistLogs = true
         lastFail = null
         busy = true
         settledThisRun = false
         rooted = false
-        stage = "准备"
+        phase = RunPhase.PREPARE
+        stage = RunPhase.PREPARE.label
         val rid = ++runSeq
-        log("· run#$rid start")
-        // 9.644: LAZY 保证 runJob 先赋值再启动协程体，cancelCurrentRun/onCleared 不会漏掉它。
-        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val native98937 = getApplication<Application>().getSharedPreferences("backend", Context.MODE_PRIVATE).getBoolean("useEk98937", false)
-                if (!engine.ensureShell()) {
-                    val why = Shell.error() ?: "start Shizuku and grant access first"
-                    log("! shell unavailable: $why")
-                    // 能 ping 到 Shizuku 但没授权时，直接把系统授权弹窗拉起来
-                    if (why.contains("unauthorized")) {
-                        runCatching { Shell.requestPermission() }
-                        lastFail = "$why. auth prompt shown; allow it then tap Start again"
-                    } else {
-                        lastFail = why
-                    }
-                    return@launch
+        // 本轮的 Job：finally 里要和 runJob 比同一性，别把下一轮的 job 误清。
+        val selfJob: Job? = runJob
+        log("· run#" + rid + " start (chain=" + plan.kind.name + ", kernel=" + plan.kernel + ")")
+        try {
+            // A live module already satisfies the one success condition; no exploit or manager
+            // registration is needed. The detected package is optional (only used to open it).
+            if (moduleObservation() == ModuleObservation.LOADED) {
+                if (settleOnModule(managerPkg, waitMs = 0L)) {
+                    log("✓ /proc/modules 已有 ksud，无需重跑链路")
                 }
-                // A live module already satisfies the one success condition; no exploit or manager
-                // registration is needed. The detected package is optional (only used to open it).
-                if (moduleObservation() == ModuleObservation.LOADED) {
-                    if (settleOnModule(managerPkg, waitMs = 0L)) {
-                        log("✓ /proc/modules 已有 ksud，无需重跑链路")
-                    } else log("! failed: $lastFail")
-                    return@launch
-                }
-                if (managerPkg.isNullOrBlank() && !native98937) {
-                    lastFail = "no root manager detected; long-press the manager row to pick one"
-                    return@launch
-                }
-                if (native98937) {
-                    runEk98937(managerPkg)
-                    return@launch
-                }
-                if (managerPkg.isNullOrBlank()) return@launch
-                // 路由顺序与 backendOf() 的标签顺序一致：98937 > CALIB > 53361 > 99235 > 默认。
-                // 99491 tracefs raw 分支已固定禁用（Ek99491TracefsRaw 结构上恒失败），旧 prefs 里残留的
-                // raw 开关不再读取，避免把用户送进必然失败的链路。
-                val backendPrefs = getApplication<Application>()
-                    .getSharedPreferences("backend", Context.MODE_PRIVATE)
-                val useCALIB = backendPrefs.getBoolean("useCALIB", false)
-                if (useCALIB) {
-                    runCalib(managerPkg)
-                    return@launch
-                }
-                val useEk53361 = backendPrefs.getBoolean("useEk53361", false)
-                if (useEk53361) {
-                    runEk53361(managerPkg)
-                    return@launch
-                }
-                val useEk99235 = backendPrefs.getBoolean("useEk99235", false)
-                if (useEk99235) {
-                    runEk99235(managerPkg)
-                    return@launch
-                }
-                val safeMode = getApplication<Application>()
-                    .getSharedPreferences("run", Context.MODE_PRIVATE)
-                    .getBoolean("safe_mode", false)
-                if (safeMode) log("· safe mode: on")
-                log("==== start: one-tap extract (uid0) ====")
-                log("· manager: $managerPkg")
-                val mode = Modes.byId("chain_uid0")
-                // 9.445: one tap = one run.
-                // The automatic retry never bought anything: exp.bootid is written before
-                // arming, so fire_guard() refuses the second round on the same boot
-                // ("boot ... already ran a fire run") and the App mapped that to PARKED -
-                // a misleading log that looked like an anchor was parked.
-                val outcome = engine.run(mode, false, ::stage, managerPkg, safeMode)
-                log("---- result: ${outcome.stage} ok=${outcome.ok} ----")
-                // 9.455 (m10301): 整轮被 PARKED 挡住时给一句能看懂的话
-                if (outcome.stage.endsWith(":PARKED")) {
-                    log("! 本次开机已尝试过一次且失败；本次开机只允许触发一次，请重启手机后再试")
-                }
-                if (!outcome.detail.isBlank()) log(outcome.detail)
-                // Engine markers, uid and earlier root probes stay in the log as diagnosis,
-                // never as the verdict. The helper always reads /proc/modules after the chain exits.
-                if (settleOnModule(managerPkg)) {
-                    log("✓ /proc/modules 已有 ksud；open manager")
-                } else log("! failed: $lastFail")
-            } catch (ce: CancellationException) {
-                // 9.644: 取消不是失败，必须原样重抛给协程框架；状态记清楚，busy 由 finally 复位。
-                lastFail = "已取消"
-                log("! run#$rid cancelled")
-                throw ce
-            } catch (t: Throwable) {
-                lastFail = t.message ?: t.javaClass.simpleName
-                log("! exception: ${t.message ?: t.javaClass.simpleName}")
-            } finally {
-                if (runJob === coroutineContext[Job]) runJob = null
-                busy = false
-                stage = ""
-                persistLogs = false          // 下一轮 start() 再打开，避免常驻写盘
-                // 不要无条件 refresh：它会用 hasRootNow() 覆盖本轮判定
-                // （成功后 Shell 断开时会把「已提权」翻回「未就绪」）。
-                // 本轮已由 settleOnModule 裁决（含提前返回的“模块已在”分支）就不再探测覆盖。
-                if (!settledThisRun && !rooted) refresh()
+                return
             }
+            if (managerPkg.isNullOrBlank() && plan.kind != ChainKind.EK98937) {
+                lastFail = "没选根管理器：长按管理器那一行先选一个"
+                return
+            }
+            when (plan.kind) {
+                ChainKind.EK98937 -> runEk98937(managerPkg, plan.kernel)
+                ChainKind.CALIB -> runCalib(managerPkg.orEmpty(), plan.kernel)
+                ChainKind.EK53361 -> runEk53361(managerPkg.orEmpty(), plan.kernel)
+                ChainKind.EK99235 -> runEk99235(managerPkg.orEmpty(), plan.kernel)
+                // 99491 的放行与字节选择在引擎里（它按 useEk99491tracefs 走 wacom 分支）。
+                ChainKind.EK99491, ChainKind.UID0 -> runUid0(managerPkg, plan.kernel)
+            }
+        } catch (ce: CancellationException) {
+            // 9.644: 取消不是失败，必须原样重抛给协程框架；状态记清楚，busy 由 finally 复位。
+            lastFail = "已取消"
+            log("! run#" + rid + " cancelled")
+            throw ce
+        } catch (t: Throwable) {
+            lastFail = t.message ?: t.javaClass.simpleName
+            log("! exception: " + (t.message ?: t.javaClass.simpleName))
+        } finally {
+            if (runJob === selfJob) runJob = null
+            busy = false
+            stage = ""
+            phase = null
+            persistLogs = false          // 下一轮 start() 再打开，避免常驻写盘
+            // 不要无条件 refresh：它会用 hasRootNow() 覆盖本轮判定
+            // （成功后 Shell 断开时会把「已提权」翻回「未就绪」）。
+            // 本轮已由 settleOnModule 裁决（含提前返回的“模块已在”分支）就不再探测覆盖。
+            if (!settledThisRun && !rooted) refresh()
         }
-        runJob = job
-        job.start()
+    }
+
+    /** 默认链 / wacom 链共用：都由引擎决定 payload、cfg 与 warm-up。 */
+    private suspend fun runUid0(managerPkg: String?, kernel: String) {
+        val app = getApplication<Application>()
+        val safeMode = app.getSharedPreferences("run", Context.MODE_PRIVATE)
+            .getBoolean("safe_mode", false)
+        log("· manager: " + managerPkg)
+        log("· kernel: " + kernel)
+        log("==== start: one-tap extract (uid0) ====")
+        if (safeMode) log("· safe mode: on")
+        // 9.445: one tap = one run.
+        // The automatic retry never bought anything: exp.bootid is written before
+        // arming, so fire_guard() refuses the second round on the same boot
+        // ("boot ... already ran a fire run") and the App mapped that to PARKED -
+        // a misleading log that looked like an anchor was parked.
+        val outcome = withContext(Dispatchers.IO) {
+            engine.run(Modes.byId("chain_uid0"), false, ::log, managerPkg, safeMode, onPhase = ::markPhase)
+        }
+        log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
+        if (outcome.stage.endsWith(":PARKED")) {
+            log("! 本次开机已尝试过一次且失败；本次开机只允许触发一次，请重启手机后再试")
+        }
+        if (outcome.detail.isNotBlank()) log(outcome.detail)
+        if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
     }
 
     /** EK-98937（GhostLock 原生引擎）独立链路：提权与 ksud 装载由原生引擎完成，成败统一由 /proc/modules 判定。 */
-    private suspend fun runEk98937(managerPkg: String?) {
+    private suspend fun runEk98937(managerPkg: String?, kernel: String) {
         val app = getApplication<Application>()
         log("==== start: EK-98937 (GhostLock native engine) ====")
-        val kernel = withContext(Dispatchers.IO) { runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("") }
-        val outcome = withContext(Dispatchers.IO) { Ek98937.run(app, kernel, ::log, ::stage) }
+        log("· kernel: " + kernel)
+        val outcome = withContext(Dispatchers.IO) {
+            Ek98937.run(app, kernel, ::log, ::stage, onPhase = ::markPhase)
+        }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg)) log("✓ /proc/modules 已有 ksud；open manager")
+        if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
     }
 
-    private suspend fun runEk99235(managerPkg: String) {
+    private suspend fun runEk99235(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
         log("==== start: EK-99235 (tracefs hist UAF -> five writes -> 99491 stage) ====")
         log("· manager: " + managerPkg)
-        val kernel = withContext(Dispatchers.IO) {
-            runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
-        }
-        log("· kernel: " + kernel.ifEmpty { "?" })
+        log("· kernel: " + kernel)
         // 9.540: 开箱即用 —— 99235 直接走 53361 引擎 kaslrleak 运行时算 slide，
         // 不依赖 ek-calib / device.cfg 预标定（未标定的内核那条路会白跑一趟）。
         val outcome = withContext(Dispatchers.IO) {
-            Ek99235.run(app, managerPkg, kernel, ::log, ::stage)
+            Ek99235.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg)) log("✓ /proc/modules 已有 ksud；open manager")
+        if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
     }
-    private suspend fun runEk53361(managerPkg: String) {
+
+    private suspend fun runEk53361(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
         log("==== start: EK-53361 (manager so -> extractko -> loadko) ====")
-        log("· manager: $managerPkg")
-        val kernel = withContext(Dispatchers.IO) {
-            runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
-        }
-        log("· kernel: " + kernel.ifEmpty { "?" })
+        log("· manager: " + managerPkg)
+        log("· kernel: " + kernel)
         // 9.477: run() 内部是阻塞式（push 资产 + 死等 shell 输出，最长 30 分钟）。
         // 之前直接跑在 viewModelScope(Main) 上 ⇒ 整条链期间主线程被占死 = ANR「app 未响应」。
         val outcome = withContext(Dispatchers.IO) {
-            Ek53361.run(app, managerPkg, kernel, ::log, ::stage)
+            Ek53361.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
-        if (settleOnModule(managerPkg)) log("✓ /proc/modules 已有 ksud；open manager")
+        if (settleOnModule(managerPkg, outcome)) log("✓ /proc/modules 已有 ksud；open manager")
     }
 
-    private suspend fun runCalib(managerPkg: String) {
+    private suspend fun runCalib(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
         log("==== start: CVE-2026-98937 calibrate -> CVE-2026-98260 inject ====")
-        log("· manager: $managerPkg")
+        log("· manager: " + managerPkg)
+        log("· kernel: " + kernel)
 
         // 同一次开机只能安全跑一次（UAF 是一次性资源；注入成功后还会留下驻留进程 + 僵尸）。
         // EK-CORE 分支由 ExtractEngine 判；EK-CALIB 走自己的前置流程，必须自己判一次。
-        val bootId = runCatching {
-            Shell.exec("cat /proc/sys/kernel/random/boot_id 2>/dev/null").second.trim()
-        }.getOrDefault("")
-        val prefs = app.getSharedPreferences("run", android.content.Context.MODE_PRIVATE)
+        val bootId = withContext(Dispatchers.IO) {
+            runCatching { Shell.exec("cat /proc/sys/kernel/random/boot_id 2>/dev/null").second.trim() }
+                .getOrDefault("")
+        }
+        val prefs = app.getSharedPreferences("run", Context.MODE_PRIVATE)
         val lastOk = prefs.getString("last_ok_boot", null)
         if (bootId.isNotEmpty() && bootId == lastOk) {
-            log("[guard] already succeeded this boot (boot_id=${bootId.take(8)}); refuse repeat run")
-            lastFail = "already rooted once this boot; one run per kernel, reboot to retry"
+            log("[guard] already succeeded this boot (boot_id=" + bootId.take(8) + "); refuse repeat run")
+            lastFail = "本次开机已经成功过一次；同一颗内核一次开机只跑一次，重启后再试"
             return
         }
-        log("[guard] boot_id=${bootId.take(8).ifEmpty { "?" }} lastOk=${lastOk?.take(8) ?: "none"}")
+        log("[guard] boot_id=" + bootId.take(8).ifEmpty { "?" } + " lastOk=" + (lastOk?.take(8) ?: "none"))
 
         // 9.7xx: tracefs 放行度探测 + 事件自检原先无条件跑在关键路径上（3–4 次往返、
         // 一次 push 脚本），结果只进日志、不决定成败。现在挪到标定失败的兜底分支：
         // 标定成功时它们纯属噪声，失败时才是解释「为什么退到 call_site 注入」的证据。
-        stage = "CVE-2026-98937 · 标定（自有）"
-        val own = EkCalib.calibrateOwn(app, ::log)
+        markPhase(RunPhase.EXEC)
+        stage = "标定（自有）"
+        val own = withContext(Dispatchers.IO) { EkCalib.calibrateOwn(app, ::log) }
         val slideHex: String?
         if (own == null) {
             slideHex = null
             val allowed = EkCalib.tracefsAllowed(app)
-            stage = "CVE-2026-98937 · 事件自检"
+            stage = "事件自检"
             val preflightOk = EkCalib.preflight(app, ::log)
-            log("· tracefs check: ${if (allowed) "ok" else "restricted (calibration uses perf)"}")
-            log("· preflight: ${if (preflightOk) "tracefs events available" else "tracefs events denied (calibration falls back to perf)"}")
+            log("· tracefs check: " + (if (allowed) "ok" else "restricted (calibration uses perf)"))
+            log("· preflight: " + (if (preflightOk) "tracefs events available" else "tracefs events denied (calibration falls back to perf)"))
             log("! calibration gave no slide: fall back to CVE-2026-98260 base (call_site); inject anyway")
         } else {
             slideHex = own.first
             val pageHex = own.second.ifBlank { "0xffffff7f80000000" }
-            log("✓ calibrate: slide=$slideHex page_offset=$pageHex")
+            log("✓ calibrate: slide=" + slideHex + " page_offset=" + pageHex)
         }
 
-        stage = "CVE-2026-98937 · 注入（CVE-2026-98260 判据）"
+        stage = "注入（CVE-2026-98260 判据）"
         val outcome = withContext(Dispatchers.IO) {
             engine.run(
                 Modes.byId("chain_uid0"),
@@ -653,20 +789,20 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 // 本轮已在本方法内跑过 calibrateOwn：不要再让 ExtractEngine 在
                 // needsExternalCal 分支里重跑一遍（+7 次往返）。
                 skipExternalCal = true,
+                onPhase = ::markPhase,
             )
         }
-        log("---- result: ${outcome.stage} ok=${outcome.ok} ----")
+        log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.detail.isNotBlank()) log(outcome.detail)
-        // Only the live module counts. Neither the flow's report nor a second su probe is a verdict.
+        // Only the live module counts. Neither the flow report nor a second su probe is a verdict.
         // settleOnModule 已经统一把 last_ok_boot / last_ok_manager 落盘，这里只补一条日志。
-        if (settleOnModule(managerPkg)) {
+        if (settleOnModule(managerPkg, outcome)) {
             log("✓ /proc/modules 已有 ksud；open manager")
             if (bootId.isNotEmpty()) {
-                log("[guard] recorded success for this boot (boot_id=${bootId.take(8)})")
+                log("[guard] recorded success for this boot (boot_id=" + bootId.take(8) + ")")
             }
         }
     }
-
     private fun probeSuDirectly(): Boolean = parseSuUid(
         runCatching {
             val p = ProcessBuilder("/system/bin/sh", "-c", "su -c id 2>/dev/null || /system/bin/su -c id 2>/dev/null")

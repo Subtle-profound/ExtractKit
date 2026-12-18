@@ -528,23 +528,24 @@ class GlassMainActivity : ComponentActivity() {
     ): String {
         // 执行链路一换，这里跟着换：内核适配只报当前链路真正能跑的内核
         if (ek98937) {
-            val hit = Ek98937.KERNELS.any { it == kernel }
-            val lkm = Ek98937.lkmAsset(kernel)
-            return when {
-                hit && lkm != null -> "已适配"
-                hit -> "需随包模块"
-                lkm != null -> "已适配"
-                else -> "需随包模块"
-            }
+            // 与 ChainGate 同一份真值：这条链在 App 侧恒不可跑 —— Ek98937.run 的 opsHex 恒为
+            // null，abiGate 必判 GATE_UNVERIFIED。原来这里按内置表写「已适配」，等于让用户点一个
+            // 必然失败的选项，所以只报不可用，不再看表。
+            return "不可用（App 未传 ops 计划）"
         }
         if (ek99491TracefsRaw) {
             return Ek99491Symbols.label(Ek99491Symbols.plan(this, kernel))
         }
         if (ek99235) {
-            val hit = Ek99235Table.forKernel(kernel)
-            if (hit != null) return "已适配"
+            // 三态而不是两态：表内有这条内核但随包缺 53361 kaslr profile 时（g52c2/g5fd3），
+            // 默认调用会在 Ek99235.run 启动前以 EK99235_NO_KASLR 快速失败 —— 先说要补什么，
+            // 别让「已适配」把人骗去跑一轮。
             val calibrated = runCatching { EkSymsStore.textFor(this, kernel) }.getOrNull() != null
-            return if (calibrated) "已适配" else "需标定"
+            return when (Ek99235Table.readiness(kernel, localCalibrated = calibrated)) {
+                Ek99235Table.Readiness.READY -> "已适配"
+                Ek99235Table.Readiness.NEEDS_KASLR -> "需补 kaslr 标定"
+                Ek99235Table.Readiness.NEEDS_CALIBRATION -> "需标定"
+            }
         }
         if (ek) {
             // 53361 吃的是 per-build profile（build token 精确匹配），与 98260 的六支矩阵、

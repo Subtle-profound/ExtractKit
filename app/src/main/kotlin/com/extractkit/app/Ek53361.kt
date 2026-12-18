@@ -53,6 +53,8 @@ internal object Ek53361 {
         kernel: String,
         log: (String) -> Unit,
         onStage: (String) -> Unit,
+        /** ① 推送文件 / ② 执行提权 两段由调用方上屏。 */
+        onPhase: ((RunPhase) -> Unit)? = null,
     ): Outcome {
         val engine = asset(ctx, ENGINE_ASSET)
             ?: return Outcome(false, "EK53361_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET")
@@ -128,6 +130,7 @@ internal object Ek53361 {
         )
         // 9.478: 先诊断再落盘 —— 上一版 push 在设备侧 stat 到 0 B 却没有任何异常，
         // 所以把身份 / 目录属主 / 剩余空间 / 残留一起打进日志，清干净再推。
+        onPhase?.invoke(RunPhase.PREPARE)
         val (mk, mkOut) = Shell.exec(
             "echo id-probe; id; rm -rf $DIR 2>/dev/null; mkdir -p $DIR && chmod 777 $DIR; " +
                 "ls -ldn $DIR 2>&1; df -h /data 2>/dev/null | tail -n 1",
@@ -196,6 +199,7 @@ internal object Ek53361 {
         log("· ek53361: 已就位 $DIR")
 
         // POSIX 前缀赋值：脚本与它 fork 的引擎都能读到 EK53361_MGR
+        onPhase?.invoke(RunPhase.EXEC)
         val session = Shell.stream("EK53361_MGR=" + shellWord(managerPkg) + " sh $SCRIPT", tracked = true)
             ?: return Outcome(false, "EK53361_NO_SHELL", Shell.error() ?: "UserService 未连接")
 
@@ -290,9 +294,18 @@ internal object Ek53361 {
             append(notes.toString().takeLast(1200))
         }.trim()
         if (!ok) log("! ek53361: $result")
+        // m01283③：失败码就是结果行首 token（R0…R13），界面据此显示具体原因，不再统一成一句话。
+        val failCode = result.trim().substringBefore(' ')
+        val stage = if (ok) {
+            "EK53361_OK"
+        } else if (failCode.matches(Regex("R[0-9]+"))) {
+            "EK53361_" + failCode
+        } else {
+            "EK53361_FAILED"
+        }
         return Outcome(
             ok,
-            if (ok) "EK53361_OK" else "EK53361_FAILED",
+            stage,
             detail,
             verify = (listOf("EK53361_MGR=" + layers.mgrState) + notes.toString().lines().filter { it.startsWith("EK53361_") }).takeLast(12),
         )

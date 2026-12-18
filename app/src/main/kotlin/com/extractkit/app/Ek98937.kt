@@ -96,7 +96,7 @@ internal object Ek98937 {
      * A nonblank plan uses [initTaskOffHex] when supplied, otherwise derives init_task from the release-exact calibrated symbols.
      * An already-live kernelsu module is reused (OK) before any ABI decision, matching the chain shortcut.
      */
-    suspend fun run(ctx: Context, kernel: String, log: (String) -> Unit, onStage: (String) -> Unit, baseHex: String? = null, opsHex: String? = null, initTaskOffHex: String? = null): Outcome {
+    suspend fun run(ctx: Context, kernel: String, log: (String) -> Unit, onStage: (String) -> Unit, baseHex: String? = null, opsHex: String? = null, initTaskOffHex: String? = null, onPhase: ((RunPhase) -> Unit)? = null): Outcome {
         val (_, modules) = Shell.exec("grep '^kernelsu ' /proc/modules 2>/dev/null || true")
         if (moduleLive(modules)) {
             log("[ek98937] kernelsu already live; reuse")
@@ -120,6 +120,7 @@ internal object Ek98937 {
         val helperBytes = if (rootLayout == null) assets.getValue("ek98937_root.ko") else {
             Ek98937Root.patch(assets.getValue("ek98937_root.ko"), rootLayout) ?: return Outcome(false, "EK98937_ROOT_LAYOUT", "98937: root helper does not match calibrated task layout")
         }
+        onPhase?.invoke(RunPhase.PREPARE)
         val (mk, mo) = Shell.exec("rm -rf ${DIR}; mkdir -p ${DIR}/relay ${DIR}/lkm; chmod 777 ${DIR} ${DIR}/relay")
         if (mk != 0) return Outcome(false, "EK98937_DIR", mo)
         for ((p, bytes) in assets) {
@@ -154,6 +155,7 @@ internal object Ek98937 {
             "EK98937_INIT_TASK_OFF=" + h + " "
         }
         // 9.644: tracked 会话可被真正终止；循环每轮响应协程取消。
+        onPhase?.invoke(RunPhase.EXEC)
         val session = Shell.stream(opsEnv + taskEnv + env + "sh ${DIR}/ek98937_chain.sh", tracked = true) ?: return Outcome(false, "EK98937_SHELL", "UserService unavailable")
         val q = LinkedBlockingQueue<String>()
         val readError = java.util.concurrent.atomic.AtomicReference<String?>(null)

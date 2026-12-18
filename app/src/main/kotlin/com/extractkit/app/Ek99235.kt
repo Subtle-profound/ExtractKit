@@ -47,6 +47,8 @@ internal object Ek99235 {
         log: (String) -> Unit,
         onStage: (String) -> Unit,
         slideHex: String? = null,
+        /** ① 推送文件 / ② 执行提权 两段由调用方上屏。 */
+        onPhase: ((RunPhase) -> Unit)? = null,
     ): Outcome {
         if (managerPkg.isBlank())
             return Outcome(false, "EK99235_NO_MANAGER", "没有根管理器包名，装不了 ksud")
@@ -123,6 +125,7 @@ internal object Ek99235 {
         )
 
         // 9.542 装管理器改用 99491 那套：App 下发 ksu_stage.sh，harness cmd 在 permissive 窗口跑它
+        onPhase?.invoke(RunPhase.PREPARE)
         if (!ManagerAudit.deploy(ctx))
             return Outcome(false, "EK99235_NO_STAGE", "ksu_stage.sh 下发失败（ManagerAudit.deploy）")
         log("· ek99235: 引擎 " + harness.size + " B / profile " + prof.size + " B / 99491 stage 已下发")
@@ -152,6 +155,7 @@ internal object Ek99235 {
         // 内核号由 App 直接给出，省掉脚本里 uname -r 的两次 fork（脚本只在缺省时才问）。
         val releaseEnv = "EK99235_RELEASE=" + shellWord(kernel) + " "
         val slideEnv = if (manualSlide) releaseEnv + "EK99235_SLIDE=" + shellWord(slideHex) + " " else releaseEnv
+        onPhase?.invoke(RunPhase.EXEC)
         val session = Shell.stream(slideEnv + "EK99235_MGR=" + shellWord(managerPkg) + " sh $SCRIPT", tracked = true)
             ?: return Outcome(false, "EK99235_NO_SHELL", Shell.error() ?: "UserService 未连接")
         val queue = LinkedBlockingQueue<Any>()
@@ -230,9 +234,12 @@ internal object Ek99235 {
             append(notes.toString().takeLast(1200))
         }.trim()
         if (!ok) log("! ek99235: $result")
+        // m01283③：脚本只有 why=token，把它带到 stage 上，界面才能说清失败原因。
+        val whyTok = layers.why.trim().uppercase().replace('-', '_')
+        val stage = if (ok) "EK99235_OK" else if (whyTok.isNotEmpty()) "EK99235_" + whyTok else "EK99235_FAILED"
         return Outcome(
             ok,
-            if (ok) "EK99235_OK" else "EK99235_FAILED",
+            stage,
             detail,
             verify = (listOf("EK99235_MGR=" + layers.mgrState) + notes.toString().lines().filter { it.startsWith("EK99235_") }).takeLast(12),
         )

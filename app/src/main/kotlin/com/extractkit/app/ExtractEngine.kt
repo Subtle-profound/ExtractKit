@@ -448,6 +448,8 @@ class ExtractEngine(
         pfnBaseHex: String? = null,
         /** 调用方（runCalib）已经自己跑过一轮标定；别再重复跑一遍。 */
         skipExternalCal: Boolean = false,
+        /** ① 推送文件 / ② 执行提权 两段由调用方上屏。 */
+        onPhase: ((RunPhase) -> Unit)? = null,
     ): Outcome = withContext(Dispatchers.IO) {
         // 点击后不再先跑一次 `su -c id` 探「开跑前是否已有 root」：那是点击后的第一个阻塞点
         // （su 未授权时会一直等），而它的唯一用途是「要不要记开机成功」，这件事已经由
@@ -457,7 +459,7 @@ class ExtractEngine(
             val singleStage = if (ManagerAudit.deploy(ctx)) ManagerAudit.SCRIPT else null
             return@withContext runSingle(
                 mode, allowUnmatched, onStageUpdate, managerPkg, safeMode, slideHex, pfnBaseHex,
-                singleStage,
+                singleStage, onPhase,
             )
         }
         // 同一次开机只允许成功一次：UAF 是一次性资源，成功后再跑等于对已释放的槽位再写一遍。
@@ -540,7 +542,7 @@ class ExtractEngine(
             // 9.233：stageScript 必须传下去。runSingle 里 EK_KSU_MODE/EXTRACTKIT_STAGE
             // 都依赖它非空，漏传就退回纯 uid0（真机表现：uid=0 成功但管理器没加载）。
             val out = runSingle(
-                step, allowUnmatched, onStageUpdate, managerPkg, safeMode, slide, pfnBase, stageScript,
+                step, allowUnmatched, onStageUpdate, managerPkg, safeMode, slide, pfnBase, stageScript, onPhase,
             )
             last = out
             if (!out.ok) {
@@ -558,25 +560,11 @@ class ExtractEngine(
             }
         }
         val done = last ?: Outcome(false, "CHAIN", "empty chain")
-        // 只有 ksud 模块真的加载了才记 last_ok_boot（uid0 本身不是证据）。
-        if (done.ok && bootId.isNotEmpty()) {
-            // 9.668: 单步链的成功判据是 uid0；开机级成功记录必须与模型层一致——
-            // 只有 ksud/kernelsu 模块真的出现在 /proc/modules 里才落盘，避免把
-            // 「拿到 uid0 但模块没加载」记成整次开机已成功。
-            // 6s 足够：驻留进程里 ksud 紧接着装载；这里只用于写开机记录，
-            // RunModel.settleOnModule 之后还会等一次，原来 20s 纯属重复等待。
-            val moduleLoaded = observeKsudModule(6_000L) == ModuleObservation.LOADED
-            if (moduleLoaded) {
-                // 9.384：连同这次用的管理器包名一起记，Shizuku 不在时首页也能点开它。
-                prefs.edit()
-                    .putString("last_ok_boot", bootId)
-                    .putString("last_ok_manager", managerPkg.orEmpty())
-                    .apply()
-                log("[guard] recorded success for this boot (boot_id=${bootId.take(8)})")
-            } else {
-                log("[guard] uid0 seen but ksud module not loaded; not recording boot success")
-            }
-        }
+        // 成功只由 RunModel.settleOnModule 一处裁决并落盘（m01283 第 4/5 条：单一判据）。
+        // 这里原来自己再 observeKsudModule(6s)、再写一次 last_ok_boot —— 与模型层 2s 窗并行，
+        // 两侧看到的时间点不同就会出现「prefs 记了本次开机成功、横幅却报未成功」的两份事实。
+        // 现在只留一行诊断，落盘权交给唯一裁决点。
+        if (done.ok) log("[guard] 链路拿到结果；管理器注册与开机成功记录由界面层统一判定")
         done
     }
 
@@ -589,6 +577,7 @@ class ExtractEngine(
         slideHex: String? = null,
         pfnBaseHex: String? = null,
         stageScript: String? = null,
+        onPhase: ((RunPhase) -> Unit)? = null,
     ): Outcome = withContext(Dispatchers.IO) {
         // 管理器包名：payload 用它决定 ksud late-load --package-name。
         // 传不进去就会退回编译期默认（com.sukisu.ultra），选别的管理器会「提权成功但没接管」。
@@ -651,14 +640,10 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
                 env,
             )
         }
-        // 9.156：预检 mode 已下架（见 PayloadCatalog.Modes 注释），这里不再有豁免分支。
-        if (!env.tracefs) {
-            return@withContext Outcome(
-                false, "NO_TRACEFS",
-                "tracefs not writable: no k_itimer address or KASLR slide; leak/reclaim cannot proceed.",
-                env,
-            )
-        }
+        // m01283 第 7 条：tracefs 是**执行期**资源，不在起跑前挡人。探到的只是通用可写性，
+        // 而 payload 真正要的是 rss_stat/trigger 可写与 trace_pipe_raw 可读 —— 探针≠判据，
+        // 所以这里只留一行线索，真挂了由链自己吐出具体原因（ExtractEngine.kt:226 的 probe 仍保留）。
+        if (!env.tracefs) log("· tracefs 不可写：leak 可能拿不到 k_itimer / slide，继续执行，由链报原因")
 
         // 安全模式用 work 目录里的标记文件传给 ksu_stage.sh（env 会被 execve 清掉，文件最稳）
         val safeFlag = "$WORK_DIR/safe_mode"
@@ -704,7 +689,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
                 else -> "calibrated for " + cal
             }
             log("· wacom payload: " + wp.name + " (" + src + "; single pass, stage runs as uid=0)")
-            return@withContext runEk99491tracefsChain(wp, env, mgrSafe, onStageUpdate)
+            return@withContext runEk99491tracefsChain(wp, env, mgrSafe, onStageUpdate, onPhase)
         }
         log("· payload: " + pickedPayload.name + (if (Payloads.fam(kernelFam, env.kernel) != null) "（族内字节）" else if (pickedPayload === Payloads.ADAPTIVE_612) "（adaptive 候选）" else "（通用字节）") + "（全族统一，无分支）family=" +
             (kernelFam ?: "out-of-matrix"))
@@ -712,6 +697,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
 
         // 9.135：deploy() 曾在重构里被漏掉，导致设备上一直是旧二进制（日志看不出变化）。
         // 每次执行前都核对/推送，payload 里的 build 标记也会把版本打到日志里。
+        onPhase?.invoke(RunPhase.PREPARE)
         if (!deploy(listOf(pickedPayload), cfgBytes, cfgKnown = true)) {
             log("! payload deploy failed; aborted (avoid running stale binary)")
             return@withContext Outcome(false, "DEPLOY", "payload deploy failed (see log)")
@@ -755,6 +741,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         log("· manager pkg: ${mgrSafe ?: "unset (payload uses com.sukisu.ultra)"}")
         onStageUpdate("run ${pickedPayload.name} ${mode.args.ifEmpty { "(default)" }}")
         log("---- main chain: ${pickedPayload.name} ${mode.args} ----")
+        onPhase?.invoke(RunPhase.EXEC)
         val res = stream(
             cmd = RunEnv.command(
                 WORK_DIR, pickedPayload.name, mode.args, managerPkg, slideHex, pfnBaseHex, stageScript,
@@ -1240,11 +1227,13 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         env: Env,
         managerPkg: String?,
         onStageUpdate: (String) -> Unit,
+        onPhase: ((RunPhase) -> Unit)? = null,
     ): Outcome = withContext(Dispatchers.IO) {
         val binName = WACOM_BIN
         val binPath = WACOM_PATH
         val baseDir = CHAIN_DIR
         val fbDir = FALLBACK_CHAIN_DIR
+        onPhase?.invoke(RunPhase.PREPARE)
         onStageUpdate("deploy " + wp.name)
         val bytes = assetBytes(wp.asset)
         if (bytes == null) {
@@ -1335,6 +1324,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         val chainCmd = "cd /data/local/tmp && exec ./" + binName + " --mode=" + branch + " --ksu" +
             " --workdir " + chainDir + " --profile " + Ek53361.shSingleQuote(prof) + " --ksu-manager " + Ek53361.shSingleQuote(mgr) + " 2>&1 | tee " + Ek53361.shSingleQuote(runLog)
         log("---- ek99491tracefs payload: " + chainCmd)
+        onPhase?.invoke(RunPhase.EXEC)
         onStageUpdate("ek99491tracefs payload (" + branch + " + ksu)")
         val res = stream(
             cmd = chainCmd,
