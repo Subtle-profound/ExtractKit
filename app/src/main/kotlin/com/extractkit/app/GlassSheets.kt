@@ -218,11 +218,10 @@ internal fun BackendSheet(onClose: () -> Unit) {
             { pick(ek99235 = true) },
             null,
         )
-        // 第五条链：唯一一条 release 整串匹配、不带「标定/前缀」回落的链，
-        // 所以副标题直接写清「表内 kernel 才有 profile」。
+        // 第五条链：原理同前三条，一句写完。release 是整串匹配，表内没有的内核只能在标定页拿这颗镜像现场生成。
         RowItem(
             "CVE-2026-143204 · TCP OOO-queue UAF",
-            "上游原样 · 仅表内 2 个 release · uid0 后交 ksu_stage",
+            "TCP OOO skb UAF · 泄 cred · selinux+cred 五写 · 需 tracefs",
             if (useEk143204) SheetOk else SheetSub,
             { pick(ek143204 = true) },
             null,

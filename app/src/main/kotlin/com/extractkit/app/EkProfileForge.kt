@@ -242,10 +242,20 @@ internal object EkProfileForge {
     private const val P143204_TXOPT = 64L
     private const val P143204_BINDER_ALIGN = 1024L
 
-    /** 29 份 D:/boot 镜像里这条链只在 39 位 VA 的 6.6/6.12/6.18 上成立；其他 KMI 连几何都不对。 */
+    /**
+     * 这条链能覆盖哪些 KMI：只看几何是否成立，不看版本号写法。
+     *
+     * 本机 D:/boot 的 36 份镜像推到 29 条 profile，落在 5.15 / 6.1 / 6.6 / 6.12 四族（6.18 是上游给的一加 PYB110）；
+     * 5.4.295-qgki 那两张没有 BTF，推不出偏移，不进表。5.15 有独立佐证：HAN-Root（Origins-Eternity/HAN-Root，
+     * Apache-2.0）给 5.15.194 写的参数表里 KP_SELINUX_STATE/KP_ANON_PIPE_BUF_OPS 与我们 BTF+符号表推出来的
+     * sym_selinux_state/sym_anon_pipe_buf_ops 逐位相同，且它注明 5.15.180 与 5.15.194 结构布局一致 —— 
+     * 即 5.15 族的偏移与 6.x 一样可由镜像现场推出，不是死版。
+     *
+     * 不在这个集合里的（4.x/5.4/5.10）连 BTF 几何都没验过，直接给「不适配」，省得白跑一遍解析。
+     */
     fun supports143204(kernel: String): Boolean {
         val kmi = kernel.substringBefore('-').split('.').take(2).joinToString(".")
-        return kmi == "6.6" || kmi == "6.12" || kmi == "6.18"
+        return kmi in setOf("5.15", "6.1", "6.6", "6.12", "6.18")
     }
 
     private fun hexOrDec(v: Long): String = v.toString()

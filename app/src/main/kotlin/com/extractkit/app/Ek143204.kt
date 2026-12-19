@@ -72,7 +72,7 @@ internal object Ek143204 {
             return Outcome(false, "EK143204_NO_MANAGER", "没有根管理器包名，装不了 ksud")
         }
 
-        // profile 两个来源（9.688 用户 m11905）：本机标定生成的那份优先，其次才是随包的上游两份。
+        // profile 两个来源（9.690 用户 m12731 恢复全内核表）：本机标定生成的那份优先，其次才是随包的 29 条内置表。
         // 两者都只认 uname -r 全串相等 —— 上游 profile.c 就是 strcmp，近似匹配会被它自己拒跑。
         val hit = Ek143204Table.forRelease(kernel)
         val localProf = Ek143204Store.bytesFor(ctx, kernel)
@@ -91,9 +91,7 @@ internal object Ek143204 {
             else -> return Outcome(
                 false,
                 "EK143204_NO_KERNEL",
-                "143204 内置表里有 ${Ek143204Table.ENTRIES.size} 条上游 profile（" +
-                    Ek143204Table.summary() + "），这台（$kernel）不在表内，本机也还没标定出它的 profile。" +
-                    "上游 uar 用 strcmp 整串比对 uname -r，差一个字符就拒跑，所以这里不做前缀/KMI 放宽：" +
+                "143204：" + Ek143204Table.summary() + "；这台（$kernel）不在表内，本机也还没标定出它的 profile。" +
                     "换一台表内的内核，或者去「标定」页导入这颗内核的 boot.img 现场生成一份",
             )
         }

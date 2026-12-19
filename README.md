@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.689 (versionCode 878) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.689.apk` |
+| 当前版本 | 9.690 (versionCode 879) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.690.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -54,13 +54,14 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | CVE-2026-53361 | `Ek53361.kt` | AF_UNIX GC OOB，__skb_unlink 满宽写 | ko 从已装管理器 `.so` 现场抽（引擎 `extractko`，9.680 起不随包任何 ko，vermagic 主.次 不符即 R10）；bindko / loadko / 动态管理器注册；uid0 + 模块 live + 管理器显示工作 |
 | CVE-2026-99235 | `Ek99235.kt` | tracefs hist field_var UAF，写 __static_call_update + prepare_creds → KSU | KSU_LOADED（唯一带 CFI 绕过） |
 | CVE-2026-99491 | `WacomBuiltin` + payload | Wacom / ksu_stage 装载 | tracefs 分支判定 |
-| CVE-2026-143204 | `Ek143204.kt` | TCP out-of-order-queue UAF（sock 角色转换后浅拷贝 OOO 队列，purge 释放父仍持指针的 skb）→ 32 位减法写改 cred | per-build profile：随包 2 条上游 profile（vivo 6.12.58 `ek143204-pd2618-gdf8d34.json` / 一加 6.18.21 `ek143204-pyb110-g5489049.json`，`strcmp` 整串比对 `uname -r`，不做前缀/KMI 放宽）+ 本机标定页生成的 `files/ek143204/p-<hash>.json`（优先取用）；uar 拿到 uid0 + 满 caps 后交 `ksu_stage.sh` 装模块；uid0 + 模块 live。本机 6.6.118 实测不可行（m11507：637 条过滤器即 `ENOMEM`，Stage A 1/384 usable） |
+| CVE-2026-143204 | `Ek143204.kt` | TCP out-of-order-queue UAF（sock 角色转换后浅拷贝 OOO 队列，purge 释放父仍持指针的 skb）→ 32 位减法写改 cred | per-build profile：随包 29 条（2 条上游发布 vivo 6.12.58 `pd2618` / 一加 6.18.21 `pyb110` + 27 条按 `D:/boot` 镜像现场推出的 5.15/6.1/6.6/6.12）；上游 `strcmp` 整串比对 `uname -r`，不做前缀/KMI 放宽，表内没有的内核去「标定」页生成 `files/ek143204/p-<hash>.json`（优先取用）；uar 拿到 uid0 + 满 caps 后交 `ksu_stage.sh` 装模块；uid0 + 模块 live。本机 6.6.118 实测不可行（m11507：637 条过滤器即 `ENOMEM`，Stage A 1/384 usable） |
 
 **统一成功判据（9.651+）**：所有运行链路的最终判据只有一个——`/proc/modules` 中出现 `kernelsu`/`ksu`/`ksud` 即为成功。`RunModel.kt` 的 `ksudModuleIsSuccess()` 只在 `LOADED` 时为真；`settleOnModule()` 是各运行分支的共同收尾，无论引擎自报成功或失败都会重读，只有模块在才记 `rooted=true`。
 
 **99235 包装脚本（9.651+）**：`ek99235_chain.sh` 的 `module_live()` 直接检查 `/proc/modules` 的同组模块名；预装模块在 KASLR、harness 之前即可返回 `EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1`。执行后只按模块在否输出 OK/FAIL。
 
 **近期修复轨迹**：
+- **9.690**（用户 m12731）：① 143204 卡片说明改成与其他三条同句式的原理一句话（`GlassSheets.kt`），不再写「上游原样 / 仅表内 2 个 release / uid0 后交 ksu_stage」这类实现细节；② 结合 5.x 上游扩适配 —— HAN-Root（`Origins-Eternity/HAN-Root`，Apache-2.0）的 `kernel_params_194.h` 给 5.15.194 写的 `KP_SELINUX_STATE`/`KP_ANON_PIPE_BUF_OPS` 与我们 5.15.194 profile 的 `sym_selinux_state`/`sym_anon_pipe_buf_ops` 逐位相同，且它注明 5.15.180 与 5.15.194 结构布局一致 ⇒ 5.15 族的偏移与 6.x 一样可由镜像现场推：`EkProfileForge.supports143204()` 白名单由 6.6/6.12/6.18 扩到 5.15/6.1/6.6/6.12/6.18；③ 内置表恢复全内核 —— 从 `d34af56` 取回 28 份本机生成 profile，删掉与上游 `pd2618` 同一 release 的那份（避免同内核两份不同 `phle_kobj_delta`），`Ek143204Table` 29 条（`upstreamCount()=2` / `generatedCount()=27`），`tested` 全 false；`Ek143204Test` 的份数/来源/phle/资产总量四处旧断言随之改写。
 - **9.688**（用户 m11708 / m11905）：① 整条 98260 链下架 —— 删 `payload/ek98260`(496,336 B)、`payload/src/ek-core-uid0.c`、`payload/src/ek98260-6.12/`、`docs/98260-flow.md`、`ChainKind.UID0`、`ExtractEngine.deploy()`，`PayloadCatalog` 只剩 `Payloads.WACOM`（6.1/6.6/6.12 同一份 131,776 B）；② 143204 还原上游参数 —— `uar` 换回上游 67,625 B 源码编出的 350,104 B（仅保留 `lateload.inc` 的 `UAR_POST_SH` 集成），9.683–9.687 的门禁取证/辅助对/热过滤器插桩全撤，profile 只留上游 2 条（28 份本机镜像 profile 删除）；③ 标定解析器适配四条链 —— `EkProfileForge.structure143204()/geometry143204()/forge143204()` 按 BTF + kallsyms 现场生成 42 键 JSON，存 `Ek143204Store`（`files/ek143204/p-<hash16>.json`），标定页新增「链路可用性」四行卡逐链报 ✓/缺什么，配置解析器不再被 98260 遗产的 call site 当硬门槛；④ 找包页双胶囊（左「下载全量包」`HonorOtaDownloader.fetchFull` + `FullOtaRunner`，右「下载 boot.img」）；⑤ 未授权点「开始提权」直接跳 Shizuku（退商店再退官网）；⑥ 环境受限横幅加三角警示动画（`WarnGlyph`）。
 - 143204（9.687）：22:11 真机读数推翻了 9.686 的两处前提：optmem 上限档自身就 `ENOMEM`（第二道检查是 `sk_omem_alloc + fsize >= optmem_max`，严格小于 ⇒ 2549 而非 2550），候选表第三项误写 2/2 导致 1/2 档从未被尝试；更要紧的是 850 条（6.8 KB）也 ENOMEM ⇒ 真天花板是 `RLIMIT_MEMLOCK`（64 KiB 软硬）下 **每轮两个** prog 的计费。改为 `probe_pair()` 成对挂载探测、冷却 1500 ms 重试、命中后再冷却再进横扫；`build_hot_filter` 拒绝与全灭都显式打日志。判定与时序未改。
 - 143204（9.686）：9.685 的自适应选长仍只挑到 512 条 —— 阶梯里每个失败档都会先向 `RLIMIT_MEMLOCK` 计入再经 RCU 释放，把后面的探测挤死。反查 `__sk_attach_prog` 确认真闸是 `net.core.optmem_max`（`fsize = len*8 + 80`，本机 20480 ⇒ 上限 2550 条，与「2048 成 / 2560 败」逐位吻合，4096 永远挂不上）。改为 `probe_env()` 按 `optmem_max` 算上限只探一次（`filter_cap=`）、`pick_hot_insns()` 只从上限派生候选并留 RCU 冷却；新增 `[*] leak schedule:` 与 `usable=` 计数。判定与时序未改。

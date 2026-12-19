@@ -88,11 +88,11 @@ NDK="D:/dsh tool/android-ndk-r30" ; "$NDK/toolchains/llvm/prebuilt/windows-x86_6
 | `ek99235_chain.sh` | `assets/payload/ek99235/` | `upstream/aoki-99235/`（**只有 Rust 源，没有 harness**） | 自研壳；变量名口径与 App 不一致（App 导 `EK99235_RELEASE`，脚本读 `CVE99235_RELEASE`——**现存缺陷**） |
 | `symlib/kallsyms/*.ksg` | `assets/symlib/` | boot 镜像 kallsyms（`tools/find-kallsyms.py` 可重建） | 各链共用的全符号表；`linux_kernel_index.tsv` 同目录 |
 | `ek143204_run.sh` / `ek143204_post.sh` | `assets/payload/ek143204/` | 自研（无上游对应物；上游只有 C 里的一体化链路） | 驱动壳 + uid0 侧钩子：uar 起链、四道 sha 钉、尾部转日志、`kill -9` 收掉永挂的 uar；post.sh 只做「开 enforce → 调 ksu_stage.sh → 判活 → 收尾」 |
-| `profiles/ek143204-*.json`（2 份） | `assets/payload/ek143204/profiles/` | 上游 AwesomeHyper 发布（vivo 6.12.58 `pd2618` / 一加 6.18.21 `pyb110`） | 上游原样 42 键 JSON（`verified=1`）。9.688（m11708）删掉 28 份本机生成 profile，随包只留这 2 条；其它内核改成本机标定现场生成（`EkProfileForge.forge143204`，存 `files/ek143204/p-<hash>.json`） |
+| `profiles/ek143204-*.json`（29 份） | `assets/payload/ek143204/profiles/` | 上游 AwesomeHyper 发布 2 份（vivo 6.12.58 `pd2618` / 一加 6.18.21 `pyb110`）+ 本仓库按 `D:/boot` 镜像现场推导 27 份 | 上游原样 42 键 JSON（`verified=1`）；本机生成 27 份同契约、`verified=0`、`tested=0`（5.15 两条、6.1 十二条、6.6 八条、6.12 四条，另有 6.12.58 一份与上游同 release ⇒ 删掉，避免同一内核两份不同 `phle_kobj_delta`）。9.688（m11708）曾只留 2 条，9.690（m12731）恢复全内核覆盖（先适配，跑不跑通另说）；表外内核仍靠标定页生成 `files/ek143204/p-<hash>.json` |
 
 ## 3. 改资产之前必须知道的三件事
 
-1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 121 行）三处必须同步，
+1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 148 行）三处必须同步，
    否则 `PayloadCatalogTest` 先红，装机后推包时的字节校验也会对不上。改完按这个顺序跑：
    `check-artifacts.py --write` → `gen-sums.py --write` → `:app:testDebugUnitTest`。
 2. ~~**`ek98260` 不要用当前源码重编直接替换。**~~ 9.688（m11708）整链下架，源码与字节都已删除；

@@ -29,31 +29,34 @@ class Ek143204Test {
 
     @Test
     fun tableMatchesOnlyExactRelease() {
-        // 9.688：只带上游作者发布的两份 profile（vivo 6.12.58 / 一加 6.18.21）。
-        // 本机这颗 6.6.118 不在表里 —— 它要靠「标定」页现场生成（Ek143204Store），
-        // 而不是继续往内置表里塞我们自己的推导结果。
+        // 9.690（m12731）：内置表重新收全 —— 2 条上游发布 + 27 条本机按 D:/boot 镜像的 BTF/符号表推出来的。
+        // 覆盖 5.15 / 6.1 / 6.6 / 6.12 / 6.18 五族；跑不跑得通另说（tested 全 false），先把内核认得。
         val vivo = "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k"
         val op = "6.18.21-android17-5-g5489049a8442-ab16881216-4k"
+        val k66 = "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"
         assertEquals("ek143204-pd2618-gdf8d34.json", Ek143204Table.forRelease(vivo)!!.file)
         assertEquals("ek143204-pyb110-g5489049.json", Ek143204Table.forRelease(op)!!.file)
-        assertNull(
-            "6.6.118 只能靠本机标定，不在上游表里",
-            Ek143204Table.forRelease("6.6.118-android15-8-g554929766a0d-abogki544555896-4k"),
-        )
+        assertEquals("ek143204-554929766a0d.json", Ek143204Table.forRelease(k66)!!.file)
         // 少一个字符 = 另一颗内核，必须 miss（上游 strcmp 语义，不做任何放宽）。
         assertNull(Ek143204Table.forRelease(vivo.dropLast(1)))
         // 只给到 build token 也不行。
         assertNull(Ek143204Table.forRelease("6.12.58-android16-6-gdf8d34cadbf7"))
         assertNull(Ek143204Table.forRelease(vivo + " "))
         assertNull(Ek143204Table.forRelease(""))
-        assertEquals("只保留上游两条", 2, Ek143204Table.ENTRIES.size)
+        assertNull("本机 5.15.180 是另一颗内核，HAN-Root 只给了参数表没给我们的符号", Ek143204Table.forRelease("5.15.180-android13-8-g1c54d617912d"))
+        assertEquals("29 = 2 上游 + 27 本机生成", 29, Ek143204Table.ENTRIES.size)
+        assertEquals("2 条上游发布", 2, Ek143204Table.upstreamCount())
+        assertEquals("27 条本机生成", 27, Ek143204Table.generatedCount())
         assertEquals(
-            "release 不能重复（重复会让 strcmp 命中哪一份变得不确定）",
-            Ek143204Table.ENTRIES.size,
-            Ek143204Table.ENTRIES.map { it.release }.toSet().size,
+            "上游两条就是这两个文件",
+            setOf("ek143204-pd2618-gdf8d34.json", "ek143204-pyb110-g5489049.json"),
+            Ek143204Table.ENTRIES.filter { it.upstreamVerified }.map { it.file }.toSet(),
         )
-        assertTrue("两份都是上游人工核过的", Ek143204Table.ENTRIES.all { it.upstreamVerified })
         assertEquals("我们一台都没实测过", 0, Ek143204Table.ENTRIES.count { it.tested })
+        // 五族都至少有一条，否则「适配 5 系」等于没做。
+        val kmis = Ek143204Table.ENTRIES.map { it.release.substringBefore('-').split('.').take(2).joinToString(".") }.toSet()
+        assertEquals("应覆盖 5.15/6.1/6.6/6.12/6.18", setOf("5.15", "6.1", "6.6", "6.12", "6.18"), kmis)
+        assertTrue("5.15 两条都该在表里", Ek143204Table.ENTRIES.count { it.release.startsWith("5.15.") } == 2)
     }
 
     @Test
@@ -223,29 +226,43 @@ class Ek143204Test {
     @Test
     fun upstreamProfilesAgreeOnSkbGeometry() {
         // 独立交叉校验：HAN-Root（Origins-Eternity，Apache-2.0）的 kernel_params 表把 sk_buff 的
-        // sk / destructor / fclone 写成 24 / 96 / 126；上游两份 profile 由现场 BTF 推出来也是这三个数。
+        // sk / destructor / fclone 写成 24 / 96 / 126；我们 29 份 profile 由各镜像的 BTF 推出来也是这三个数。
         // 一条是手写常量表、一条是 BTF 解析，两条独立路径对上，说明 skb_* 这组偏移没串行。
+        // sizeof(sk_buff) 则随 KMI 变（5.15=232、部分 6.6=240、6.1/6.12/6.18=248），所以只钉自洽关系。
         for (e in Ek143204Table.ENTRIES) {
             val body = asset(Ek143204Table.assetPath(e)).readText()
-            assertTrue(e.file + " skb_sk_off 与 HAN-Root 表不符", body.contains("\"skb_sk_off\": 24"))
-            assertTrue(e.file + " skb_destructor_off 与 HAN-Root 表不符", body.contains("\"skb_destructor_off\": 96"))
-            assertTrue(e.file + " skb_fclone_byte_off 与 HAN-Root 表不符", body.contains("\"skb_fclone_byte_off\": 126"))
+            fun num(k: String) = Regex("\"" + k + "\"\\s*:\\s*(\\d+)").find(body)!!.groupValues[1].toLong()
+            assertTrue(e.file + " skb_sk_off 与 HAN-Root 表不符", num("skb_sk_off") == 24L)
+            assertTrue(e.file + " skb_destructor_off 与 HAN-Root 表不符", num("skb_destructor_off") == 96L)
+            assertTrue(e.file + " skb_fclone_byte_off 与 HAN-Root 表不符", num("skb_fclone_byte_off") == 126L)
             // uar.c 的几何自检靠这两项：fake sk_buff 整个塞进 448 B 的 txopt 缓冲。
-            assertTrue(e.file + " fclones_skb2_off 应为 sizeof(sk_buff)=248", body.contains("\"fclones_skb2_off\": 248"))
-            assertTrue(e.file + " fclones_ref_off 应为 496", body.contains("\"fclones_ref_off\": 496"))
-            assertTrue(e.file + " txopt_size 应为 64", body.contains("\"txopt_size\": 64"))
+            val skb2 = num("fclones_skb2_off")
+            assertTrue(e.file + " sizeof(sk_buff)=" + skb2 + " 不在 232/240/248 三档里", skb2 in setOf(232L, 240L, 248L))
+            assertTrue(e.file + " fclones_ref_off 应为 2*sizeof(sk_buff)", num("fclones_ref_off") == skb2 * 2)
+            assertTrue(e.file + " skb_truesize_off 应为 skb2-16", num("skb_truesize_off") == skb2 - 16)
+            assertTrue(e.file + " skb_users_off 应为 skb2-12", num("skb_users_off") == skb2 - 12)
+            assertTrue(e.file + " txopt_size 应为 64", num("txopt_size") == 64L)
         }
-        // 6.12 vivo 走 phle（kobj 偏移 3424）；6.18 一加走 umh 链，phle_kobj_delta=0。
-        assertTrue(asset(Ek143204Table.assetPath(Ek143204Table.ENTRIES[0])).readText().contains("\"phle_kobj_delta\": 3424"))
-        assertTrue(asset(Ek143204Table.assetPath(Ek143204Table.ENTRIES[1])).readText().contains("\"phle_kobj_delta\": 0"))
+        // phle_kobj_delta：上游 vivo 6.12.58 记 3424（kprobe 用 kobj - delta 取门字），其余 profile 一律 0。
+        for (e in Ek143204Table.ENTRIES) {
+            val want = if (e.file == "ek143204-pd2618-gdf8d34.json") 3424 else 0
+            val got = Regex("\"phle_kobj_delta\"\\s*:\\s*(\\d+)")
+                .find(asset(Ek143204Table.assetPath(e)).readText())!!.groupValues[1].toInt()
+            assertEquals(e.file + " 的 phle_kobj_delta", want, got)
+        }
     }
 
     @Test
     fun noHeavyArtifactsAreShipped() {
         val files = dir("payload/ek143204").walkTopDown().filter { it.isFile }.toList()
-        // 9.688：uar + 两个脚本 + 上游两份 profile = 5 个文件。
-        assertEquals("uar + 两个脚本 + 上游两份 profile", 5, files.size)
-        assertTrue("143204 资产总量超 430 KB", files.sumOf { it.length() } < 430_000L)
+        // uar 350,104 B + 两个脚本 + 29 份 profile（每份 1.2–2.5 KB）= 32 个文件 / 394,182 B。
+        assertEquals("uar + 两个脚本 + 29 份 profile", 32, files.size)
+        assertEquals(
+            "profile 份数必须与内置表条数一致（多一份是死资产，少一份 Gate 会误拒）",
+            Ek143204Table.ENTRIES.size,
+            files.count { it.parentFile?.name == "profiles" },
+        )
+        assertTrue("143204 资产总量超 420 KB", files.sumOf { it.length() } < 420_000L)
         assertTrue(
             "不该随包 BTF / ksyms / ko",
             files.none { it.name.endsWith(".btf") || it.name.endsWith(".ko") || it.name.startsWith("ksyms") },

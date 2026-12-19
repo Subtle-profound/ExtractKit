@@ -64,10 +64,9 @@ internal object ChainGate {
             else if (Ek143204Store.bytesFor(ctx, kernel) != null) null
             else GateBlock(
                 "无内核匹配",
-                "EK-143204 内置表里有 " + Ek143204Table.ENTRIES.size + " 条上游 profile（" +
-                    Ek143204Table.summary() + "），" + rel +
-                    " 不在表内，本机也还没标定出它的 profile；上游用 strcmp 整串比对 uname -r，" +
-                    "差一个字符就拒跑，不做前缀/KMI 放宽。去「标定」页导入这颗内核的 boot.img 再生成一份",
+                "EK-143204：" + Ek143204Table.summary() + "；" + rel +
+                    " 不在表内，本机也还没标定出它的 profile；上游用 strcmp 整串比对 uname -r，差一个字符就拒跑，" +
+                    "不做前缀/KMI 放宽。去「标定」页导入这颗内核的 boot.img 再生成一份",
             )
         }
     }

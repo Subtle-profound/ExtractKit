@@ -367,8 +367,8 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 chainRows.clear()
                 chainRows.add("53361 AF_UNIX GC" to (c53361 ?: "未完成（缺符号表）"))
                 chainRows.add("99235 tracefs" to (c99235 ?: "未完成（缺 BTF）"))
-                chainRows.add("99491 Wacom" to (c99491 ?: "未完成（缺 boot 段 / BTF / 符号表）"))
-                chainRows.add("143204 OOO-queue" to (c143204 ?: "未完成"))
+                chainRows.add("99491 Wacom" to c99491)
+                chainRows.add("143204 OOO-queue" to c143204)
                 val chainOk = listOf(c53361, c99235, c99491, c143204).count { it?.startsWith("✓") == true }
                 if (chainOk > 0) {
                     ready = true
@@ -407,7 +407,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
     private fun build143204Profile() {
         if (!EkProfileForge.supports143204(release)) {
             ek143204Label = if (release == "?" || release.isBlank()) "缺版本串" else "KMI 不适配"
-            log("! 143204 skipped: 这条链只适配 6.6/6.12/6.18（39 位 VA + 整套 slide/heap 常量），本机是 $release")
+            log("! 143204 skipped: 这条链只适配 5.15/6.1/6.6/6.12/6.18（39 位 VA + 整套 slide/heap 常量；5.15 与 6.x 的偏移都能从镜像现场推），本机是 $release")
             return
         }
         val parsed = btf
