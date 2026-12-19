@@ -5,7 +5,7 @@
 
 | 文件 | 上游字节 | 本地改动 |
 |---|---|---|
-| `uar.c` | 67,625 | 见下（4 处） |
+| `uar.c` | 67,625 | 见下（6 处） |
 | `profile.c` / `profile.h` | 18,343 / 5,538 | 未改 |
 | `stageb.inc` | 29,923 | 未改 |
 | `lateload.inc` | 20,055 | 未改 |
@@ -16,6 +16,8 @@
 2. **sys_exit tracepoint 只读探针的守卫** 从「`sym_tracepoint_sys_exit` 非零」改成「`phle_kobj_delta` 非零」。该探针只服务 vivo 诊断，但地址在部分镜像上解析不全，会以 `VERIFY_FAIL tp funcs read` 卡死。
 3. **门禁取证（9.683）**。`run_race` 的四道门（候选 / 可用 / root / 连接）任一不过就 `goto round_done` 静默退出，384 组全灭时无法判断卡在哪一道门。加文件作用域计数器 `g_gate_misses` 与 `gate_log()`，在 `round_done` 打一行 `[!] gate a= err= morph= cand= usable= root= conn= ooo= ooo_after= rmem= bl= post_err= mem_err= vdone= infl= lbv= miss=`（前 8 例全打，之后每 32 例打一次）；`run_leak_stage` 的 `leak race err` / `leak race no hazard` 也各打一行。只写 stderr，不参与判定。同一处把 `bool candidate_gate, usable_gate, root_gate, connected;` 与 `struct lane vl, ql` 的 `memset` 提到第一个早退点之前 —— 原稿早退路径会读未初始化的栈值（真 bug，不只是日志问题）。
 4. **横扫钳制与摘要（9.683）**。`UAR_LEAK_SWEEP_MAX` 环境变量可把 384 组缩短（真机上用来快速区分「门禁全灭」与「时序未收敛」）；横扫跑完仍未命中时打一行 `[!] leak sweep exhausted: tries= race_err= no_hazard= max= gate_miss=`。
+5. **建连自检（9.684）**。6.6.118 上 Stage A 384 组全部在 `make_aux_pair` 就 `ENOMEM`，而原稿只打 `leak aux pair: Out of memory`，分不清是哪个调用。加文件作用域 `g_step`，在 `make_v4_listener`（`v4.socket` / `v4.reuseaddr` / `v4.nodelay` / `v4.bind` / `v4.listen` / `v4.getsockname`）与 `make_aux_pair`（`aux.tx.socket` / `aux.tx.nodelay` / `aux.tx.connect` / `aux.tx.accept` / `aux.rx.nodelay` / `aux.rx.filter`，原先合并的 `a || b` 判断拆开）逐调用赋值，失败打 `[!] leak aux pair: <step>: <err>: <errno>`。`attach_filter` 拆出 `attach_filter_n(fd, prog, len)`。冒烟前先跑 `probe_env()`：打 `[*] probe af_inet= filter1= filter4096=`、`[*] limits nofile/as/memlock/nproc/optmem/rmem_max/somaxconn/jit_limit`、`/proc/self/cgroup` 与对应 `memory.current|memory.max`，并用合成程序跑长度阶梯 `[*] filter ladder: 64= 512= 2048= 4096=`（每项是 errno，0 即可挂）。
+6. **辅助对连续失败早停（9.684）**。`g_aux_fail` 连续 16 次（`AUX_FAIL_LIMIT`）建不出辅助对就打印 `[!] aux pair failing at <step> (errno=N, M in a row); stop sweep after T tries` 并结束横扫，随后照常 `sweep exhausted` + `LEAK_FAIL` —— 建连前置失败是确定性的，没必要跑完 384 组再等超时。
 
 ## 重编（字节可复现）
 
@@ -26,4 +28,4 @@ D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.ex
   -o uar uar.c profile.c
 ```
 
-产物应为 351,512 B 的静态 ET_EXEC / e_machine=183；sha256 与 `assets/payload/ek143204/uar` 一致（指令见 `payload/PROVENANCE.md` §1）。
+产物应为 354,584 B 的静态 ET_EXEC / e_machine=183；sha256 与 `assets/payload/ek143204/uar` 一致（指令见 `payload/PROVENANCE.md` §1）。

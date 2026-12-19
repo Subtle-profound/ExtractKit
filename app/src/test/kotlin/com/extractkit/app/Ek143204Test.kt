@@ -139,6 +139,8 @@ class Ek143204Test {
         assertTrue("没有补吐末行", sh.contains("_flush"))
         assertTrue("没有探终止标记", sh.contains("LEAK_FAIL") && sh.contains("CRED_LEAK_FAIL"))
         assertTrue("没有把终止原因当 why", sh.contains("EARLY"))
+        // 9.684：辅助 TCP 对连续失败是「准备阶段做不到」，不能混成 leak_fail。
+        assertTrue("没有区分辅助对失败", sh.contains("aux_pair_unavailable"))
     }
 
     @Test
@@ -155,7 +157,7 @@ class Ek143204Test {
     @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
-        assertEquals(351512, b.size)
+        assertEquals(354584, b.size)
         assertEquals(0x7f, b[0].toInt() and 0xff)
         assertEquals(69, b[1].toInt())
         assertEquals(2, b[4].toInt() and 0xff)                       // ELFCLASS64
@@ -168,6 +170,11 @@ class Ek143204Test {
         assertTrue("缺门禁取证", text.contains("[!] gate a="))
         assertTrue("缺横扫摘要", text.contains("leak sweep exhausted"))
         assertTrue("缺横扫钳制开关", text.contains("UAR_LEAK_SWEEP_MAX"))
+        // 9.684：Stage A 在 6.6.118 上 384 组全部 ENOMEM，必须先能说清是哪一步、
+        // 以及多长的 classic BPF 才挂得上。
+        assertTrue("缺建连自检", text.contains("[*] probe af_inet="))
+        assertTrue("缺过滤器长度阶梯", text.contains("[*] filter ladder:"))
+        assertTrue("缺辅助对早停结论", text.contains("aux pair failing at"))
     }
 
     @Test
@@ -213,7 +220,7 @@ class Ek143204Test {
     fun noHeavyArtifactsAreShipped() {
         val files = dir("payload/ek143204").walkTopDown().filter { it.isFile }.toList()
         assertEquals("28 份 profile + uar + 两个脚本", 31, files.size)
-        assertTrue("143204 资产总量超 400 KB", files.sumOf { it.length() } < 400_000L)
+        assertTrue("143204 资产总量超 430 KB", files.sumOf { it.length() } < 430_000L)
         assertTrue(
             "不该随包 BTF / ksyms / ko",
             files.none { it.name.endsWith(".btf") || it.name.endsWith(".ko") || it.name.startsWith("ksyms") },

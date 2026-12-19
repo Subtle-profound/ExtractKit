@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "出厂原生资产的指纹基线。sha256/size 由 tools/check-artifacts.py --write 维护；required/forbidden 字面量是人工研判的不变量，脚本只核对不生成。9.681（用户 m09180）：payload/fam/* 三份族内字节已删除，条目随之移除。 9.682：新增 payload/ek143204/uar（第五条链，vendored 源码可逐字节重建）。 9.683：uar 加门禁取证补丁（诊断用），sha256 随之更新。",
+  "note": "出厂原生资产的指纹基线。sha256/size 由 tools/check-artifacts.py --write 维护；required/forbidden 字面量是人工研判的不变量，脚本只核对不生成。9.681（用户 m09180）：payload/fam/* 三份族内字节已删除，条目随之移除。 9.682：新增 payload/ek143204/uar（第五条链，vendored 源码可逐字节重建）。 9.683：uar 加门禁取证补丁（诊断用），sha256 随之更新。 9.684：uar 加建连自检（probe/过滤器长度阶梯）与辅助对连续失败早停。",
   "artifacts": [
     {
       "path": "payload/ek53361/EK-53361",
@@ -67,9 +67,9 @@
     },
     {
       "path": "payload/ek143204/uar",
-      "size": 351512,
-      "sha256": "1748b4d43a2344361d7c72cc23c63deffb6f314dfd5a396485cd9dc56c07f8dc",
-      "origin": "AwesomeHyper/CVE-2026-143204（GPL-2.0）+ 本仓库 payload/src/ek143204 四处保护性补丁，clang 21.0.0（NDK r30）静态编译",
+      "size": 354584,
+      "sha256": "2008ba1ac5cab036d520243ed5ebef306097dc19233a9c7433578472593b4d3d",
+      "origin": "AwesomeHyper/CVE-2026-143204（GPL-2.0）+ 本仓库 payload/src/ek143204 六处保护性补丁（含 9.684 的建连自检与早停），clang 21.0.0（NDK r30）静态编译",
       "reproducible": "yes",
       "required": [
         "CVE-2026-143204",

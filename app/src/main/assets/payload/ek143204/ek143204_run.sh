@@ -133,6 +133,11 @@ else
   _why=
 fi
 [ -n "$_why" ] || _why=${EARLY:-timeout}
+# 9.684：Stage A 连辅助 TCP 对都建不起来时，uar 会连着打 16 次同样的错误再
+# LEAK_FAIL；这条不是「漏洞没打穿」，而是本机连准备工作都做不到，单独标出来。
+if [ "$_why" = leak_fail ] && grep -q "aux pair failing at" "$D/uar.log" 2>/dev/null; then
+  _why=aux_pair_unavailable
+fi
 say "· 失败原因：$_why"
 echo "EK143204_RESULT=FAIL ok=0 why=$_why"
 exit 30

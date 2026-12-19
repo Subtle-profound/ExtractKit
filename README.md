@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.683 (versionCode 872) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.683.apk` |
+| 当前版本 | 9.684 (versionCode 873) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.684.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -62,6 +62,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 **99235 包装脚本（9.651+）**：`ek99235_chain.sh` 的 `module_live()` 直接检查 `/proc/modules` 的同组模块名；预装模块在 KASLR、harness 之前即可返回 `EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1`。执行后只按模块在否输出 OK/FAIL。
 
 **近期修复轨迹**：
+- 143204（9.684）：Stage A 在 6.6.118 上 384 组全部停在建连（`leak aux pair: Out of memory`）。uar 加 `probe_env()` 自检（`[*] probe af_inet=/filter1=/filter4096=`、`[*] filter ladder: 64= 512= 2048= 4096=`、limits / cgroup 内存）与逐调用 step 标签，辅助对连续 16 次失败即结束横扫；`run.sh` 把这类失败标成 `why=aux_pair_unavailable`。仍不改任何判定与时序。
 - 143204（9.683）：uar 加门禁取证与横扫摘要（`[!] gate …` / `leak sweep exhausted`），run.sh 边跑边转 `[uar] ` 日志并在见到 `LEAK_FAIL`/`WRITE_FAIL` 等永久失败标记时立刻收尾（`why=leak_fail`），不再空等 1740s。
 - 143204（9.682）：新增第五条链。profile 由 `D:/boot` 36 份镜像离线生成（28 支持 / 2 张 5.4.295-qgki 无 BTF 不支持），全部 `verified=0`；uar 只负责拿到 uid0，KSU 装载交 `ksu_stage.sh`（`UAR_POST_SH` 钩子）。
 - 99235：补齐 Android uname 回退并显式传 kernel release（9.660，2026-12-17）；改为运行时 profile 驱动 57 个结构偏移，不再把 6.12 g142 布局套到其它内核。
