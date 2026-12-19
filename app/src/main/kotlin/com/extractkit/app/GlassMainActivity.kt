@@ -1069,7 +1069,7 @@ private fun GlassRow(
                 // 动作照 DawnUI Essentials 的 Warning：三角形先晃，感叹号从上方落下并回弹，
                 // 三角形被压得一沉；2.8 s 一轮。减弱动态时只留静止三角形，不晃不落。
                 WarnGlyph(
-                    accent = shownAccent,
+                    tone = ink,
                     reducedMotion = reducedMotion,
                     modifier = Modifier.size(36.dp, 33.dp),
                 )
@@ -1104,9 +1104,10 @@ private fun warnTrack(t: Float, vararg ks: Pair<Float, Float>): Float {
  * 环境受限的警示图标：三角形先左右晃（-4° / +4° / -2.5°），感叹号从上方落下并回弹
  * （0 → -26% → 0 → -6% → 0），三角在落点被压一沉（scaleY 0.90），2.8 s 循环一次。
  * 静态帧（减弱动态）取相位 0.70：三角形正立、感叹号在位。
+ * 配色只跟随主题墨色（深色主题白、浅色主题黑），不再跟随强调色（用户 m12678）。
  */
 @Composable
-private fun WarnGlyph(accent: Color, reducedMotion: Boolean, modifier: Modifier = Modifier) {
+private fun WarnGlyph(tone: Color, reducedMotion: Boolean, modifier: Modifier = Modifier) {
     val phaseState = if (reducedMotion) null else
         androidx.compose.animation.core.rememberInfiniteTransition(label = "warnGlyph").animateFloat(
             initialValue = 0f,
@@ -1141,29 +1142,31 @@ private fun WarnGlyph(accent: Color, reducedMotion: Boolean, modifier: Modifier 
         val da = warnTrack(phase, 0f to 0f, 0.28f to 0f, 0.30f to 1f, 0.94f to 1f, 0.96f to 0f, 1f to 0f)
         val cx = w / 2f
         val cy = h * 0.63f
-        val stroke = w * 0.075f
+        // 9.688 后续（用户 m12678）：原来底宽:高 ≈ 1.35 太扁，收成 ≈ 0.79 的瘦三角；
+        // 笔画随之从 0.075w 降到 0.062w，否则窄三角里内腔会被描边吃掉。
+        val stroke = w * 0.062f
         val tri = Path().apply {
-            moveTo(cx, h * 0.20f)
-            lineTo(w * 0.95f, h * 0.86f)
-            lineTo(w * 0.05f, h * 0.86f)
+            moveTo(cx, h * 0.13f)
+            lineTo(w * 0.77f, h * 0.88f)
+            lineTo(w * 0.23f, h * 0.88f)
             close()
         }
         withTransform({
             scale(sx, sy, pivot = Offset(cx, cy))
             rotate(rot, pivot = Offset(cx, cy))
         }) {
-            drawPath(tri, accent, style = Stroke(width = stroke, cap = StrokeCap.Round))
+            drawPath(tri, tone, style = Stroke(width = stroke, cap = StrokeCap.Round))
         }
         withTransform({ translate(0f, dy * h) }) {
-            val tone = accent.copy(alpha = accent.alpha * da)
+            val glyph = tone.copy(alpha = tone.alpha * da)
             drawLine(
-                color = tone,
-                start = Offset(cx, h * 0.38f),
-                end = Offset(cx, h * 0.62f),
+                color = glyph,
+                start = Offset(cx, h * 0.42f),
+                end = Offset(cx, h * 0.615f),
                 strokeWidth = stroke,
                 cap = StrokeCap.Round,
             )
-            drawCircle(color = tone, radius = stroke * 0.62f, center = Offset(cx, h * 0.75f))
+            drawCircle(color = glyph, radius = stroke * 0.62f, center = Offset(cx, h * 0.735f))
         }
     }
 }
