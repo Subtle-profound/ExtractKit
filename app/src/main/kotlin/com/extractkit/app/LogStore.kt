@@ -10,7 +10,22 @@ import java.util.Locale
  * 落盘日志。设备 panic/重启后 adb 会一起断，只有写进文件的日志能回看死在哪一步
  * —— 这是两个上游仓库都强调过的第一条纪律。
  */
-class LogStore(private val ctx: Context) {
+class LogStore private constructor(private val ctx: Context) {
+
+    companion object {
+        @Volatile private var shared: LogStore? = null
+
+        /**
+         * 9.693（用户 m13964）：一次进程 = 一次会话 = 一份日志文件。
+         * 以前日志面板自己 `remember { LogStore(ctx) }` 另起一个实例，stamp 是「打开面板那一刻」，
+         * 指向一个还没创建的文件 —— 边跑边导日志就把空字符串写进分享文件，得到 0 B；
+         * 只有大退重开、面板走历史文件那条路时才有内容。现在全进程共用同一份。
+         */
+        fun get(ctx: Context): LogStore =
+            shared ?: synchronized(this) {
+                shared ?: LogStore(ctx.applicationContext).also { shared = it }
+            }
+    }
 
     private val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
 

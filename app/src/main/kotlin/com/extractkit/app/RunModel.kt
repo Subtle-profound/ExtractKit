@@ -129,6 +129,9 @@ internal fun classifyProcModulesRead(exitCode: Int, output: String): ModuleObser
 /** The one success verdict for every chain: a ksud/kernelsu module is present in /proc/modules. */
 internal fun ksudModuleIsSuccess(state: ModuleObservation): Boolean = state == ModuleObservation.LOADED
 
+/** 四条链统一的成功标记：脚本/载荷在 ksu 就绪时打这一行。 */
+internal const val KSU_READY_MARKER = "[+] ksu ready"
+
 /** 9.673：裁决窗口 1s、间隔 500ms —— 加上起手 0ms 那次，一共只查 3 次。 */
 internal const val MODULE_WAIT_MS = 1_000L
 
@@ -186,7 +189,7 @@ internal fun backendOf(
  */
 internal class RunModel(app: Application) : AndroidViewModel(app) {
 
-    private val store = LogStore(app)
+    private val store = LogStore.get(app)
 
     private val engine = ExtractEngine(app, ::log, ::stage)
 
@@ -303,13 +306,20 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         verdictSeq++
         settledThisRun = true
         val loaded = ksudModuleIsSuccess(state)
-        rooted = loaded
+        // 9.693（用户 m13945）：链自己已经打回 ksu ready（99235/53361/143204 的脚本、99491 的载荷都打
+        // 同一串标记），而 /proc/modules 这一次读不到（Shizuku 中途掉线最常见：binder went down →
+        // 后续每条 exec 都 rc=-1）—— 这是「缺证据」不是「没注册」。以前一律落到 moduleUnknownText()
+        // 判失败，真机上 99491 明明 late_load=true 却显示「无法读取 /proc/modules」。
+        // 口径：模块列表读得到就以它为准（ABSENT 仍然算没注册）；读不到而链自己说 ready 才按链判成功。
+        val chainReady = sawKsuReady(chain)
+        val success = loaded || (state == ModuleObservation.UNKNOWN && chainReady)
+        rooted = success
         // 三层口径（用户口径 ③④⑤）：状态栏只放最短的词（m02414），长句只进日志。
         //   链没跑完 / 链自己失败 → 报链原因（R0..R13、payload_tampered、ENOEXEC…）；
         //   uid=0 拿到了但模块不在 → 这才是「注册管理器失败」；
         //   读不到 /proc/modules → 说读不到，别说没注册。
         val fail: Pair<String, String>? = when {
-            loaded -> null
+            success -> null
             chain != null && !chain.ok ->
                 failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)
             state == ModuleObservation.ABSENT ->
@@ -317,10 +327,16 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             else -> moduleUnknownText() to moduleUnknownDetail()
         }
         lastFail = fail?.first
-        if (loaded) {
+        if (success) {
             cleanupTmpAfterRoot()
             // 9.673（用户第 5 条）：不再自动拉起管理器 —— 管理器自己会弹，或用户点状态栏进。
-            log("✓ 提权成功：/proc/modules 里有 ksud（本次提权成功）")
+            // 9.693b（用户 m13906「增加个成功判定 ksu ready」）：成功判定统一成这一行 ——
+            //   99235 / 53361 / 143204 的脚本和 99491 载荷在模块就绪时都打同一串 "[+] ksu ready"，
+            //   这里的裁决行也用同一串，日志里 grep 这一个词就能确认四条链的最后一步。
+            log(
+                if (loaded) "[+] ksu ready · /proc/modules 里有 ksud（本次提权成功）"
+                else "[+] ksu ready · 链已确认（模块这次读不到，Shizuku 掉线；不等于没注册）",
+            )
             // 9.668: 所有链路共用同一成功判据，也在同一处落盘 boot 级成功记录；
             // 之前只有通用链写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
             val app = getApplication<Application>()
@@ -334,9 +350,20 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 succeededThisBoot = true
             }
         } else {
+            log("[-] ksu not ready")
             log("! 失败原因：" + (fail?.second ?: ""))
         }
-        return loaded
+        return success
+    }
+
+    /**
+     * 链的结果里有没有 ksu ready。两处都要看：引擎把 marker 拼进 detail（`marker=[+] ksu ready`），
+     * 而脚本自己那一行会经 log() 进 seenThisRun。链失败时不采信任何标记。
+     */
+    private fun sawKsuReady(chain: Outcome?): Boolean {
+        if (chain == null || !chain.ok) return false
+        if (chain.detail?.contains(KSU_READY_MARKER) == true) return true
+        return seenThisRun.any { it.contains(KSU_READY_MARKER) }
     }
 
 

@@ -13,6 +13,7 @@ module_live() { grep -Eq '^(kernelsu|ksu|ksud|kernelsu_lkm|kernelsu_[^ ]+|ksu_[^
 # 模块已经在即成功；预先加载时不要求再拿到 uid0、再跑一次 cmd 或再注册管理器。
 if module_live; then
   echo "EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1"
+  echo "[+] ksu ready"
   echo "<<ek99235-eof>>"
   exit 0
 fi
@@ -86,6 +87,7 @@ echo "EK99235_SLIDE=${FSLIDE:-$SLIDE}"
 # 字面行和管理器注册只用于排查，不能把已经装入的模块判成失败。
 if module_live; then
   echo "EK99235_RESULT=OK module_live=1 via=proc_modules"
+  echo "[+] ksu ready"
 else
   # 失败才回放 harness 现场（原先成功/失败都 cat 全文再 tail 30，两遍重复）。
   tail -n 60 "$D/harness.log" 2>/dev/null

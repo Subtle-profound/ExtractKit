@@ -177,11 +177,23 @@ class RunLogPipelineTest {
         assertTrue(ui.contains("store.readAll(store.file)"))
         assertTrue(ui.contains("val live = memory.isNotEmpty()"))
         assertTrue(ui.contains("store.name()"))
+        // 9.693（用户 m13964）：边跑边导日志不许是 0 B —— 面板与运行共用同一个 LogStore，
+        // 整份读放 IO 线程，读空时退回内存/屏幕那几行；面板自己另起实例就是那个空文件的来源。
+        assertTrue("日志面板必须共用运行中那一份", ui.contains("remember { LogStore.get(ctx) }"))
+        assertFalse("面板不能再另起一个 LogStore", ui.contains("LogStore(ctx)"))
+        assertTrue("导出正文在 IO 线程读", ui.contains("val body = withContext(Dispatchers.IO) {"))
         val disk = main("LogStore.kt")
+        assertTrue(disk.contains("fun get(ctx: Context): LogStore"))
         assertTrue(disk.contains("fun readAll(f: File): String"))
         assertTrue(disk.contains("fun name(): String = file.name"))
         assertFalse(disk.contains("timeFmt"))
         assertFalse(disk.contains("SimpleDateFormat(\"HH:"))
+        // 9.693（用户 m13945）：链自己打回 ksu ready、/proc/modules 这次读不到时按链判成功，
+        // 不许再把「缺证据」写成「没注册」（真机 99491 就栽在这条）。
+        val run = main("RunModel.kt")
+        assertTrue(run.contains("val chainReady = sawKsuReady(chain)"))
+        assertTrue(run.contains("loaded || (state == ModuleObservation.UNKNOWN && chainReady)"))
+        assertTrue(run.contains("internal const val KSU_READY_MARKER = \"[+] ksu ready\""))
     }
 
     @Test
@@ -208,5 +220,42 @@ class RunLogPipelineTest {
         assertFalse(ui.contains("if (needsAuth) handleBanner(authAction) else model.start"))
         // 回到前台重探一次授权（用户原话：包括从后台返回到前台）
         assertTrue(ui.contains("if (event == Lifecycle.Event.ON_RESUME) model.refresh()"))
+    }
+    /**
+     * 9.693a（真机日志 extract-20261220-010945.log）：工作目录里残留了一个 chmod 不动的文件，
+     * `mkdir -p $DIR/ksyms && chmod -R 777 $DIR` 于是 rc=1，被当成「建不了目录」直接早退。
+     * 判据必须是「这两个目录真的可写」，不能是「chmod -R 没报错」。
+     */
+    @Test
+    fun workdirCheckDoesNotDependOnRecursiveChmod() {
+        val src = listOf("src/main/kotlin/com/extractkit/app/Ek99235.kt", "app/src/main/kotlin/com/extractkit/app/Ek99235.kt").map { java.io.File(it) }.first { it.isFile }.readText()
+        assertFalse("还在用 chmod -R（会被外来的文件打成 rc=1）", src.contains("chmod -R"))
+        assertTrue("没有可写探针", src.contains("echo EK99235_DIR_OK=1"))
+        assertTrue("探针没被检查", src.contains("!mkOut.contains(\"EK99235_DIR_OK=1\")"))
+        assertTrue("没有对两个目录分别 test -w", src.contains("test -w \$DIR && test -w \$DIR/ksyms"))
+        // 目录本身仍要建出来，而且 chmod 只作用于我们自己这两个目录。
+        assertTrue(src.contains("mkdir -p \$DIR/ksyms 2>/dev/null; chmod 0777 \$DIR \$DIR/ksyms 2>/dev/null;"))
+    }
+
+
+    /**
+     * 9.693b（用户 m13906）：四条链在模块就绪那一刻都打同一串 "[+] ksu ready"，
+     * App 的裁决行也用这一串 —— 日志里 grep 这一个词就能看到最后一步到底成了没有。
+     */
+    @Test
+    fun ksuReadyMarkerIsSharedByAllChains() {
+        fun src(p: String) = listOf(p, "app/" + p).map { java.io.File(it) }.first { it.isFile }.readText()
+        listOf(
+            "src/main/assets/payload/ek99235/ek99235_chain.sh",
+            "src/main/assets/payload/ek53361/ek53361_chain.sh",
+            "src/main/assets/payload/ek143204/ek143204_run.sh",
+        ).forEach { p ->
+            assertTrue("$p 没在模块就绪时打 [+] ksu ready", src(p).contains("echo \"[+] ksu ready\""))
+        }
+        val verdict = src("src/main/kotlin/com/extractkit/app/RunModel.kt")
+        assertTrue(verdict.contains("\"[+] ksu ready · /proc/modules 里有 ksud"))
+        // 9.693（用户 m13945）：读不到 /proc/modules 时（Shizuku 掉线）也要说清是「按链判」而不是沉默。
+        assertTrue(verdict.contains("链已确认（模块这次读不到，Shizuku 掉线；不等于没注册）"))
+        assertTrue(src("src/main/kotlin/com/extractkit/app/ExtractEngine.kt").contains("markers = listOf(\"[+] ksu ready\")"))
     }
 }

@@ -468,7 +468,7 @@ private fun loadAppEntries(
 @Composable
 internal fun LogSheet(onClose: () -> Unit, memory: List<String> = emptyList()) {
     val ctx = LocalContext.current
-    val store = remember { LogStore(ctx) }
+    val store = remember { LogStore.get(ctx) }
     // 以前这两行是在 composition 里同步跑：listFiles + 整份 readText 会把面板卡住好几秒。
     // 现在文件列表和正文都放 IO 线程，面板先出来，内容后到。
     var files by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
@@ -500,9 +500,18 @@ internal fun LogSheet(onClose: () -> Unit, memory: List<String> = emptyList()) {
     // （中点进度、rc=0 的命令、①③ 的扫描都丢了），只导内存环等于把诊断线索扔掉。
     val exportCurrentLog: () -> Unit = {
         val live = memory.isNotEmpty()
-        val name = if (live) store.name() else (files.getOrNull(index)?.name ?: store.name())
-        val body = if (live) store.readAll(store.file) else lines.joinToString("\n")
+        val shown = files.getOrNull(index)
+        val name = if (live) store.name() else (shown?.name ?: store.name())
         scope.launch {
+            // 9.693（用户 m13964）：以前在点击那一刻同步读 store.readAll(store.file) —— 面板里的 store
+            // 是另起的实例，file 指向「打开面板这一刻」的时间戳，那个文件还没被创建，于是边跑边导
+            // 得到一个 0 B 的空文件；只有大退重开、走历史文件那条路才有内容。
+            // 现在 store 与运行共用同一份（LogStore.get），整份读仍放 IO 线程；万一文件还没落盘，
+            // 退回内存/屏幕那几行 —— 导出的文件永远不为空。
+            val body = withContext(Dispatchers.IO) {
+                if (live) store.readAll(store.file).ifBlank { memory.joinToString("\n") }
+                else shown?.let { store.readAll(it) }.orEmpty().ifBlank { lines.joinToString("\n") }
+            }
             val uri = withContext(Dispatchers.IO) {
                 runCatching {
                     val f = java.io.File(ctx.filesDir, name)

@@ -511,7 +511,7 @@ echo "EK53361_STAGE=ksud"
     [ -n "$MGR_U" ] && MGRX="$MGRX mgr_uid=$MGR_U"
     echo "EK53361_MGR_VERDICT=$MGR_F evidence=$MGR_EV"
     case "$KRES" in
-      *"=OK"*) echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=1 $MGRX what=root_caps+ksu"; exit 0 ;;
+      *"=OK"*) echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=1 $MGRX what=root_caps+ksu"; echo "[+] ksu ready"; exit 0 ;;
     esac
     # 9.508: post.sh 的装载前置判定已经把原因写进 KSU_RESULT=... why=xxx；原样翻成 R7，
     #   让 App 显示具体是“签名强制/ lockdown”而不是笼统的 ksud_not_loaded。
@@ -563,6 +563,7 @@ echo "EK53361_STAGE=ksud"
     echo "EK53361_MODULE_COUNT=$MOD"
     if [ "${MOD:-0}" -gt 0 ] 2>/dev/null; then
       echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=0 $MGRX what=module_live"
+      echo "[+] ksu ready"
       exit 0
     fi
     echo "EK53361_RESULT=R6 ok=0 why=ksud_not_loaded"

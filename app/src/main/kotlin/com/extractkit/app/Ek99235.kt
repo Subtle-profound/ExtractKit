@@ -124,19 +124,30 @@ internal object Ek99235 {
             },
         )
 
+        // 9.693a（真机日志 extract-20261220-010945.log）：这一行原先对目录做递归 chmod（mkdir -p 之后跟一个 -R）。
+        //   目录里躺着上一轮留下的东西（`chmod: chmod 'slide' to 0777: Operation not permitted`），
+        //   递归一碰到它就整条 rc=1 ⇒ 被当成「建不了目录」直接 EK99235_NO_DIR 早退，一个字节都没推。
+        //   现在只 chmod 我们自己这两个目录（不带 -R），再逐项验证真的可写；旧日志/中间产物顺手清掉，
+        //   清不掉也不算失败（链脚本自己会 rm -f "$D/slide"）。
+        val (mk, mkOut) = Shell.exec(
+            "mkdir -p $DIR/ksyms 2>/dev/null; chmod 0777 $DIR $DIR/ksyms 2>/dev/null; " +
+                "rm -f $DIR/slide $DIR/harness.log $DIR/post.log $DIR/*.log 2>/dev/null; " +
+                "if [ -e $DIR/slide ]; then echo EK99235_DIR_BLOCKED=slide; fi; " +
+                "test -w $DIR && test -w $DIR/ksyms && echo EK99235_DIR_OK=1",
+        )
+        if (mk != 0 || !mkOut.contains("EK99235_DIR_OK=1")) {
+            // slide 删不掉（别人 owned）时 harness 写不进去，早说一句比让它跑到一半失败强。
+            val blocked = if (mkOut.contains("EK99235_DIR_BLOCKED=slide"))
+                "残留下不掉的 slide 文件；" else ""
+            val (_, why) = Shell.exec("ls -ln $DIR $DIR/ksyms 2>&1; df -h /data 2>/dev/null | tail -n 1")
+            return Outcome(false, "EK99235_NO_DIR", "workdir $DIR not writable: " + blocked + why.trim().replace("\n", " | "))
+        }
+        // 9.693a：stage 的下发挪到目录探活之后 —— 目录不可写时不该先白推 43 KB。
         // 9.542 装管理器改用 99491 那套：App 下发 ksu_stage.sh，harness cmd 在 permissive 窗口跑它
         onPhase?.invoke(RunPhase.PREPARE)
         if (!ManagerAudit.deploy(ctx))
             return Outcome(false, "EK99235_NO_STAGE", "ksu_stage.sh 下发失败（ManagerAudit.deploy）")
         log("· ek99235: 引擎 " + harness.size + " B / profile " + prof.size + " B / 99491 stage 已下发")
-
-        // 9.7xx: 这一条只负责把目录建出来；原先顺带跑的 ls -ldn / df -h 是纯诊断，
-        // 每次点击都白搭一次往返，改成失败时再问一次。
-        val (mk, _) = Shell.exec("mkdir -p $DIR/ksyms && chmod -R 777 $DIR")
-        if (mk != 0) {
-            val (_, why) = Shell.exec("ls -ldn $DIR 2>&1; df -h /data 2>/dev/null | tail -n 1")
-            return Outcome(false, "EK99235_NO_DIR", "mkdir $DIR failed: " + why.trim().replace("\n", " | "))
-        }
 
         val pushes = mutableListOf(
             Triple(HARNESS, harness, true),

@@ -184,7 +184,10 @@ class RunModelTest {
         assertFalse(src.contains("runEk99491TracefsRaw"))
         assertFalse(src.contains("ChainKind.EK98937"))
         assertFalse(src.contains("settleOnModule(managerPkg = null)"))
-        assertTrue(src.contains("rooted = loaded"))
+        // 9.693（用户 m13945）：模块列表读得到就以它为准；只有读不到（UNKNOWN）时才允许链自己的
+        // ksu ready 顶上 —— 真机上 Shizuku 中途掉线，99491 明明 late_load=true 却被判失败。
+        assertTrue(src.contains("val success = loaded || (state == ModuleObservation.UNKNOWN && chainReady)"))
+        assertTrue(src.contains("rooted = success"))
         assertTrue(src.contains("val state = moduleObservation(waitMs)"))
         assertFalse(src.contains("rooted = outcome.ok"))
         assertFalse(src.contains("rootedNow"))

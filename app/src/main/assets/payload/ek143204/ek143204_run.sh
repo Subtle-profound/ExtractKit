@@ -28,6 +28,7 @@ fail() { echo "EK143204_RESULT=FAIL ok=0 why=$1"; exit "$2"; }
 if module_live; then
   say "· 内核模块已加载，跳过载荷"
   echo "EK143204_RESULT=OK ok=1 root=1 ksud=1 mgr=already why=-"
+  echo "[+] ksu ready"
   exit 0
 fi
 
@@ -147,6 +148,7 @@ if [ "$LIVE" = 1 ]; then
   _id=$(id -u 2>/dev/null)
   say "· 模块已加载（modprobe 判据 /proc/modules）"
   echo "EK143204_RESULT=OK ok=1 root=1 ksud=1 mgr=$MGR_STATE why=- shell_uid=$_id"
+  echo "[+] ksu ready"
   exit 0
 fi
 
