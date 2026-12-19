@@ -5,7 +5,7 @@
 
 | 文件 | 上游字节 | 本地改动 |
 |---|---|---|
-| `uar.c` | 80,205 | 见下（9 处） |
+| `uar.c` | 81,048 | 见下（10 处） |
 | `profile.c` / `profile.h` | 18,343 / 5,538 | 未改 |
 | `stageb.inc` | 29,923 | 未改 |
 | `lateload.inc` | 20,055 | 未改 |
@@ -33,6 +33,18 @@
    与 `usable=` 计数（横扫里有多少组真的走到 root 门），并在走 `UAR_POST_SH` 时不再尝试自带 late-load
    的管理器解析（去掉 `manager resolve failed` 噪声）。
 
+10. **成对挂载探测（9.687）**。9.686 的 22:11 真机读数：`filter_cap=2550 err=12`，之后 1912 / 850 / 637 也全
+    `ENOMEM`，而 1/2 那一档根本没打印（候选表第三项误写 2/2，去重后消失）。两处修正：
+    (a) `__sk_attach_prog` 第二道检查是 `sk_omem_alloc + fsize >= optmem_max`（`b.hs`），全新 socket
+    上 `sk_omem_alloc=0`，所以 `8n+80` 必须**严格小于**上限 ⇒ `cap = (optmem-80)/8 - 1`（2549）；
+    (b) 候选分数改 `1、3/4、1/2、1/3、1/4`。真正的原因在计费：850 条的 `fsize` 只有 6.8 KB，
+    远小于 64 KiB memlock，却依旧 ENOMEM ⇒ 失败来自 `bpf_prog_alloc` 的 `RLIMIT_MEMLOCK` 计费累积
+    （JIT 镜像与 RCU 延迟都算），而 Stage A 每轮要挂 **两个** 内核 prog（victim listener 与辅助 rx）。
+    所以探测改成 `probe_pair()`：同一长度在两个 socket 上各挂一次，与真实每轮一致；每档试两次、
+    间隔 `UAR_FILTER_SLEEP_MS`（默认 1500 ms）；命中后再睡同样长，让探测自身的计费落下去再进横扫；
+    `build_hot_filter()` 返回 NULL 时打 `[!] build_hot_filter rejected insns=`，不再静默跳过；
+    全灭时打 `[!] no attachable hot filter length (cap=N memlock=M)` 再 `FILTER_FAIL`。
+
 ## 重编（字节可复现）
 
 ```
@@ -42,4 +54,4 @@ D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.ex
   -o uar uar.c profile.c
 ```
 
-产物应为 356,056 B 的静态 ET_EXEC / e_machine=183；sha256 与 `assets/payload/ek143204/uar` 一致（指令见 `payload/PROVENANCE.md` §1）。
+产物应为 356,504 B 的静态 ET_EXEC / e_machine=183；sha256 与 `assets/payload/ek143204/uar` 一致（指令见 `payload/PROVENANCE.md` §1）。

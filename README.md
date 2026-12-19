@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.686 (versionCode 875) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.686.apk` |
+| 当前版本 | 9.687 (versionCode 876) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.687.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -62,6 +62,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 **99235 包装脚本（9.651+）**：`ek99235_chain.sh` 的 `module_live()` 直接检查 `/proc/modules` 的同组模块名；预装模块在 KASLR、harness 之前即可返回 `EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1`。执行后只按模块在否输出 OK/FAIL。
 
 **近期修复轨迹**：
+- 143204（9.687）：22:11 真机读数推翻了 9.686 的两处前提：optmem 上限档自身就 `ENOMEM`（第二道检查是 `sk_omem_alloc + fsize >= optmem_max`，严格小于 ⇒ 2549 而非 2550），候选表第三项误写 2/2 导致 1/2 档从未被尝试；更要紧的是 850 条（6.8 KB）也 ENOMEM ⇒ 真天花板是 `RLIMIT_MEMLOCK`（64 KiB 软硬）下 **每轮两个** prog 的计费。改为 `probe_pair()` 成对挂载探测、冷却 1500 ms 重试、命中后再冷却再进横扫；`build_hot_filter` 拒绝与全灭都显式打日志。判定与时序未改。
 - 143204（9.686）：9.685 的自适应选长仍只挑到 512 条 —— 阶梯里每个失败档都会先向 `RLIMIT_MEMLOCK` 计入再经 RCU 释放，把后面的探测挤死。反查 `__sk_attach_prog` 确认真闸是 `net.core.optmem_max`（`fsize = len*8 + 80`，本机 20480 ⇒ 上限 2550 条，与「2048 成 / 2560 败」逐位吻合，4096 永远挂不上）。改为 `probe_env()` 按 `optmem_max` 算上限只探一次（`filter_cap=`）、`pick_hot_insns()` 只从上限派生候选并留 RCU 冷却；新增 `[*] leak schedule:` 与 `usable=` 计数。判定与时序未改。
 - 143204（9.685）：Stage A 的热过滤器原来写死 4096 条，真机 4K 条 attach `ENOMEM(12)`（`memlock` 软上限 64 KiB，2K 条可挂）。改成 `build_hot_filter(total)` 参数化 + `pick_hot_insns()` 用真实指令形态逐档试（4096→512，`UAR_FILTER_INSNS` 可强制），全失败打 `FILTER_FAIL` 早收尾；`probe_env()` 先抬 `RLIMIT_MEMLOCK` 到硬上限、阶梯扩到 9 档、`read_long_file()` 改 `long`、补 cgroup v1 `/dev/memcg` 用量。判定与时序未改。
 - 143204（9.684）：Stage A 在 6.6.118 上 384 组全部停在建连（`leak aux pair: Out of memory`）。uar 加 `probe_env()` 自检（`[*] probe af_inet=/filter1=/filter4096=`、`[*] filter ladder: 64= 512= 2048= 4096=`、limits / cgroup 内存）与逐调用 step 标签，辅助对连续 16 次失败即结束横扫；`run.sh` 把这类失败标成 `why=aux_pair_unavailable`。仍不改任何判定与时序。

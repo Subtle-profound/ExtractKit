@@ -159,7 +159,7 @@ class Ek143204Test {
     @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
-        assertEquals(356056, b.size)
+        assertEquals(356504, b.size)
         assertEquals(0x7f, b[0].toInt() and 0xff)
         assertEquals(69, b[1].toInt())
         assertEquals(2, b[4].toInt() and 0xff)                       // ELFCLASS64
@@ -185,6 +185,13 @@ class Ek143204Test {
         assertTrue("缺横扫日程回显", text.contains("[*] leak schedule"))
         assertTrue("缺 usable 计数", text.contains("usable="))
         assertTrue("缺过滤器终判标记", text.contains("FILTER_FAIL"))
+        // 9.687：optmem 上限档自身也会 ENOMEM（严格小于），且每轮要挂两个 prog，
+        // 探测必须成对挂载、带冷却重试，并显式报告建过滤器失败与全灭。
+        assertTrue("缺成对挂载探测", text.contains("pair=1 attempt="))
+        assertTrue("缺探测冷却可调", text.contains("UAR_FILTER_SLEEP_MS"))
+        assertTrue("缺 build 拒绝日志", text.contains("[!] build_hot_filter rejected insns="))
+        assertTrue("缺全灭日志", text.contains("[!] no attachable hot filter length"))
+        assertFalse("filter_cap 行不应再带 err（自污染的合成探测已删）", text.contains("filter_cap=%u err=%d"))
         assertTrue("缺 memlock 抬升自检", text.contains("[*] memlock before="))
         assertTrue("缺强制长度开关", text.contains("UAR_FILTER_INSNS"))
     }
