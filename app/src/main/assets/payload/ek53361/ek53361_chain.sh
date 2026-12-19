@@ -491,14 +491,14 @@ echo "EK53361_STAGE=ksud"
       ko_missing)
         echo "EK53361_RESULT=R10 ok=0 why=ko_missing"
         echo "EK53361_KO_VERDICT=ko_missing"
-        echo "[!] 随包 6 颗 lkm 没有本机 KMI（$(uname -r)），管理器 .so 里也没抽到，本轮没装模块。"
-        echo "[!] uid=0 已经拿到；等 App 补一颗该 KMI 的 ko（ko 以用户自打的为准），模块这条才能继续。"
+        echo "[!] 管理器 .so 里没抽到本机 KMI（$(uname -r)）的 ko（引擎 extractko 失败或产物为空），本轮没装模块。"
+        echo "[!] uid=0 已经拿到；换一个自带该 KMI ko 的管理器版本再跑（9.680 起 ko 只从管理器内抽）。"
         exit 7 ;;
       ko_kmi_mismatch)
         echo "EK53361_RESULT=R10 ok=0 why=ko_kmi_mismatch"
         echo "EK53361_KO_VERDICT=ko_kmi_mismatch"
-        echo "[!] 随包自打 ko 的主.次 与本机内核（$(uname -r)）不符，按约定不换管理器 so 里那颗，本轮没装模块。"
-        echo "[!] uid=0 已经拿到；换一颗同 KMI 的 ko 再做一次。"
+        echo "[!] 管理器 .so 里那颗 ko 的主.次 与本机内核（$(uname -r)）不符（见 EK53361_KO_MGR_REJECT），本轮没装模块。"
+        echo "[!] uid=0 已经拿到；等一个匹配本机 KMI 的管理器版本再跑。"
         exit 7 ;;
       payload_tampered)
         echo "EK53361_RESULT=R13 ok=0 why=payload_tampered"
