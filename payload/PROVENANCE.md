@@ -22,7 +22,7 @@ python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 v
 | `payload/ek98260` | 496,336 | 2e2f67efb508… | `payload/src/ek-core-uid0.c` 的 **9.211 代**字节 | 部分：能编、字节不等 |
 | `payload/ek99235/ek99235` | 395,096 | 9e23e02842b9… | `_dl99235` 更晚修订（9.54x/9.64x 世代） | **否** |
 | `payload/ek99491tracefs/ek99491tracefs-6.6` | 131,776 | 862425225847… | `_upstream-live` 99491 **revision C**（第三方 KSU 段无源码） | 部分 |
-| `payload/ek143204/uar` | 356,440 | a292a68ffc25… | AwesomeHyper `CVE-2026-143204`（GPL-2.0）+ 本仓库 `payload/src/ek143204/` 八处保护性补丁（9.683 早停与门禁取证、9.684 建连自检、9.685 自适应过滤器长度），clang 21.0.0（NDK r30）静态编 | **是**（逐字节复现，见 §1.1） |
+| `payload/ek143204/uar` | 356,056 | 8fb907ffa723… | AwesomeHyper `CVE-2026-143204`（GPL-2.0）+ 本仓库 `payload/src/ek143204/` 九处保护性补丁（9.683 早停与门禁取证、9.684 建连自检、9.685 自适应过滤器长度、9.686 按 `optmem_max` 选长并去掉自污染阶梯），clang 21.0.0（NDK r30）静态编 | **是**（逐字节复现，见 §1.1） |
 
 ### 为什么大部分「不可重建」
 

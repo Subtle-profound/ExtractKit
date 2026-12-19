@@ -5,7 +5,7 @@
 
 | 文件 | 上游字节 | 本地改动 |
 |---|---|---|
-| `uar.c` | 67,625 | 见下（8 处） |
+| `uar.c` | 80,205 | 见下（9 处） |
 | `profile.c` / `profile.h` | 18,343 / 5,538 | 未改 |
 | `stageb.inc` | 29,923 | 未改 |
 | `lateload.inc` | 20,055 | 未改 |
@@ -22,6 +22,17 @@
 7. **自适应热过滤器长度（9.685）**。9.684 真机读数：1 条与 2048 条的合成过滤器都能挂上，4096 条 `ENOMEM(12)`，`memlock` 软上限正好 65,536 B —— 上游写死 4096 条（`BPF_MAXINSNS`）在这批 OPPO 上根本挂不上去，Stage A 连一组都没开跑。改法：`build_hot_filter(x_divs, total)` 参数化（`total` = 实际指令数，热区按 4081 比例缩，`total`=4096 时与上游逐条相等），新增 `pick_hot_insns()` 用**真实指令形态**逐个试 `{4096,3584,3072,2560,2048,1792,1536,1280,1024,768,512}`（`UAR_FILTER_INSNS` 可强制），首个 attach 成功即采用并打 `[*] hot filter try insns= err=` 与 `[*] hot filter insns= (max 4096)`；全失败打 `FILTER_FAIL` 后 park（`ek143204_run.sh` 认这个标记提前收尾，不再等 1740s）。
 8. **自检加强（9.685）**。`probe_env()` 先 `setrlimit(RLIMIT_MEMLOCK, rlim_max)` 把软上限抬到硬上限再探（打 `[*] memlock before= max= after=`），长度阶梯从 4 档扩到 9 档（512…4096），`read_long_file()` 改返回 `long`（`bpf_jit_limit` 等 sysctl 常是超大值，`int` 会截断成 -1）；`probe_cgroup()` 追加 cgroup v1 的 `/dev/memcg/apps/uid_<uid>/pid_<pid>/memory.usage_in_bytes|memory.limit_in_bytes` 与 `/dev/memcg/system/memory.usage_in_bytes`（Android 的 memcg 在 v1，v2 层级里看不到 memory 控制器）。
 
+9. **按 optmem_max 选长、探测去自污染（9.686）**。9.685 真机读数：阶梯里 2048 能挂、2560 起全 `ENOMEM`，
+   但 `pick_hot_insns()` 最终只挑到 512 —— 每个失败档都会先向 `RLIMIT_MEMLOCK` 计入（程序按页计费）
+   再经 RCU 释放，累计把后面的探测挤死。反查 `__sk_attach_prog`（镜像 symtab 0xffffffc08071cd74）
+   确认真正的闸是 `net.core.optmem_max`：`fsize = len*8 + 80` 与 `sysctl_optmem_max` 比较，
+   本机 20480 ⇒ 上限 2550 条，与「2048 成 / 2560 败」逐位吻合。改法：`probe_env()` 直接读 `optmem_max`
+   算上限（`(v-80)/8`，钳在 `[512, 4096]`）只探一次并打 `[*] probe … filter_cap= err= optmem=`；
+   `pick_hot_insns()` 从上限按 1、3/4、1/2、1/3、1/4 派生候选（去重），进循环前 `usleep(200ms)`、
+   每次失败 `usleep(120ms)`，不再试必然失败的档；9 档阶梯整块退役。另加 `[*] leak schedule: …`
+   与 `usable=` 计数（横扫里有多少组真的走到 root 门），并在走 `UAR_POST_SH` 时不再尝试自带 late-load
+   的管理器解析（去掉 `manager resolve failed` 噪声）。
+
 ## 重编（字节可复现）
 
 ```
@@ -31,4 +42,4 @@ D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.ex
   -o uar uar.c profile.c
 ```
 
-产物应为 356,440 B 的静态 ET_EXEC / e_machine=183；sha256 与 `assets/payload/ek143204/uar` 一致（指令见 `payload/PROVENANCE.md` §1）。
+产物应为 356,056 B 的静态 ET_EXEC / e_machine=183；sha256 与 `assets/payload/ek143204/uar` 一致（指令见 `payload/PROVENANCE.md` §1）。

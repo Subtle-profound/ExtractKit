@@ -159,7 +159,7 @@ class Ek143204Test {
     @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
-        assertEquals(356440, b.size)
+        assertEquals(356056, b.size)
         assertEquals(0x7f, b[0].toInt() and 0xff)
         assertEquals(69, b[1].toInt())
         assertEquals(2, b[4].toInt() and 0xff)                       // ELFCLASS64
@@ -175,12 +175,15 @@ class Ek143204Test {
         // 9.684：Stage A 在 6.6.118 上 384 组全部 ENOMEM，必须先能说清是哪一步、
         // 以及多长的 classic BPF 才挂得上。
         assertTrue("缺建连自检", text.contains("[*] probe af_inet="))
-        assertTrue("缺过滤器长度阶梯", text.contains("[*] filter ladder:"))
+        assertTrue("缺 optmem 派生上限", text.contains("filter_cap=") && text.contains("optmem="))
         assertTrue("缺辅助对早停结论", text.contains("aux pair failing at"))
         // 9.685：本机 4K 条热过滤器 attach ENOMEM（memlock 软上限 64 KiB，2K 条可挂），
         // 所以长度必须自适应，且全挂不上时要有一个能被 run.sh 认出的终判标记。
         assertTrue("缺过滤器长度自适应", text.contains("[*] hot filter try insns="))
         assertTrue("缺采用长度回显", text.contains("[*] hot filter insns="))
+        // 9.686：should report the sweep schedule and how many rounds reached the usable gate.
+        assertTrue("缺横扫日程回显", text.contains("[*] leak schedule"))
+        assertTrue("缺 usable 计数", text.contains("usable="))
         assertTrue("缺过滤器终判标记", text.contains("FILTER_FAIL"))
         assertTrue("缺 memlock 抬升自检", text.contains("[*] memlock before="))
         assertTrue("缺强制长度开关", text.contains("UAR_FILTER_INSNS"))

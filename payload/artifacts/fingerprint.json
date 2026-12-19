@@ -67,9 +67,9 @@
     },
     {
       "path": "payload/ek143204/uar",
-      "size": 356440,
-      "sha256": "a292a68ffc25594cf23123b5261d86b1a04057d316a92a99e99894b45bd0e90c",
-      "origin": "AwesomeHyper/CVE-2026-143204（GPL-2.0）+ 本仓库 payload/src/ek143204 八处保护性补丁（9.683 早停与门禁取证、9.684 建连自检、9.685 自适应过滤器长度与 memlock 自检），clang 21.0.0（NDK r30）静态编译",
+      "size": 356056,
+      "sha256": "8fb907ffa7239e3338a9fdf7668c03f6f39a664ab41c1175d3b51a5b88dc56db",
+      "origin": "AwesomeHyper/CVE-2026-143204（GPL-2.0）+ 本仓库 payload/src/ek143204 九处保护性补丁（9.683 早停与门禁取证、9.684 建连自检、9.685 自适应过滤器长度与 memlock 自检、9.686 按 net.core.optmem_max 选长并去掉自污染的阶梯探测），clang 21.0.0（NDK r30）静态编译",
       "reproducible": "yes",
       "required": [
         "CVE-2026-143204",
