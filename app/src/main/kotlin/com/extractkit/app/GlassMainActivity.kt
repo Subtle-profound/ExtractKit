@@ -1071,7 +1071,9 @@ private fun GlassRow(
                 WarnGlyph(
                     tone = ink,
                     reducedMotion = reducedMotion,
-                    modifier = Modifier.size(36.dp, 33.dp),
+                    // 9.691（用户 m12980）：图标不许高过标题字。22.sp 汉字墨迹约 19–20 dp；三角从 0.13h 画到 0.88h、
+                    // 描边 w*0.062 两侧各半 ⇒ 27×23 dp 盒子里连描边 ≈ 18.9 dp（0.75×23 + 1.7），稳稳压在字高之下。
+                    modifier = Modifier.size(27.dp, 23.dp),
                 )
                 Spacer(Modifier.width(8.dp))
             }

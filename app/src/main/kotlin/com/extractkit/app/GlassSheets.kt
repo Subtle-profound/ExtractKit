@@ -218,10 +218,11 @@ internal fun BackendSheet(onClose: () -> Unit) {
             { pick(ek99235 = true) },
             null,
         )
-        // 第五条链：原理同前三条，一句写完。release 是整串匹配，表内没有的内核只能在标定页拿这颗镜像现场生成。
+        // 第五条链：一句写它自己的原理（不套 99235 那套 selinux+cred 五写），宽度控制在一行内；
+        // release 是整串匹配，表内没有的内核只能在标定页拿这颗镜像现场生成。
         RowItem(
             "CVE-2026-143204 · TCP OOO-queue UAF",
-            "TCP OOO skb UAF · 泄 cred · selinux+cred 五写 · 需 tracefs",
+            "purge 释放父仍持指针的 skb · 32 位减法写 cred",
             if (useEk143204) SheetOk else SheetSub,
             { pick(ek143204 = true) },
             null,
