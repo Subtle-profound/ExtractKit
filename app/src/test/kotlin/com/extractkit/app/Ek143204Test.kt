@@ -161,6 +161,45 @@ class Ek143204Test {
     }
 
     @Test
+    fun everyProfileIsStrictlyParseableAndGeometricallySane() {
+        // 上游 profile.c 的字段先填 0xff… 再按 JSON 覆盖，最后逐键查 isset：
+        // 写成 null 会走 "bad number" 或 "missing profile key" 两条硬错误，uar 直接拒跑。
+        // 同时 uar.c:1584-1599 有几何自检，profile 不满足就 exit。
+        for (e in Ek143204Table.ENTRIES) {
+            val body = asset(Ek143204Table.assetPath(e)).readText()
+            assertFalse(e.file + " 里有 null 字段", body.contains(": null") || body.contains(":null"))
+            assertFalse(e.file + " 里有畸形键名（如 sym___tracepoint_sys_exit）", body.contains("___"))
+            val keys = Regex("\"([a-z_0-9]+)\"\\s*:").findAll(body).map { it.groupValues[1] }.toList()
+            assertEquals(e.file + " 键名重复", keys.size, keys.toSet().size)
+            val num = Regex("\"([a-z_0-9]+)\"\\s*:\\s*(\\d+)").findAll(body)
+                .associate { it.groupValues[1] to it.groupValues[2].toLong() }
+            val txopt = num.getValue("txopt_size")
+            val skb2 = num.getValue("fclones_skb2_off")
+            val fref = num.getValue("fclones_ref_off")
+            val users = num.getValue("skb_users_off")
+            assertTrue(e.file + " txopt_size 超出 448 字节缓冲", txopt in 0..448)
+            assertTrue(e.file + " txopt_size+448 超 kmalloc-512", txopt + 448 <= 512)
+            assertTrue(e.file + " fake 结构放不进 txopt 缓冲", skb2 - txopt + users + 4 <= 448)
+            assertTrue(e.file + " fclone_ref 放不进 txopt 缓冲", fref - txopt + 4 <= 448)
+            assertTrue(e.file + " fake 结构不能整体落在 txopt 缓冲内", skb2 - txopt >= 0 && fref - txopt >= 0)
+        }
+    }
+
+    @Test
+    fun fiveFifteenProfileMatchesHanRootTable() {
+        // 独立交叉校验：HAN-Root（Origins-Eternity，跑在同一颗 5.15.194 上）
+        // exploit-src/kernel_params_194.h 里的 KP_ANON_PIPE_BUF_OPS / KP_SELINUX_STATE 与
+        // 我们 find-kallsyms.py 解出来的值必须一致；它们是两条完全独立的解析路径。
+        val body = asset("payload/ek143204/profiles/ek143204-d1cdcc28f0f7.json").readText()
+        assertTrue("anon_pipe_buf_ops 与 HAN-Root 表不符", body.contains("\"sym_anon_pipe_buf_ops\": \"0xffffffc00a17fb90\""))
+        assertTrue("selinux_state 与 HAN-Root 表不符", body.contains("\"sym_selinux_state\": \"0xffffffc00b4915f8\""))
+        // 5.15 的结构偏移也由 BTF 解出，并与该表逐项对齐（skb_sk 24 / destructor 96 / fclone 126）。
+        assertTrue(body.contains("\"skb_sk_off\": 24"))
+        assertTrue(body.contains("\"skb_destructor_off\": 96"))
+        assertTrue(body.contains("\"skb_fclone_byte_off\": 126"))
+    }
+
+    @Test
     fun noHeavyArtifactsAreShipped() {
         val files = dir("payload/ek143204").walkTopDown().filter { it.isFile }.toList()
         assertEquals("28 份 profile + uar + 两个脚本", 31, files.size)
