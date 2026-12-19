@@ -141,6 +141,8 @@ class Ek143204Test {
         assertTrue("没有把终止原因当 why", sh.contains("EARLY"))
         // 9.684：辅助 TCP 对连续失败是「准备阶段做不到」，不能混成 leak_fail。
         assertTrue("没有区分辅助对失败", sh.contains("aux_pair_unavailable"))
+        // 9.685：过滤器全挂不上时 uar 打 FILTER_FAIL 后 park，脚本必须认这个标记。
+        assertTrue("FILTER_FAIL 没进早失败正则", sh.contains("FILTER_FAIL"))
     }
 
     @Test
@@ -157,7 +159,7 @@ class Ek143204Test {
     @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
-        assertEquals(354584, b.size)
+        assertEquals(356440, b.size)
         assertEquals(0x7f, b[0].toInt() and 0xff)
         assertEquals(69, b[1].toInt())
         assertEquals(2, b[4].toInt() and 0xff)                       // ELFCLASS64
@@ -175,6 +177,13 @@ class Ek143204Test {
         assertTrue("缺建连自检", text.contains("[*] probe af_inet="))
         assertTrue("缺过滤器长度阶梯", text.contains("[*] filter ladder:"))
         assertTrue("缺辅助对早停结论", text.contains("aux pair failing at"))
+        // 9.685：本机 4K 条热过滤器 attach ENOMEM（memlock 软上限 64 KiB，2K 条可挂），
+        // 所以长度必须自适应，且全挂不上时要有一个能被 run.sh 认出的终判标记。
+        assertTrue("缺过滤器长度自适应", text.contains("[*] hot filter try insns="))
+        assertTrue("缺采用长度回显", text.contains("[*] hot filter insns="))
+        assertTrue("缺过滤器终判标记", text.contains("FILTER_FAIL"))
+        assertTrue("缺 memlock 抬升自检", text.contains("[*] memlock before="))
+        assertTrue("缺强制长度开关", text.contains("UAR_FILTER_INSNS"))
     }
 
     @Test

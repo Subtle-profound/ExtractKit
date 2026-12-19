@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.684 (versionCode 873) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.684.apk` |
+| 当前版本 | 9.685 (versionCode 874) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.685.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -62,6 +62,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 **99235 包装脚本（9.651+）**：`ek99235_chain.sh` 的 `module_live()` 直接检查 `/proc/modules` 的同组模块名；预装模块在 KASLR、harness 之前即可返回 `EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1`。执行后只按模块在否输出 OK/FAIL。
 
 **近期修复轨迹**：
+- 143204（9.685）：Stage A 的热过滤器原来写死 4096 条，真机 4K 条 attach `ENOMEM(12)`（`memlock` 软上限 64 KiB，2K 条可挂）。改成 `build_hot_filter(total)` 参数化 + `pick_hot_insns()` 用真实指令形态逐档试（4096→512，`UAR_FILTER_INSNS` 可强制），全失败打 `FILTER_FAIL` 早收尾；`probe_env()` 先抬 `RLIMIT_MEMLOCK` 到硬上限、阶梯扩到 9 档、`read_long_file()` 改 `long`、补 cgroup v1 `/dev/memcg` 用量。判定与时序未改。
 - 143204（9.684）：Stage A 在 6.6.118 上 384 组全部停在建连（`leak aux pair: Out of memory`）。uar 加 `probe_env()` 自检（`[*] probe af_inet=/filter1=/filter4096=`、`[*] filter ladder: 64= 512= 2048= 4096=`、limits / cgroup 内存）与逐调用 step 标签，辅助对连续 16 次失败即结束横扫；`run.sh` 把这类失败标成 `why=aux_pair_unavailable`。仍不改任何判定与时序。
 - 143204（9.683）：uar 加门禁取证与横扫摘要（`[!] gate …` / `leak sweep exhausted`），run.sh 边跑边转 `[uar] ` 日志并在见到 `LEAK_FAIL`/`WRITE_FAIL` 等永久失败标记时立刻收尾（`why=leak_fail`），不再空等 1740s。
 - 143204（9.682）：新增第五条链。profile 由 `D:/boot` 36 份镜像离线生成（28 支持 / 2 张 5.4.295-qgki 无 BTF 不支持），全部 `verified=0`；uar 只负责拿到 uid0，KSU 装载交 `ksu_stage.sh`（`UAR_POST_SH` 钩子）。

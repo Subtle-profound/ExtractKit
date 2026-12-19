@@ -84,7 +84,7 @@ _flush() {
 # uar 的永久失败点都是「打一行标记再 for(;;) pause()」。见到这些标记说明它已经
 # 不会再有任何进展，立刻收尾，不再空等 timeout。
 _term() {
-  grep -m1 -E "^(LEAK_FAIL|CRED_LEAK_FAIL|(WRITE|VERIFY|GATE|VIEW)_FAIL )" "$D/uar.log" 2>/dev/null
+  grep -m1 -E "^(LEAK_FAIL|CRED_LEAK_FAIL|FILTER_FAIL|(WRITE|VERIFY|GATE|VIEW)_FAIL )" "$D/uar.log" 2>/dev/null
 }
 
 i=0

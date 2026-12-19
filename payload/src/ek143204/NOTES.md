@@ -5,7 +5,7 @@
 
 | 文件 | 上游字节 | 本地改动 |
 |---|---|---|
-| `uar.c` | 67,625 | 见下（6 处） |
+| `uar.c` | 67,625 | 见下（8 处） |
 | `profile.c` / `profile.h` | 18,343 / 5,538 | 未改 |
 | `stageb.inc` | 29,923 | 未改 |
 | `lateload.inc` | 20,055 | 未改 |
@@ -19,6 +19,9 @@
 5. **建连自检（9.684）**。6.6.118 上 Stage A 384 组全部在 `make_aux_pair` 就 `ENOMEM`，而原稿只打 `leak aux pair: Out of memory`，分不清是哪个调用。加文件作用域 `g_step`，在 `make_v4_listener`（`v4.socket` / `v4.reuseaddr` / `v4.nodelay` / `v4.bind` / `v4.listen` / `v4.getsockname`）与 `make_aux_pair`（`aux.tx.socket` / `aux.tx.nodelay` / `aux.tx.connect` / `aux.tx.accept` / `aux.rx.nodelay` / `aux.rx.filter`，原先合并的 `a || b` 判断拆开）逐调用赋值，失败打 `[!] leak aux pair: <step>: <err>: <errno>`。`attach_filter` 拆出 `attach_filter_n(fd, prog, len)`。冒烟前先跑 `probe_env()`：打 `[*] probe af_inet= filter1= filter4096=`、`[*] limits nofile/as/memlock/nproc/optmem/rmem_max/somaxconn/jit_limit`、`/proc/self/cgroup` 与对应 `memory.current|memory.max`，并用合成程序跑长度阶梯 `[*] filter ladder: 64= 512= 2048= 4096=`（每项是 errno，0 即可挂）。
 6. **辅助对连续失败早停（9.684）**。`g_aux_fail` 连续 16 次（`AUX_FAIL_LIMIT`）建不出辅助对就打印 `[!] aux pair failing at <step> (errno=N, M in a row); stop sweep after T tries` 并结束横扫，随后照常 `sweep exhausted` + `LEAK_FAIL` —— 建连前置失败是确定性的，没必要跑完 384 组再等超时。
 
+7. **自适应热过滤器长度（9.685）**。9.684 真机读数：1 条与 2048 条的合成过滤器都能挂上，4096 条 `ENOMEM(12)`，`memlock` 软上限正好 65,536 B —— 上游写死 4096 条（`BPF_MAXINSNS`）在这批 OPPO 上根本挂不上去，Stage A 连一组都没开跑。改法：`build_hot_filter(x_divs, total)` 参数化（`total` = 实际指令数，热区按 4081 比例缩，`total`=4096 时与上游逐条相等），新增 `pick_hot_insns()` 用**真实指令形态**逐个试 `{4096,3584,3072,2560,2048,1792,1536,1280,1024,768,512}`（`UAR_FILTER_INSNS` 可强制），首个 attach 成功即采用并打 `[*] hot filter try insns= err=` 与 `[*] hot filter insns= (max 4096)`；全失败打 `FILTER_FAIL` 后 park（`ek143204_run.sh` 认这个标记提前收尾，不再等 1740s）。
+8. **自检加强（9.685）**。`probe_env()` 先 `setrlimit(RLIMIT_MEMLOCK, rlim_max)` 把软上限抬到硬上限再探（打 `[*] memlock before= max= after=`），长度阶梯从 4 档扩到 9 档（512…4096），`read_long_file()` 改返回 `long`（`bpf_jit_limit` 等 sysctl 常是超大值，`int` 会截断成 -1）；`probe_cgroup()` 追加 cgroup v1 的 `/dev/memcg/apps/uid_<uid>/pid_<pid>/memory.usage_in_bytes|memory.limit_in_bytes` 与 `/dev/memcg/system/memory.usage_in_bytes`（Android 的 memcg 在 v1，v2 层级里看不到 memory 控制器）。
+
 ## 重编（字节可复现）
 
 ```
@@ -28,4 +31,4 @@ D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.ex
   -o uar uar.c profile.c
 ```
 
-产物应为 354,584 B 的静态 ET_EXEC / e_machine=183；sha256 与 `assets/payload/ek143204/uar` 一致（指令见 `payload/PROVENANCE.md` §1）。
+产物应为 356,440 B 的静态 ET_EXEC / e_machine=183；sha256 与 `assets/payload/ek143204/uar` 一致（指令见 `payload/PROVENANCE.md` §1）。
