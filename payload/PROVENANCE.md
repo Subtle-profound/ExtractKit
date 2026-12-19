@@ -6,9 +6,9 @@
 核对命令：
 
 ```
-python tools/check-artifacts.py          # 5 个原生资产 vs 指纹基线，任何不符 exit 1
+python tools/check-artifacts.py          # 6 个原生资产 vs 指纹基线，任何不符 exit 1
 python tools/check-artifacts.py --write  # 改完资产后重写 size/sha256，随后必须跑 gen-sums.py --write
-python tools/gen-sums.py                 # assets/ 全部 117 个文件的两份 SHA256SUMS
+python tools/gen-sums.py                 # assets/ 全部 148 个文件的两份 SHA256SUMS
 python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 vs upstream/VENDOR.sha256
 ```
 
@@ -22,6 +22,7 @@ python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 v
 | `payload/ek98260` | 496,336 | 2e2f67efb508… | `payload/src/ek-core-uid0.c` 的 **9.211 代**字节 | 部分：能编、字节不等 |
 | `payload/ek99235/ek99235` | 395,096 | 9e23e02842b9… | `_dl99235` 更晚修订（9.54x/9.64x 世代） | **否** |
 | `payload/ek99491tracefs/ek99491tracefs-6.6` | 131,776 | 862425225847… | `_upstream-live` 99491 **revision C**（第三方 KSU 段无源码） | 部分 |
+| `payload/ek143204/uar` | 350,168 | 5f7956a13f9b… | AwesomeHyper `CVE-2026-143204`（GPL-2.0）+ 本仓库 `payload/src/ek143204/` 两处保护性补丁，clang 21.0.0（NDK r30）静态编 | **是**（逐字节复现，见 §1.1） |
 
 ### 为什么大部分「不可重建」
 
@@ -32,6 +33,18 @@ python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 v
 3. **工具链不同。** 98260 6.12 是 clang 21.0.0（r563880c）编的 ET_DYN；本机 NDK r30 是 r574158c。
    本机无 rustc（`stable-x86_64-pc-windows-msvc` 缺 `rustc.exe`），53361/99235 的 Rust 引擎无法重编
    （98937 整组已于 2026-12-18 删除，见 §4）。
+
+### 1.1 ek143204 uar 的重建（逐字节）
+
+```
+cd payload/src/ek143204
+D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe \
+  --target=aarch64-linux-android33 -O2 -s -static -Wall -Wextra -Wno-unused-parameter \
+  -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -o uar uar.c profile.c
+```
+
+产物 350,168 B，sha256 `5f7956a13f9b85b8…` 与随包字节相同（2026-12-19 实测，同机同 NDK 下可复现；换 clang 版本会改哈希）。
+本地改动只有两处（vivo `phle_kobj_delta` 门与 sys_exit 探针的守卫），逐条写在 `payload/src/ek143204/NOTES.md`。
 
 ### 可重建的那部分怎么建
 
@@ -56,6 +69,8 @@ NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
 | `ksu_stage.sh` | `assets/stage/` | 自研 | 唯一源；`payload/src/ksu_stage.h` 由它生成 |
 | `ek99235_chain.sh` | `assets/payload/ek99235/` | `upstream/aoki-99235/`（**只有 Rust 源，没有 harness**） | 自研壳；变量名口径与 App 不一致（App 导 `EK99235_RELEASE`，脚本读 `CVE99235_RELEASE`——**现存缺陷**） |
 | `symlib/kallsyms/*.ksg` | `assets/symlib/` | boot 镜像 kallsyms（`tools/find-kallsyms.py` 可重建） | 各链共用的全符号表；`linux_kernel_index.tsv` 同目录 |
+| `ek143204_run.sh` / `ek143204_post.sh` | `assets/payload/ek143204/` | 自研（无上游对应物；上游只有 C 里的一体化链路） | 驱动壳 + uid0 侧钩子：uar 起链、四道 sha 钉、尾部转日志、`kill -9` 收掉永挂的 uar；post.sh 只做「开 enforce → 调 ksu_stage.sh → 判活 → 收尾」 |
+| `profiles/ek143204-*.json`（28 份） | `assets/payload/ek143204/profiles/` | `D:/boot` 36 份镜像离线生成：解包 + BTF + `tools/find-kallsyms.py` | 自研生成器产出，全部 `verified=0`（未经真机）；上游 profile 契约见其 `src/profile.h`，一个键都不能少 |
 
 ## 3. 改资产之前必须知道的三件事
 

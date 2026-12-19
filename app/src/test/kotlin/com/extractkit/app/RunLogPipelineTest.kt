@@ -131,7 +131,8 @@ class RunLogPipelineTest {
     fun detailTailIsNotPastedTwice() {
         // 9.674：链把 stdout 尾巴再贴一遍时，② 里已流过的行不再落第二遍。
         val src = main("RunModel.kt")
-        assertEquals(3, Regex(Regex.escape("logDetail(outcome.detail)")).findAll(src).count())
+        // 9.682：第五条链（EK-143204）同样只把 detail 交 logDetail，计数 3 → 4。
+        assertEquals(4, Regex(Regex.escape("logDetail(outcome.detail)")).findAll(src).count())
         assertFalse(src.contains("log(outcome.detail)"))
         assertTrue(src.contains("private fun logDetail(detail: String) {"))
         assertTrue(src.contains("seenThisRun.contains(t)"))

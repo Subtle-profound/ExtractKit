@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.681 (versionCode 870) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.681.apk` |
+| 当前版本 | 9.682 (versionCode 871) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.682.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -24,7 +24,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 **主页（`GlassMainActivity.kt`，`GlassHome`）**：
 - 状态横幅：未就绪 / 进行中 / 已提权 / 失败四态，颜色区分；点横幅走 Shizuku 授权或重连；失败原因常驻，不被刷新覆盖。
 - 设备信息卡：设备 / 内核 release / 当前漏洞后端 / 内核适配档（EXACT/FAMILY/UNKNOWN）；点「内核适配」列出全部内置档 + 本机/导入 profile，当前命中打 ★。
-- 后端选择（`GlassSheets.kt` `BackendSheet`）：53361 / 99235 / 99491 / 98260 四条链，标签取 `RunModel.backendOf()`。
+- 后端选择（`GlassSheets.kt` `BackendSheet`）：53361 / 99235 / 99491 / 98260 / 143204 五条链，标签取 `RunModel.backendOf()`。
 - 根管理器选择（`ManagerSheet`）：自动识别 KernelSU / SukiSU / KernelSU Next / KowSU，识别不到时只列用户自己装的应用手动指定，结果存 `manager/pkg`。
 - 安全模式开关（`SafeToggle`）：开启态小字「加载前临时禁用已有模块并清空 /data/local/tmp」；仅当开启时提权结束才清空**整个** `/data/local/tmp`（含隐藏文件、不只本软件推送的文件；见 `RunModel.cleanupTmpAfterRoot`）。
 - 主按钮（`GlassMorphButton`，9.675 恢复 9.671 的按授权互换形态）：每次进入 App、以及从后台回前台都会重探一次 Shizuku —— **没授权时**「开始提权」缩成 56dp 圆钮（图标是小闪电），「日志」摊成图标 + 文字的长胶囊；**已授权时**反过来，左边是「开始提权」长胶囊、右边是日志圆钮。两颗钮互相转换，宽度走带回弹的弹簧（`GlassMotion.swap()`），不会突然换样。没授权点圆钮会先抖一下（`GlassMotion.SHAKE_MS`），再去做顶部横幅那件事（去装 / 去授权），不会推文件、不会起链；授权回来（`ON_RESUME` 重新 `model.refresh()`）自动换成长胶囊。成功后不再自动拉起管理器（9.673 起，等管理器自己弹或点状态栏）。日志钮打开日志面板（`LogSheet`），面板内「导出日志」给的是落盘全量日志（带时间戳），不是屏幕上过滤后的那几行。
@@ -47,7 +47,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 
 ## 2. 提权链路
 
-四条独立链（99235 为例外，是控制流改写链）。按 `RunModel` 选择后端后由 `ExtractEngine` 执行。
+五条独立链（99235 为例外，是控制流改写链）。按 `RunModel` 选择后端后由 `ExtractEngine` 执行；143204 先拿 uid0 再把装载交给 `ksu_stage.sh`。
 
 | 后端 | 入口 | 漏洞 / 手法 | 流程内诊断（不是最终成功认证） |
 | --- | --- | --- | --- |
@@ -55,12 +55,14 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | CVE-2026-99235 | `Ek99235.kt` | tracefs hist field_var UAF，写 __static_call_update + prepare_creds → KSU | KSU_LOADED（唯一带 CFI 绕过） |
 | CVE-2026-99491 | `WacomBuiltin` + payload | Wacom / ksu_stage 装载 | tracefs 分支判定 |
 | CVE-2026-98260 | `ConfigGen.PROFILES` | POSIX timer UAF；9.681 起全内核只此一份载荷（族字节与 adaptive 候选已删除），偏移全部来自 device.cfg | 8 字节归零 |
+| CVE-2026-143204 | `Ek143204.kt` | TCP out-of-order-queue UAF（sock 角色转换后浅拷贝 OOO 队列，purge 释放父仍持指针的 skb）→ 32 位减法写改 cred | per-build profile（28 条，`strcmp` 整串比对 `uname -r`，不做前缀/KMI 放宽）；uar 拿到 uid0 + 满 caps 后交 `ksu_stage.sh` 装模块；uid0 + 模块 live |
 
 **统一成功判据（9.651+）**：所有运行链路的最终判据只有一个——`/proc/modules` 中出现 `kernelsu`/`ksu`/`ksud` 即为成功。`RunModel.kt` 的 `ksudModuleIsSuccess()` 只在 `LOADED` 时为真；`settleOnModule()` 是各运行分支的共同收尾，无论引擎自报成功或失败都会重读，只有模块在才记 `rooted=true`。
 
 **99235 包装脚本（9.651+）**：`ek99235_chain.sh` 的 `module_live()` 直接检查 `/proc/modules` 的同组模块名；预装模块在 KASLR、harness 之前即可返回 `EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1`。执行后只按模块在否输出 OK/FAIL。
 
 **近期修复轨迹**：
+- 143204（9.682）：新增第五条链。profile 由 `D:/boot` 36 份镜像离线生成（28 支持 / 2 张 5.4.295-qgki 无 BTF 不支持），全部 `verified=0`；uar 只负责拿到 uid0，KSU 装载交 `ksu_stage.sh`（`UAR_POST_SH` 钩子）。
 - 99235：补齐 Android uname 回退并显式传 kernel release（9.660，2026-12-17）；改为运行时 profile 驱动 57 个结构偏移，不再把 6.12 g142 布局套到其它内核。
 - 98260 g142：补齐 init_cred 映射（9.659）、残留未解析符号定位（9.658）、6.12.58 内置符号表校正（9.657）、迁出 6.12 族字节与模块落盘权限修复（9.655）。
 - 98260 adaptive：扩展配置头解析修复（9.656）。
@@ -136,10 +138,11 @@ extract-kit/
 │   ├── kotlin/com/extractkit/app/
 │   │   ├── GlassMainActivity.kt / GlassSheets.kt / GlassCalibration.kt / EkTheme.kt   # UI
 │   │   ├── RunModel.kt / ExtractEngine.kt / Shell.kt / ExtractUserService.kt         # 执行引擎
-│   │   ├── Ek53361.kt / Ek99235.kt / EkCalib.kt / KallsymsFinder.kt / BootImage.kt   # 链与解析
+│   │   ├── Ek53361.kt / Ek143204.kt / Ek99235.kt / EkCalib.kt / KallsymsFinder.kt      # 链
+│   │   ├── BootImage.kt / Ek143204Table.kt / Ek53361Table.kt                          # 解析与内置表
 │   │   ├── CalibrationModel.kt / ConfigGen.kt / EkProfileForge.kt / EkSymsStore.kt   # 标定
 │   │   └── Manager*.kt / Verdict.kt / *Table.kt / PayloadCatalog.kt                # 自检/判定/清单
-│   ├── assets/payload/        # ek98260（全内核唯一载荷）/ ek53361 / ek99235 / ek99491tracefs / SHA256SUMS
+│   ├── assets/payload/        # ek98260（全内核唯一载荷）/ ek53361 / ek143204 / ek99235 / ek99491tracefs / SHA256SUMS
 │   ├── assets/symlib/         # 全内核 kallsyms（各链共用）+ linux_kernel_index.tsv
 │   ├── assets/stage/          # ksu_stage.sh（唯一源，payload/src/ksu_stage.h 由它生成）
 │   ├── res/drawable-nodpi/    # ic_ek_background.png / ic_ek_foreground.png（图标）

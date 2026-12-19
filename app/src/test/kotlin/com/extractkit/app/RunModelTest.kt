@@ -171,10 +171,11 @@ class RunModelTest {
         assertTrue(src.contains("if (moduleObservation() == ModuleObservation.LOADED)"))
         // 一个定义 + 四个调用（三条链 + 门口那次「模块已在」早退）。
         // 98937、CALIB 两条链删除后各少一个调用点。
-        assertEquals(5, Regex("settleOnModule\\(").findAll(src).count())
+        // 9.682：第五条链（EK-143204）多一处调用点，5 → 6。
+        assertEquals(6, Regex("settleOnModule\\(").findAll(src).count())
         // 每条链把自己的 Outcome 交给同一个裁决点：失败原因以链路自身为准。
-        assertEquals(4, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
-        assertEquals(3, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
+        assertEquals(5, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
+        assertEquals(4, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
         assertTrue(src.contains("failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)"))
         assertTrue(src.contains("managerNotRegisteredText()"))
         assertTrue(src.contains("moduleUnknownText()"))

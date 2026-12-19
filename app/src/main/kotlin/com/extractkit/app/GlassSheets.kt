@@ -166,6 +166,7 @@ internal fun BackendSheet(onClose: () -> Unit) {
     var useEk99491tracefs by remember { mutableStateOf(prefs.getBoolean("useEk99491tracefs", false)) }
     var useEk53361 by remember { mutableStateOf(prefs.getBoolean("useEk53361", false)) }
     var useEk99235 by remember { mutableStateOf(prefs.getBoolean("useEk99235", false)) }
+    var useEk143204 by remember { mutableStateOf(prefs.getBoolean("useEk143204", false)) }
     var wacomMode by remember { mutableStateOf(prefs.getString("wacomMode", "tracefs") ?: "tracefs") }
 
     // 9.328：默认那条 98260 posix timer 链保留。9.527（m21649）：99491 只保留 tracefs 一支，
@@ -175,16 +176,19 @@ internal fun BackendSheet(onClose: () -> Unit) {
         mode: String = "tracefs",
         ek: Boolean = false,
         ek99235: Boolean = false,
+        ek143204: Boolean = false,
     ) {
         useEk99491tracefs = wacom
         wacomMode = mode
         useEk53361 = ek
         useEk99235 = ek99235
+        useEk143204 = ek143204
         prefs.edit()
             .putBoolean("useEk99491tracefs", wacom)
             .putString("wacomMode", mode)
             .putBoolean("useEk53361", ek)
             .putBoolean("useEk99235", ek99235)
+            .putBoolean("useEk143204", ek143204)
             .apply()
         // 9.354: a picked chain is a finished interaction -- go back to the main page
         // instead of leaving the sheet open on top of the card it just changed.
@@ -192,7 +196,7 @@ internal fun BackendSheet(onClose: () -> Unit) {
     }
 
     Sheet("执行链路", onClose) {
-        val plain = !useEk99491tracefs && !useEk53361 && !useEk99235
+        val plain = !useEk99491tracefs && !useEk53361 && !useEk99235 && !useEk143204
         RowItem(
             "CVE-2026-98260 · posix timer UAF", "自带 payload",
             if (plain) SheetOk else SheetSub, { pick() },
@@ -216,6 +220,15 @@ internal fun BackendSheet(onClose: () -> Unit) {
             "hist field_var UAF · selinux+cred 五写 · 需 tracefs 可用",
             if (useEk99235) SheetOk else SheetSub,
             { pick(ek99235 = true) },
+            null,
+        )
+        // 第五条链：唯一一条 release 整串匹配、不带「标定/前缀」回落的链，
+        // 所以副标题直接写清「表内 kernel 才有 profile」。
+        RowItem(
+            "CVE-2026-143204 · TCP OOO-queue UAF",
+            "per-build profile · 只认表内内核 · 拿 uid0 后交 ksu_stage 装模块",
+            if (useEk143204) SheetOk else SheetSub,
+            { pick(ek143204 = true) },
             null,
         )
     }
@@ -643,11 +656,13 @@ internal fun KernelSheet(
     wacom: Boolean = false,
     ek: Boolean = false,
     ek99235: Boolean = false,
+    ek143204: Boolean = false,
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val cur = remember { System.getProperty("os.version").orEmpty() }
     val title = when {
+        ek143204 -> "CVE-2026-143204 内置内核表"
         ek99235 -> "CVE-2026-99235 内置内核表"
         ek -> "CVE-2026-53361 内置内核表"
         wacom -> "CVE-2026-99491 内置内核表"
@@ -657,6 +672,29 @@ internal fun KernelSheet(
         RowItem("当前内核", cur, SheetInk)
         Spacer(Modifier.height(6.dp))
         when {
+            // EK-143204：唯一不认前缀/KMI 的一张表 —— upstream 用 strcmp 整串比对 uname -r
+            ek143204 -> {
+                val hitRel = Ek143204Table.forRelease(cur)?.release
+                Ek143204Table.ENTRIES.forEach { ent ->
+                    val rel = Ek143204Table.pretty(ent)
+                    val cut = rel.indexOf("-android")
+                    val ver = if (cut > 0) rel.substring(0, cut) else rel
+                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
+                    val hit = ent.release == hitRel
+                    RowItem(
+                        ver, rest,
+                        if (hit) SheetOk else SheetSub,
+                        trailing = if (hit) "★ 本机" else null,
+                    )
+                }
+                if (hitRel == null) {
+                    RowItem(
+                        "当前内核不在 143204 表内",
+                        "这份 profile 无法在现场生成：需要该镜像的 kallsyms + BTF",
+                        SheetSub,
+                    )
+                }
+            }
             // EK-99235：tracefs hist UAF，按 build token 精确匹配（与 53361 各自一张表）
             ek99235 -> {
                 val hitTok = Ek99235Table.forKernel(cur)?.token

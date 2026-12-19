@@ -30,6 +30,12 @@ internal enum class ChainKind {
     EK99235,
     /** ek99491 tracefs：内置表 / 标定名单 / 本机标定三源任一命中。 */
     EK99491,
+    /**
+     * EK-143204（第五条链，CVE-2026-143204 TCP OOO-queue UAF）。
+     * 与其他链不同，上游 uar 用 strcmp 整串比对 uname -r，所以只认 release 全等：
+     * 表里没有就没有 profile，现场也生成不出来（要镜像的 kallsyms + BTF）。
+     */
+    EK143204,
 }
 
 /** 门口拒绝的两串字：title 上状态栏（最短词），detail 只进日志（用户 m02414）。 */
@@ -57,6 +63,14 @@ internal object ChainGate {
             else if (CalibMatch.profileFor(kernel, WacomCalibrated.RELEASES) != null) null
             else if (WacomCalibStore.bytesFor(ctx, kernel) != null) null
             else GateBlock("无内核匹配", "EK-99491 内置表里没有 " + rel + "，这颗内核也还没做过 wacom 标定")
+
+            ChainKind.EK143204 -> if (Ek143204Table.forRelease(kernel) != null) null
+            else GateBlock(
+                "无内核匹配",
+                "EK-143204 内置表里有 " + Ek143204Table.ENTRIES.size + " 条 per-build profile（" +
+                    Ek143204Table.summary() + "），" + rel +
+                    " 不在表内；上游用 strcmp 整串比对 uname -r，差一个字符就拒跑，不做前缀/KMI 放宽",
+            )
         }
     }
 }

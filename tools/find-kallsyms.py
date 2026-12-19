@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+import os
 import argparse
 import pathlib
 import re
@@ -139,9 +140,19 @@ def main() -> int:
                     return toks, tend, cand
             return None
 
-        # 常规布局：markers 之后 8 字节对齐就是 token 表
+        # 常规布局：markers 之后 8 字节对齐就是 token 表；
+        # 但 6.12.69 这类 build 的 token 表紧贴 markers 结束处（不补齐），
+        # 所以把对齐点前后都试一遍。
+        got = None
         used_off = align(markers_end, 8)
-        got = load_table(used_off)
+        for cand_off in (used_off, markers_end, markers_end + 4,
+                         markers_end + 8, used_off + 4, used_off - 4):
+            if cand_off < 0:
+                continue
+            got = load_table(cand_off)
+            if got is not None:
+                used_off = cand_off
+                break
         if got is None:
             # 6.4+ 的 kallsyms_seqs_of_names（Android 6.1 也 backport 了）：
             # markers 之后紧跟 3 字节/条的排序表，token 表在 3*num_syms 之后，
@@ -211,11 +222,15 @@ def main() -> int:
                 q = p
                 cnt = 0
                 positions = []
-                while q < markers_off - 4:
+                while q < markers_off:
                     start = q
                     ln, q2 = read_record(img, q)
                     if not (1 <= ln <= 512):
-                        cnt = -1
+                        # 名字区在 markers 之前就结束（其后是填充/其它数据），到此为止
+                        break
+                        break
+                    if q2 + ln > markers_off:
+                        # names 区正好结束在 markers 起点（没有尾部填充）
                         break
                     if cnt % 256 == 0:
                         positions.append(start - p)

@@ -181,12 +181,13 @@ class GlassMainActivity : ComponentActivity() {
             }
             var backendEk99491tracefs by remember { mutableStateOf(backendPrefs.getBoolean("useEk99491tracefs", false)) }
             var backendEk99235 by remember { mutableStateOf(backendPrefs.getBoolean("useEk99235", false)) }
+            var backendEk143204 by remember { mutableStateOf(backendPrefs.getBoolean("useEk143204", false)) }
     var backendEk by remember { mutableStateOf(backendPrefs.getBoolean("useEk53361", false)) }
             var backendEk99491tracefsMode by remember {
                 mutableStateOf(backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs")
             }
-            val adapt = remember(backendEk99491tracefs, backendEk99235, backendEk, kernel) {
-                adaptLabel(kernel, backendEk99491tracefs, backendEk, backendEk99235)
+            val adapt = remember(backendEk99491tracefs, backendEk99235, backendEk, backendEk143204, kernel) {
+                adaptLabel(kernel, backendEk99491tracefs, backendEk, backendEk99235, backendEk143204)
             }
             val choice = remember(model.rooted, sheet) {
                 val ov = managerOverride()
@@ -198,9 +199,11 @@ class GlassMainActivity : ComponentActivity() {
             }
             // 9.66x（用户 m03701）：53361 链不再限制管理器品牌 —— 注册交给管理器自己的
             // ksud late-load，谁装了都能用；forEk53361 现在永不返回 null，所以不再需要 ?: choice。
-            val runChoice = remember(backendEk, sheet, model.rooted) {
+            val runChoice = remember(backendEk, backendEk143204, sheet, model.rooted) {
                 when {
-                    backendEk -> ManagerChooser.forEk53361(
+                    // 143204 与 53361 一样要吃管理器包里的 ksud（libksud.so / ksud 二进制），
+                    // 所以同样先按 KSU 家族排序。
+                    backendEk || backendEk143204 -> ManagerChooser.forEk53361(
                         installedPkgs(), MANAGERS.keys.toList(), MANAGERS, managerOverride(),
                     )
                     else -> choice
@@ -286,7 +289,10 @@ class GlassMainActivity : ComponentActivity() {
                 manager = runChoice.summary,
                 managerLocked = false,
                 backendLabel =
-            backendOf(backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235),
+            backendOf(
+                backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235,
+                ek143204 = backendEk143204,
+            ),
                 adaptLabel = adapt,
                 banner = model.banner,
                 busy = model.busy,
@@ -392,11 +398,12 @@ class GlassMainActivity : ComponentActivity() {
                         UiStore.closeSheet()
                         backendEk99491tracefs = backendPrefs.getBoolean("useEk99491tracefs", false)
                         backendEk99235 = backendPrefs.getBoolean("useEk99235", false)
+                        backendEk143204 = backendPrefs.getBoolean("useEk143204", false)
             backendEk = backendPrefs.getBoolean("useEk53361", false)
                         backendEk99491tracefsMode = backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs"
                     })
                     SheetKind.MANAGER -> ManagerSheet(
-                        ek = backendEk,
+                        ek = backendEk || backendEk143204,
                         onClose = { UiStore.closeSheet(); model.refresh() },
                     )
                     SheetKind.LOG -> LogSheet(onClose = { UiStore.closeSheet() }, memory = model.logs)
@@ -405,6 +412,7 @@ class GlassMainActivity : ComponentActivity() {
                         wacom = backendEk99491tracefs,
                         ek = backendEk,
                         ek99235 = backendEk99235,
+                        ek143204 = backendEk143204,
                         onClose = { UiStore.closeSheet() },
                     )
                     null -> Unit
@@ -496,8 +504,14 @@ class GlassMainActivity : ComponentActivity() {
         wacom: Boolean = false,
         ek: Boolean = false,
         ek99235: Boolean = false,
+        ek143204: Boolean = false,
     ): String {
         // 执行链路一换，这里跟着换：内核适配只报当前链路真正能跑的内核
+        if (ek143204) {
+            // 143204 是五条链里判据最死的：上游 uar 用 strcmp 整串比对 uname -r，
+            // 没有前缀/KMI/家族回落，所以这里只有两态 —— 在表内 / 不在表内。
+            return if (Ek143204Table.forRelease(kernel) != null) "已适配" else "无此内核 profile"
+        }
         if (ek99235) {
             // 三态而不是两态：表内有这条内核但随包缺 53361 kaslr profile 时（g52c2/g5fd3），
             // 默认调用会在 Ek99235.run 启动前以 EK99235_NO_KASLR 快速失败 —— 先说要补什么，

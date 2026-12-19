@@ -169,9 +169,11 @@ internal fun backendOf(
     wacomMode: String = "tracefs",
     ek: Boolean = false,
     ek99235: Boolean = false,
+    ek143204: Boolean = false,
 ): String =
     when {
-        // 与 selectedChain() 的路由顺序保持一致：53361 > 99235 > 99491(wacom) > 默认。
+        // 与 selectedChain() 的路由顺序保持一致：143204 > 53361 > 99235 > 99491(wacom) > 默认。
+        ek143204 -> "CVE-2026-143204 · TCP OOO-queue UAF"
         ek -> "CVE-2026-53361 · 内核提权链"
         ek99235 -> "CVE-2026-99235 · tracefs hist UAF"
         wacom -> "CVE-2026-99491 · tracefs 分支"
@@ -616,10 +618,15 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    /** 路由顺序与 backendOf() 的标签顺序一致：53361 > 99235 > 99491(wacom) > 默认 uid0。 */
+    /**
+     * 路由顺序与 backendOf() 的标签顺序一致：143204 > 53361 > 99235 > 99491(wacom) > 默认 uid0。
+     * 143204 排最前是因为它是唯一一个「按 release 整串匹配、不在表内就绝无可能跑」的链：
+     * 用户既然显式打开了它，就先按它判门口（不命中会被 ChainGate 挡在起跑线上）。
+     */
     private fun selectedChain(app: Application): ChainKind {
         val b = app.getSharedPreferences("backend", Context.MODE_PRIVATE)
         return when {
+            b.getBoolean("useEk143204", false) -> ChainKind.EK143204
             b.getBoolean("useEk53361", false) -> ChainKind.EK53361
             b.getBoolean("useEk99235", false) -> ChainKind.EK99235
             b.getBoolean("useEk99491tracefs", false) -> ChainKind.EK99491
@@ -656,6 +663,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             when (plan.kind) {
+                ChainKind.EK143204 -> runEk143204(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK53361 -> runEk53361(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK99235 -> runEk99235(managerPkg.orEmpty(), plan.kernel)
                 // 99491 的放行与字节选择在引擎里（它按 useEk99491tracefs 走 wacom 分支）。
@@ -730,6 +738,21 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // 之前直接跑在 viewModelScope(Main) 上 ⇒ 整条链期间主线程被占死 = ANR「app 未响应」。
         val outcome = withContext(Dispatchers.IO) {
             Ek53361.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
+        }
+        log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
+        logDetail(outcome.detail)
+        settleOnModule(managerPkg, outcome)
+    }
+
+    /**
+     * 第五条链（CVE-2026-143204）。与 53361 的差异全在载荷侧：uar 拿到 uid0 后不退出，
+     * 由它 fork 出的 post.sh（uid 0）跑 ksu_stage.sh 并把 uar 杀掉，这里只等 verdict 行。
+     */
+    private suspend fun runEk143204(managerPkg: String, kernel: String) {
+        val app = getApplication<Application>()
+        log("==== start: EK-143204（uar → uid0 → ksu_stage）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
+        val outcome = withContext(Dispatchers.IO) {
+            Ek143204.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         logDetail(outcome.detail)
