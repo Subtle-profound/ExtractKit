@@ -169,8 +169,8 @@ internal fun BackendSheet(onClose: () -> Unit) {
     var useEk143204 by remember { mutableStateOf(prefs.getBoolean("useEk143204", false)) }
     var wacomMode by remember { mutableStateOf(prefs.getString("wacomMode", "tracefs") ?: "tracefs") }
 
-    // 9.328：默认那条 98260 posix timer 链保留。9.527（m21649）：99491 只保留 tracefs 一支，
-    // real_cred / no-tracefs 两支已整支删除（面板、标签、执行参数三处同步）。
+    // 9.688（用户 m11708）：98260 posix timer 链整条删除，面板只剩四条；
+    // 99491 tracefs 是默认（未选其它链时）。9.527（m21649）：99491 只保留 tracefs 一支。
     fun pick(
         wacom: Boolean = false,
         mode: String = "tracefs",
@@ -196,12 +196,8 @@ internal fun BackendSheet(onClose: () -> Unit) {
     }
 
     Sheet("执行链路", onClose) {
-        val plain = !useEk99491tracefs && !useEk53361 && !useEk99235 && !useEk143204
-        RowItem(
-            "CVE-2026-98260 · posix timer UAF", "自带 payload",
-            if (plain) SheetOk else SheetSub, { pick() },
-            null,
-        )
+        // 9.688 起没有「其它都不用」的空档：99491 是默认链，所以它自己就是 plain 态。
+        val plain = !useEk53361 && !useEk99235 && !useEk143204
         RowItem(
             "CVE-2026-53361 · 内核提权链",
             "环境闸门 → 泄漏 cred → 写权限 → uid0 → 装模块",
@@ -210,8 +206,8 @@ internal fun BackendSheet(onClose: () -> Unit) {
             null,
         )
         RowItem(
-            "CVE-2026-99491 · tracefs 分支", "tracepoint 泄 cred · 需 tracefs 可用",
-            if (useEk99491tracefs) SheetOk else SheetSub,
+            "CVE-2026-99491 · tracefs 分支", "tracepoint 泄 cred · 需 tracefs 可用 · 默认链",
+            if (plain) SheetOk else SheetSub,
             { pick(wacom = true, mode = "tracefs") },
             null,
         )
@@ -226,7 +222,7 @@ internal fun BackendSheet(onClose: () -> Unit) {
         // 所以副标题直接写清「表内 kernel 才有 profile」。
         RowItem(
             "CVE-2026-143204 · TCP OOO-queue UAF",
-            "per-build profile · 只认表内内核 · 拿 uid0 后交 ksu_stage 装模块",
+            "上游原样 · 仅表内 2 个 release · uid0 后交 ksu_stage",
             if (useEk143204) SheetOk else SheetSub,
             { pick(ek143204 = true) },
             null,

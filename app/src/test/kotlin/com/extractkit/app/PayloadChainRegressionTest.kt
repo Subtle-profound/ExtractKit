@@ -103,21 +103,4 @@ class PayloadChainRegressionTest {
         assertTrue(source.contains("val ok = layers.ok"))
         assertFalse(source.contains("val ok = layers.root"))
     }
-
-    @Test fun ek98260SymbolMapFallsBackToUid0InsteadOfReusing61258ForOtherBuilds() {
-        val c = File("../payload/src/ek98260-6.12/ekmain.c").readText()
-        val prep = c.substringAfter("static int ek_prep_ksu").substringBefore("/* Static facts only")
-        val specific = prep.indexOf("else if (strstr(krel, \"-g3a7ac\") != 0)")
-        assertTrue(specific > 0)
-        val genericElse = prep.indexOf("} else {", specific)
-        assertTrue(genericElse > specific)
-        val branch = prep.substring(specific, genericElse)
-        val fallback = prep.substring(genericElse, prep.indexOf("if (ek_write_file(syms", genericElse))
-        assertTrue(branch.contains("EK_SYMS_61258"))
-        assertTrue(fallback.contains("no kernel symbol map"))
-        assertTrue(fallback.contains("using the plain uid-0 shell"))
-        assertTrue(fallback.contains("return -1;"))
-        assertFalse(fallback.contains("symdata ="))
-    }
-
 }

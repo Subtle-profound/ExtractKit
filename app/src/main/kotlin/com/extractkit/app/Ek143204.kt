@@ -72,16 +72,31 @@ internal object Ek143204 {
             return Outcome(false, "EK143204_NO_MANAGER", "没有根管理器包名，装不了 ksud")
         }
 
-        val hit = Ek143204Table.forRelease(kernel) ?: return Outcome(
-            false,
-            "EK143204_NO_KERNEL",
-            "143204 内置表里有 ${Ek143204Table.ENTRIES.size} 条 per-build profile（" +
-                Ek143204Table.summary() + "），这台（$kernel）不在表内。" +
-                "上游 uar 用 strcmp 整串比对 uname -r，差一个字符就拒跑，所以这里不做前缀/KMI 放宽：" +
-                "要么换一台表内的内核，要么用镜像的 kallsyms+BTF 新生成一份 profile",
-        )
-        val prof = asset(ctx, Ek143204Table.assetPath(hit))
-            ?: return Outcome(false, "EK143204_NO_PROFILE", "apk 里缺少 " + Ek143204Table.assetPath(hit))
+        // profile 两个来源（9.688 用户 m11905）：本机标定生成的那份优先，其次才是随包的上游两份。
+        // 两者都只认 uname -r 全串相等 —— 上游 profile.c 就是 strcmp，近似匹配会被它自己拒跑。
+        val hit = Ek143204Table.forRelease(kernel)
+        val localProf = Ek143204Store.bytesFor(ctx, kernel)
+        val profLabel: String
+        val prof: ByteArray = when {
+            localProf != null -> {
+                profLabel = "本机标定 · " + Ek143204Store.releaseIn(localProf).orEmpty().take(40)
+                localProf
+            }
+            hit != null -> {
+                profLabel = Ek143204Table.tokenOf(hit.release) + "（" + Ek143204Table.pretty(hit) + "）· " +
+                    Ek143204Table.statusLabel(hit)
+                asset(ctx, Ek143204Table.assetPath(hit))
+                    ?: return Outcome(false, "EK143204_NO_PROFILE", "apk 里缺少 " + Ek143204Table.assetPath(hit))
+            }
+            else -> return Outcome(
+                false,
+                "EK143204_NO_KERNEL",
+                "143204 内置表里有 ${Ek143204Table.ENTRIES.size} 条上游 profile（" +
+                    Ek143204Table.summary() + "），这台（$kernel）不在表内，本机也还没标定出它的 profile。" +
+                    "上游 uar 用 strcmp 整串比对 uname -r，差一个字符就拒跑，所以这里不做前缀/KMI 放宽：" +
+                    "换一台表内的内核，或者去「标定」页导入这颗内核的 boot.img 现场生成一份",
+            )
+        }
 
         // 四个字节钉：run.sh（uid 2000）在起 uar 之前逐个 sha256 比对；改了文件就对不上。
         val run = renderRun(
@@ -92,7 +107,7 @@ internal object Ek143204 {
             stageSha = sha256Hex(stage),
         ).toByteArray(Charsets.UTF_8)
 
-        log("· ek143204: 内核 $kernel → ${hit.token}（${Ek143204Table.pretty(hit)}）· " + Ek143204Table.statusLabel(hit))
+        log("· ek143204: 内核 $kernel → profile $profLabel")
         log("· ek143204: uar ${uar.size} B / profile ${prof.size} B / run ${run.size} B / post ${post.size} B / stage ${stage.size} B")
         log("· ek143204: 管理器 $managerPkg（late-load 走 stage/ksu_stage.sh，与 99491 同一份）")
 

@@ -3121,7 +3121,8 @@ data class Known(
 
     /**
      * 生成与 tools/gen-config.py 同构的 device_config.h。
-     * 生成后拷到 PC 上 `tools/build-payload.sh` 就能出本机 payload。
+     * 9.688（m11708）：98260 下架后它只作历史导出 —— 随包已经没有消费这份头文件的 C 源，
+     * `tools/build-payload.sh` 现在编的是 ek143204 的 uar（不吃 device_config.h）。
      */
     fun emitHeader(
         kernelRelease: String,

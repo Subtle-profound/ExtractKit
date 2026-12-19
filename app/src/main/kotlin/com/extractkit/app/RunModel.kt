@@ -177,7 +177,7 @@ internal fun backendOf(
         ek -> "CVE-2026-53361 · 内核提权链"
         ek99235 -> "CVE-2026-99235 · tracefs hist UAF"
         wacom -> "CVE-2026-99491 · tracefs 分支"
-        else -> "CVE-2026-98260 · posix timer UAF"
+        else -> "CVE-2026-99491 · tracefs 分支"
     }
 
 /**
@@ -435,6 +435,15 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     }
 
 
+    /**
+     * 9.688（用户 m11905）：无条件把 Shizuku 拉到前台 —— 部分 ROM 上 requestPermission()
+     * 的弹窗既不出现也不回调，只靠 2.5 s 超时兜底，用户观感就是「点了没反应」。
+     */
+    fun openShizuku() {
+        stage = "Shizuku 未授权"
+        openApp = SHIZUKU_PKG
+    }
+
     /** 当前进程装不下 Shizuku 的授权弹窗时，由 Activity 负责把它拉到前台。 */
     var openApp by mutableStateOf<String?>(null)
         private set
@@ -619,7 +628,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 路由顺序与 backendOf() 的标签顺序一致：143204 > 53361 > 99235 > 99491(wacom) > 默认 uid0。
+     * 路由顺序与 backendOf() 的标签顺序一致：143204 > 53361 > 99235 > 99491（默认）。
      * 143204 排最前是因为它是唯一一个「按 release 整串匹配、不在表内就绝无可能跑」的链：
      * 用户既然显式打开了它，就先按它判门口（不命中会被 ChainGate 挡在起跑线上）。
      */
@@ -629,8 +638,9 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             b.getBoolean("useEk143204", false) -> ChainKind.EK143204
             b.getBoolean("useEk53361", false) -> ChainKind.EK53361
             b.getBoolean("useEk99235", false) -> ChainKind.EK99235
-            b.getBoolean("useEk99491tracefs", false) -> ChainKind.EK99491
-            else -> ChainKind.UID0
+            // 9.688：98260（UID0）下架后，99491 就是默认链 —— prefs 里的
+            // useEk99491tracefs 只在「显式选过它」时为真，未选过也落到这里。
+            else -> ChainKind.EK99491
         }
     }
 
@@ -667,7 +677,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 ChainKind.EK53361 -> runEk53361(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK99235 -> runEk99235(managerPkg.orEmpty(), plan.kernel)
                 // 99491 的放行与字节选择在引擎里（它按 useEk99491tracefs 走 wacom 分支）。
-                ChainKind.EK99491, ChainKind.UID0 -> runUid0(managerPkg, plan.kernel)
+                ChainKind.EK99491 -> runUid0(managerPkg, plan.kernel)
             }
         } catch (ce: CancellationException) {
             // 9.644: 取消不是失败，必须原样重抛给协程框架；状态记清楚，busy 由 finally 复位。
@@ -698,7 +708,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         val safeMode = app.getSharedPreferences("run", Context.MODE_PRIVATE)
             .getBoolean("safe_mode", false)
         // 9.674（m07384）：三行合一 —— 中点行在 ① 被过滤，成功链的日志只剩链头那一行。
-        log("==== start: 默认链（uid0）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
+        log("==== start: EK-99491（tracefs → uid0 → ksu）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
         if (safeMode) log("· safe mode: on")
         // 9.445: one tap = one run.
         // The automatic retry never bought anything: exp.bootid is written before
@@ -706,7 +716,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // ("boot ... already ran a fire run") and the App mapped that to PARKED -
         // a misleading log that looked like an anchor was parked.
         val outcome = withContext(Dispatchers.IO) {
-            engine.run(Modes.byId("chain_uid0"), false, ::log, managerPkg, safeMode, onPhase = ::markPhase)
+            engine.run(Modes.byId("chain_99491"), false, ::log, managerPkg, safeMode, onPhase = ::markPhase)
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.stage.endsWith(":PARKED")) {

@@ -62,8 +62,8 @@ class ReleaseMatrixTest {
 
     @Test
     fun everyFamilyIsRecognisedByTheMatrix() {
-        // 9.518（用户 m20101/m20126）：UID0 只保留 9.213 的 ek98260 字节；6.6 的 per-family
-        // 载荷 9.681 起只有一份（Payloads.UID0），不再按族路由。这里只校验族矩阵能认出四支。
+        // 9.688（用户 m11708）：98260 链下架后只剩 99491 tracefs 一份载荷，三个族键都指向它。
+        // 这里只校验族矩阵能认出四支，并确认每个族都能拿到同一份 wacom 字节。
         for (rel in listOf(
             "6.1.157-android14",
             "6.6.118-android15-8-g2e6b9c3812c5-ab15114928-4k",
@@ -72,7 +72,10 @@ class ReleaseMatrixTest {
         )) {
             assertNotNull("$rel 没命中任何族", ReleaseMatrix.familyOf(rel))
         }
-        assertEquals("ek98260", Payloads.UID0.name)
+        for (fam in listOf("6.1", "6.6", "6.12")) {
+            assertNotNull("$fam 拿不到 wacom 载荷", Payloads.wacomFor(fam))
+            assertEquals("payload/ek99491tracefs/ek99491tracefs-6.6", Payloads.wacomFor(fam)!!.asset)
+        }
         assertNull(ReleaseMatrix.familyOf("6.7.1-android15-8-gdeadbeef-ab22222222"))
         assertTrue(ReleaseMatrix.describe("6.7.1-android15-8-gdeadbeef").contains("NO_CFG"))
     }

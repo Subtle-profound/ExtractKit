@@ -227,10 +227,45 @@ internal fun TabCalibration(
     model: CalibrationModel,
 ) {
      Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) {
-         SectionHead("标定", "导入本机固件包与 profile，解析内核符号偏移并生成可分享的标定档。原理：从 boot.img 提取 kallsyms，定位 cred / cap 结构偏移与 slide 锚点。")
+         SectionHead("标定", "导入本机 boot.img，当场算出四条链各自要的参数：53361 / 99235 / 99491 / 143204。原理：从 boot.img 提取 BTF 与 kallsyms，算出结构偏移、符号地址与 slide 锚点，逐条判这条链在这台内核上到底能不能跑。")
         FullBtn(R.drawable.ic_download, "导入 boot.img", pickBoot, backdrop)
         Spacer(Modifier.height(10.dp))
         FullBtn(R.drawable.ic_download, "导入 profile", pickProfile, backdrop)
+        Spacer(Modifier.height(12.dp))
+        // 四条链的可用性（9.688 用户 m11905）：98260 下架后标定页要能直接回答「这台哪条链有参数」，
+        // 而不是只留一份旧 device.cfg 的结论。未解析时也显示四行，用户知道会算哪四条。
+        RoundedBox(backdrop) {
+            CardCap("链路可用性")
+            Box(Modifier.fillMaxWidth().height(1.dp).background(TabPal.divider))
+            Spacer(Modifier.height(10.dp))
+            if (model.chainRows.isEmpty()) {
+                listOf("53361 AF_UNIX GC", "99235 tracefs", "99491 Wacom", "143204 OOO-queue").forEach { name ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("○", fontSize = 10.sp, color = TabFaint)
+                        Spacer(Modifier.width(8.dp))
+                        Text(name, fontSize = 12.5.sp, color = TabSub, modifier = Modifier.width(150.dp))
+                        Text("未标定", fontSize = 12.5.sp, color = TabFaint)
+                    }
+                }
+            } else {
+                model.chainRows.forEach { row ->
+                    val ok = row.second.startsWith("✓")
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(if (ok) "●" else "○", fontSize = 10.sp, color = if (ok) TabOk else TabFaint)
+                        Spacer(Modifier.width(8.dp))
+                        Text(row.first, fontSize = 12.5.sp, color = TabSub, modifier = Modifier.width(150.dp))
+                        Text(row.second, fontSize = 12.5.sp, color = if (ok) TabOk else TabSub)
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
         Spacer(Modifier.height(12.dp))
         RoundedBox(backdrop) {
             CardCap("解析日志")
@@ -466,80 +501,84 @@ private fun ColumnScope.FindMorphSurface(
 }
 
 @Composable
-private fun DlGoCapsule(
+private fun DlCapsule(
     backdrop: com.kyant.backdrop.Backdrop,
-    d: DownloadView,
     reveal: Boolean,
+    visible: Boolean,
+    running: Boolean,
+    done: Boolean,
+    exiting: Boolean,
+    failed: Boolean,
+    idleLabel: String,
+    wideWidth: Dp,
     onClick: () -> Unit,
 ) {
-    val done = d.complete || d.exiting
     // 9.647：入场 320ms 抽屉曲线展开/淡入，退场 240ms 同向 ease-out 收住；静置时恢复实时玻璃。
     val reducedMotion = LocalGlassReducedMotion.current
     val capSpec = when {
         reducedMotion -> androidx.compose.animation.core.snap<Float>()
-        d.exiting -> GlassMotion.exit()
+        exiting -> GlassMotion.exit()
         else -> GlassMotion.enter()
     }
     val sizeSpec = when {
         reducedMotion -> androidx.compose.animation.core.snap<androidx.compose.ui.unit.Dp>()
-        d.exiting -> tween<androidx.compose.ui.unit.Dp>(GlassMotion.EXIT_MS, easing = GlassMotion.EASE_OUT)
+        exiting -> tween<androidx.compose.ui.unit.Dp>(GlassMotion.EXIT_MS, easing = GlassMotion.EASE_OUT)
         else -> tween<androidx.compose.ui.unit.Dp>(GlassMotion.ENTER_MS, easing = GlassMotion.EASE_DRAWER)
     }
     val cap = animateFloatAsState(
         // 9.649：按钮始终以 cap=0 进入组合，等表面形变落位（或减弱动态）才放行入场，
-        // 不再与卡片同一帧抢跑。退场仍由 d.exiting 独立驱动。
-        targetValue = if (reveal && d.visible && !d.exiting) 1f else 0f,
+        // 不再与卡片同一帧抢跑。退场仍由 exiting 独立驱动。
+        targetValue = if (reveal && visible && !exiting) 1f else 0f,
         animationSpec = capSpec,
-        label = "dlgoCap",
+        label = "dlCap",
     )
     // 尺寸变化与透明度同曲线：不产生 >1 的回弹，也不会把圆角逐帧重建。
     val width by animateDpAsState(
-        targetValue = if (d.running) 56.dp else 168.dp,
+        targetValue = if (running) 56.dp else wideWidth,
         animationSpec = sizeSpec,
-        label = "dlgoWidth",
+        label = "dlWidth",
     )
     val height by animateDpAsState(
-        targetValue = if (d.running) 56.dp else 50.dp,
+        targetValue = if (running) 56.dp else 50.dp,
         animationSpec = sizeSpec,
-        label = "dlgoHeight",
+        label = "dlHeight",
     )
     // 半径逐帧动画会让 drawBackdrop 每帧重建 outline；胶囊圆角恒为短边一半，改 CapsuleShape 后零重建。
-    // .loading 子元素 opacity .2s + scale(.8) .3s
     val loadFade by animateFloatAsState(
-        targetValue = if (d.running) 0f else 1f,
+        targetValue = if (running) 0f else 1f,
         animationSpec = if (reducedMotion) androidx.compose.animation.core.snap()
             else tween(GlassMotion.FADE_MS, easing = GlassMotion.EASE_OUT),
-        label = "dlgoLoadFade",
+        label = "dlLoadFade",
     )
     val loadScale by animateFloatAsState(
-        targetValue = if (d.running) 0.8f else 1f,
+        targetValue = if (running) 0.8f else 1f,
         animationSpec = if (reducedMotion) androidx.compose.animation.core.snap()
             else GlassMotion.state(),
-        label = "dlgoLoadScale",
+        label = "dlLoadScale",
     )
     // 进度环在下载态始终可见：减弱动态时不做延时/缩放，仍保留真实任务进度。
     val ringFade by animateFloatAsState(
-        targetValue = if (d.running) 1f else 0f,
+        targetValue = if (running) 1f else 0f,
         animationSpec = if (reducedMotion) androidx.compose.animation.core.snap()
             else tween(GlassMotion.FADE_MS, easing = GlassMotion.EASE_OUT),
-        label = "dlgoRingFade",
+        label = "dlRingFade",
     )
     val check by animateFloatAsState(
         targetValue = if (done) 1f else 0f,
         animationSpec = if (reducedMotion) androidx.compose.animation.core.snap()
             else GlassMotion.toastIn(),
-        label = "dlgoCheck",
+        label = "dlCheck",
     )
     // 无限旋转只在正常运行；系统关闭动画/减弱动态时冻结为静态圆弧，任务本身不受影响。
     val angle = if (reducedMotion) {
         0f
     } else {
-        val spin = rememberInfiniteTransition(label = "dlgoSpin")
+        val spin = rememberInfiniteTransition(label = "dlSpin")
         val turn by spin.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
-            label = "dlgoAngle",
+            label = "dlAngle",
         )
         turn
     }
@@ -548,9 +587,9 @@ private fun DlGoCapsule(
     val ok = TabOk
     val label = when {
         done -> "已完成"
-        d.running -> "下载中"
-        d.failed -> "重试下载"
-        else -> "下载 boot.img"
+        running -> "下载中"
+        failed -> "重试下载"
+        else -> idleLabel
     }
     Box(
         Modifier
@@ -560,10 +599,10 @@ private fun DlGoCapsule(
             // 不能靠中途切换 static 来改变材质，否则胶囊会先像实色再突然变回玻璃。
             .then(Modifier.glass(backdrop, shape))
             .then(if (done) Modifier.border(1.dp, ok, shape) else Modifier)
-            .glassClickable(enabled = !d.running && !done, onClick = onClick),
+            .glassClickable(enabled = !running && !done, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        if (d.running) {
+        if (running) {
             Canvas(Modifier.size(24.dp).alpha(ringFade)) {
                 val stroke = 2.5.dp.toPx()
                 drawCircle(color = track, radius = size.minDimension / 2f - stroke / 2f, style = Stroke(width = stroke))
@@ -579,7 +618,7 @@ private fun DlGoCapsule(
             }
         } else {
             Row(
-                Modifier.padding(horizontal = 24.dp).alpha(loadFade)
+                Modifier.padding(horizontal = 14.dp).alpha(loadFade)
                     .graphicsLayer { scaleX = loadScale; scaleY = loadScale },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -592,7 +631,7 @@ private fun DlGoCapsule(
                     colorFilter = ColorFilter.tint(if (done) ok else TabSub),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                     color = if (done) ok else TabInk, maxLines = 1)
             }
         }
@@ -698,18 +737,83 @@ internal fun TabFind(
                 contentAlignment = Alignment.Center,
             ) {
                 if (d.visible) {
-                    DlGoCapsule(backdrop, d, revealDownload) {
-                        when {
-                            d.failed -> if (UiStore.resetDownload() && UiStore.matchPackage() && UiStore.beginDownload()) {
-                                UiStore.toast("开始下载 boot.img")
-                                DownloadRunner.start(ctx)
+                    // 9.688（用户 m11905）：两个胶囊同一行、同一入场时机 —— 左整包、右 boot.img。
+                    // 整包状态在 FullOtaRunner（boot 的仍在 UiStore 的 download 槽，互不影响）。
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DlCapsule(
+                            backdrop = backdrop,
+                            reveal = revealDownload,
+                            visible = true,
+                            running = FullOtaRunner.running,
+                            done = FullOtaRunner.complete,
+                            exiting = false,
+                            failed = FullOtaRunner.error != null,
+                            idleLabel = if (FullOtaRunner.error != null) "重试全量包" else "下载全量包",
+                            wideWidth = 156.dp,
+                        ) {
+                            when {
+                                FullOtaRunner.running -> FullOtaRunner.cancel()
+                                FullOtaRunner.complete -> FullOtaRunner.dismissResult()
+                                else -> {
+                                    UiStore.toast("开始下载全量包")
+                                    FullOtaRunner.start(ctx)
+                                }
                             }
-                            !d.started -> if (UiStore.beginDownload()) {
-                                UiStore.toast("开始下载 boot.img")
-                                DownloadRunner.start(ctx)
-                            }
-                            else -> Unit
                         }
+                        DlCapsule(
+                            backdrop = backdrop,
+                            reveal = revealDownload,
+                            visible = d.visible,
+                            running = d.running,
+                            done = d.complete,
+                            exiting = d.exiting,
+                            failed = d.failed,
+                            idleLabel = "下载 boot.img",
+                            wideWidth = 156.dp,
+                        ) {
+                            when {
+                                d.failed -> if (UiStore.resetDownload() && UiStore.matchPackage() && UiStore.beginDownload()) {
+                                    UiStore.toast("开始下载 boot.img")
+                                    DownloadRunner.start(ctx)
+                                }
+                                !d.started -> if (UiStore.beginDownload()) {
+                                    UiStore.toast("开始下载 boot.img")
+                                    DownloadRunner.start(ctx)
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
+            }
+            // 整包的进度 / 失败原因单独一行：boot 那条进度条只反映 boot.img 这一段。
+            if (d.visible && (FullOtaRunner.running || FullOtaRunner.complete || FullOtaRunner.error != null)) {
+                Spacer(Modifier.height(8.dp))
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            if (FullOtaRunner.running) "整包 %.2f%%".format(FullOtaRunner.percent)
+                            else if (FullOtaRunner.complete) "整包已保存" else "整包下载失败",
+                            fontSize = 12.sp, color = TabSub, fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            if (FullOtaRunner.running) FullOtaRunner.speedText
+                            else if (FullOtaRunner.complete) "%.2f GB".format(FullOtaRunner.total / 1073741824.0)
+                            else "",
+                            fontSize = 12.sp, color = if (FullOtaRunner.error != null) Color(0xFFFF6B6B) else TabOk,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    val line = FullOtaRunner.error ?: FullOtaRunner.status
+                    if (line.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(line, fontSize = 11.sp, color = TabSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -720,10 +824,10 @@ internal fun TabFind(
 // ═══════════════════════════════════ 致谢页 ═══════════════════════════════════
 private data class SourceLink(val label: String, val url: String)
 private val SOURCES = listOf(
-    SourceLink("woshigenm/CVE-2026-98260", "https://github.com/woshigenm/CVE-2026-98260"),
     SourceLink("woshigenm/CVE-2026-99491", "https://github.com/woshigenm/CVE-2026-99491"),
     SourceLink("Aoki-Shinshi/CVE-2026-99235", "https://github.com/Aoki-Shinshi/CVE-2026-99235"),
     SourceLink("Aoki-Shinshi/CVE-2026-53361", "https://github.com/Aoki-Shinshi/CVE-2026-53361"),
+    SourceLink("AwesomeHyper/CVE-2026-143204", "https://github.com/AwesomeHyper/CVE-2026-143204"),
     SourceLink("lovelisy/honor-img", "https://github.com/lovelisy/honor-img"),
 )
 

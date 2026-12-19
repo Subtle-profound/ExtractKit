@@ -30,21 +30,6 @@
       "forbidden": []
     },
     {
-      "path": "payload/ek98260",
-      "size": 496336,
-      "sha256": "2e2f67efb508db1efa1651997c26dc2f354a0964ca57374dacc369abac8dbcdd",
-      "origin": "本仓库 payload/src/ek-core-uid0.c，9.211 代（早于当前源）",
-      "reproducible": "partial",
-      "required": [
-        "[check] ",
-        "KSU_LOADED",
-        "child report uid="
-      ],
-      "forbidden": [
-        "[+] ksu ready"
-      ]
-    },
-    {
       "path": "payload/ek99235/ek99235",
       "size": 395096,
       "sha256": "9e23e02842b951479272b1ca52633e9967d4c2e42c1b81fcc86ce0e37c4ea621",
@@ -67,17 +52,24 @@
     },
     {
       "path": "payload/ek143204/uar",
-      "size": 356504,
-      "sha256": "34212ecab9e04b3c63dc185ce08a72020d46e4e6cb26674d3f79a2dd6ea5ac0a",
+      "size": 350104,
+      "sha256": "b0b7d24fcd8422d1e72241e769f7d2e5f20746686181b6d0c6da6b17c23db300",
       "origin": "AwesomeHyper/CVE-2026-143204（GPL-2.0）+ 本仓库 payload/src/ek143204 十处保护性补丁（9.683 早停与门禁取证、9.684 建连自检、9.685 自适应过滤器长度与 memlock 自检、9.686 按 net.core.optmem_max 选长并去掉自污染的阶梯探测、9.687 optmem 上限严格小于修正 + 成对挂载探测 + 冷却重试），clang 21.0.0（NDK r30）静态编译",
       "reproducible": "yes",
       "required": [
         "CVE-2026-143204",
         "late-load",
         "UAR_POST_SH",
-        "--allow-shell"
+        "--allow-shell",
+        "--profile"
       ],
-      "forbidden": []
+      "forbidden": [
+        "[!] gate a=",
+        "UAR_LEAK_SWEEP_MAX",
+        "UAR_FILTER_INSNS",
+        "[*] hot filter",
+        "FILTER_FAIL"
+      ]
     }
   ]
 }

@@ -29,22 +29,31 @@ class Ek143204Test {
 
     @Test
     fun tableMatchesOnlyExactRelease() {
-        val kernel = "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"
-        val hit = Ek143204Table.forRelease(kernel)
-        assertNotNull("本机这颗 6.6.118 必须在表内", hit)
-        assertEquals("ek143204-554929766a0d.json", hit!!.file)
+        // 9.688：只带上游作者发布的两份 profile（vivo 6.12.58 / 一加 6.18.21）。
+        // 本机这颗 6.6.118 不在表里 —— 它要靠「标定」页现场生成（Ek143204Store），
+        // 而不是继续往内置表里塞我们自己的推导结果。
+        val vivo = "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k"
+        val op = "6.18.21-android17-5-g5489049a8442-ab16881216-4k"
+        assertEquals("ek143204-pd2618-gdf8d34.json", Ek143204Table.forRelease(vivo)!!.file)
+        assertEquals("ek143204-pyb110-g5489049.json", Ek143204Table.forRelease(op)!!.file)
+        assertNull(
+            "6.6.118 只能靠本机标定，不在上游表里",
+            Ek143204Table.forRelease("6.6.118-android15-8-g554929766a0d-abogki544555896-4k"),
+        )
         // 少一个字符 = 另一颗内核，必须 miss（上游 strcmp 语义，不做任何放宽）。
-        assertNull(Ek143204Table.forRelease(kernel.dropLast(1)))
+        assertNull(Ek143204Table.forRelease(vivo.dropLast(1)))
         // 只给到 build token 也不行。
-        assertNull(Ek143204Table.forRelease("6.6.118-android15-8-g554929766a0d"))
-        assertNull(Ek143204Table.forRelease(kernel + " "))
+        assertNull(Ek143204Table.forRelease("6.12.58-android16-6-gdf8d34cadbf7"))
+        assertNull(Ek143204Table.forRelease(vivo + " "))
         assertNull(Ek143204Table.forRelease(""))
-        assertEquals("表里 28 条", 28, Ek143204Table.ENTRIES.size)
+        assertEquals("只保留上游两条", 2, Ek143204Table.ENTRIES.size)
         assertEquals(
             "release 不能重复（重复会让 strcmp 命中哪一份变得不确定）",
             Ek143204Table.ENTRIES.size,
             Ek143204Table.ENTRIES.map { it.release }.toSet().size,
         )
+        assertTrue("两份都是上游人工核过的", Ek143204Table.ENTRIES.all { it.upstreamVerified })
+        assertEquals("我们一台都没实测过", 0, Ek143204Table.ENTRIES.count { it.tested })
     }
 
     @Test
@@ -98,7 +107,10 @@ class Ek143204Test {
             assertTrue(e.file + " 的 release 与表里不一致", body.contains("\"" + e.release + "\""))
             assertTrue(e.file + " 的 cve 字段不对", body.contains("CVE-2026-143204"))
             assertTrue(e.file + " 的 arch 字段不对", body.contains("\"arch\": \"arm64\""))
-            assertFalse(e.file + " 标成了人工核过（verified=1）", body.contains("\"verified\": 1"))
+            // verified 是上游字段：表里 upstreamVerified 怎么标，profile 里就得是什么。
+            val wantV = if (e.upstreamVerified) "1" else "0"
+            val gotV = Regex("\"verified\"\\s*:\\s*(\\d+)").find(body)?.groupValues?.get(1)
+            assertEquals(e.file + " 的 verified 与表里 upstreamVerified 不一致", wantV, gotV)
             for (k in need) {
                 assertTrue(e.file + " 缺字段 " + k, body.contains("\"" + k + "\""))
             }
@@ -139,10 +151,11 @@ class Ek143204Test {
         assertTrue("没有补吐末行", sh.contains("_flush"))
         assertTrue("没有探终止标记", sh.contains("LEAK_FAIL") && sh.contains("CRED_LEAK_FAIL"))
         assertTrue("没有把终止原因当 why", sh.contains("EARLY"))
-        // 9.684：辅助 TCP 对连续失败是「准备阶段做不到」，不能混成 leak_fail。
-        assertTrue("没有区分辅助对失败", sh.contains("aux_pair_unavailable"))
-        // 9.685：过滤器全挂不上时 uar 打 FILTER_FAIL 后 park，脚本必须认这个标记。
-        assertTrue("FILTER_FAIL 没进早失败正则", sh.contains("FILTER_FAIL"))
+        // 9.688（m11708）：uar 还原成上游字节后只剩上游自己的失败标记，脚本的早停正则
+        // 必须覆盖它们；我们的 aux_pair_unavailable / FILTER_FAIL 专有改写已随之删掉。
+        assertTrue("上游的写/验/门禁标记没进早停正则", sh.contains("WRITE_FAIL") && sh.contains("(VERIFY|GATE|VIEW)_FAIL"))
+        assertFalse("aux_pair_unavailable 已随 9.684 插桩下架", sh.contains("aux_pair_unavailable"))
+        assertFalse("FILTER_FAIL 已随 9.685 插桩下架", sh.contains("FILTER_FAIL"))
     }
 
     @Test
@@ -159,7 +172,8 @@ class Ek143204Test {
     @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
-        assertEquals(356504, b.size)
+        // 9.688：uar 还原上游 67,625 B 源码的编译产物 + lateload.inc，字节数是上游的。
+        assertEquals(350104, b.size)
         assertEquals(0x7f, b[0].toInt() and 0xff)
         assertEquals(69, b[1].toInt())
         assertEquals(2, b[4].toInt() and 0xff)                       // ELFCLASS64
@@ -168,32 +182,17 @@ class Ek143204Test {
         val text = String(b, Charsets.ISO_8859_1)
         assertFalse("不该依赖动态链接器", text.contains("linker64"))
         assertTrue("缺少上游标记", text.contains("CVE-2026-143204"))
-        // 9.683：门禁取证与横扫摘要必须在二进制里（否则真机失败时还是一行 LEAK_FAIL）。
-        assertTrue("缺门禁取证", text.contains("[!] gate a="))
-        assertTrue("缺横扫摘要", text.contains("leak sweep exhausted"))
-        assertTrue("缺横扫钳制开关", text.contains("UAR_LEAK_SWEEP_MAX"))
-        // 9.684：Stage A 在 6.6.118 上 384 组全部 ENOMEM，必须先能说清是哪一步、
-        // 以及多长的 classic BPF 才挂得上。
-        assertTrue("缺建连自检", text.contains("[*] probe af_inet="))
-        assertTrue("缺 optmem 派生上限", text.contains("filter_cap=") && text.contains("optmem="))
-        assertTrue("缺辅助对早停结论", text.contains("aux pair failing at"))
-        // 9.685：本机 4K 条热过滤器 attach ENOMEM（memlock 软上限 64 KiB，2K 条可挂），
-        // 所以长度必须自适应，且全挂不上时要有一个能被 run.sh 认出的终判标记。
-        assertTrue("缺过滤器长度自适应", text.contains("[*] hot filter try insns="))
-        assertTrue("缺采用长度回显", text.contains("[*] hot filter insns="))
-        // 9.686：should report the sweep schedule and how many rounds reached the usable gate.
-        assertTrue("缺横扫日程回显", text.contains("[*] leak schedule"))
-        assertTrue("缺 usable 计数", text.contains("usable="))
-        assertTrue("缺过滤器终判标记", text.contains("FILTER_FAIL"))
-        // 9.687：optmem 上限档自身也会 ENOMEM（严格小于），且每轮要挂两个 prog，
-        // 探测必须成对挂载、带冷却重试，并显式报告建过滤器失败与全灭。
-        assertTrue("缺成对挂载探测", text.contains("pair=1 attempt="))
-        assertTrue("缺探测冷却可调", text.contains("UAR_FILTER_SLEEP_MS"))
-        assertTrue("缺 build 拒绝日志", text.contains("[!] build_hot_filter rejected insns="))
-        assertTrue("缺全灭日志", text.contains("[!] no attachable hot filter length"))
-        assertFalse("filter_cap 行不应再带 err（自污染的合成探测已删）", text.contains("filter_cap=%u err=%d"))
-        assertTrue("缺 memlock 抬升自检", text.contains("[*] memlock before="))
-        assertTrue("缺强制长度开关", text.contains("UAR_FILTER_INSNS"))
+        // 9.688（m11708）：uar 已还原成上游字节 —— 9.683–9.687 的门禁取证、横扫摘要、
+        // 热过滤器自适应全是我们的插桩，已随之下架；上游自己在失败点打标记后 park，
+        // 这里改成钉上游那几条标记，同时反向保证我们的调试串不会再被塞回二进制。
+        assertTrue("缺上游门禁标记", text.contains("GATE_FAIL"))
+        assertTrue("缺上游凭据泄漏标记", text.contains("CRED_LEAK_FAIL"))
+        assertTrue("缺上游泄漏标记", text.contains("LEAK_FAIL"))
+        assertFalse(
+            "9.683–9.687 的插桩串不该回来",
+            text.contains("[!] gate a=") || text.contains("UAR_LEAK_SWEEP_MAX") || text.contains("UAR_FILTER_INSNS") ||
+                text.contains("[*] hot filter") || text.contains("FILTER_FAIL"),
+        )
     }
 
     @Test
@@ -222,23 +221,30 @@ class Ek143204Test {
     }
 
     @Test
-    fun fiveFifteenProfileMatchesHanRootTable() {
-        // 独立交叉校验：HAN-Root（Origins-Eternity，跑在同一颗 5.15.194 上）
-        // exploit-src/kernel_params_194.h 里的 KP_ANON_PIPE_BUF_OPS / KP_SELINUX_STATE 与
-        // 我们 find-kallsyms.py 解出来的值必须一致；它们是两条完全独立的解析路径。
-        val body = asset("payload/ek143204/profiles/ek143204-d1cdcc28f0f7.json").readText()
-        assertTrue("anon_pipe_buf_ops 与 HAN-Root 表不符", body.contains("\"sym_anon_pipe_buf_ops\": \"0xffffffc00a17fb90\""))
-        assertTrue("selinux_state 与 HAN-Root 表不符", body.contains("\"sym_selinux_state\": \"0xffffffc00b4915f8\""))
-        // 5.15 的结构偏移也由 BTF 解出，并与该表逐项对齐（skb_sk 24 / destructor 96 / fclone 126）。
-        assertTrue(body.contains("\"skb_sk_off\": 24"))
-        assertTrue(body.contains("\"skb_destructor_off\": 96"))
-        assertTrue(body.contains("\"skb_fclone_byte_off\": 126"))
+    fun upstreamProfilesAgreeOnSkbGeometry() {
+        // 独立交叉校验：HAN-Root（Origins-Eternity，Apache-2.0）的 kernel_params 表把 sk_buff 的
+        // sk / destructor / fclone 写成 24 / 96 / 126；上游两份 profile 由现场 BTF 推出来也是这三个数。
+        // 一条是手写常量表、一条是 BTF 解析，两条独立路径对上，说明 skb_* 这组偏移没串行。
+        for (e in Ek143204Table.ENTRIES) {
+            val body = asset(Ek143204Table.assetPath(e)).readText()
+            assertTrue(e.file + " skb_sk_off 与 HAN-Root 表不符", body.contains("\"skb_sk_off\": 24"))
+            assertTrue(e.file + " skb_destructor_off 与 HAN-Root 表不符", body.contains("\"skb_destructor_off\": 96"))
+            assertTrue(e.file + " skb_fclone_byte_off 与 HAN-Root 表不符", body.contains("\"skb_fclone_byte_off\": 126"))
+            // uar.c 的几何自检靠这两项：fake sk_buff 整个塞进 448 B 的 txopt 缓冲。
+            assertTrue(e.file + " fclones_skb2_off 应为 sizeof(sk_buff)=248", body.contains("\"fclones_skb2_off\": 248"))
+            assertTrue(e.file + " fclones_ref_off 应为 496", body.contains("\"fclones_ref_off\": 496"))
+            assertTrue(e.file + " txopt_size 应为 64", body.contains("\"txopt_size\": 64"))
+        }
+        // 6.12 vivo 走 phle（kobj 偏移 3424）；6.18 一加走 umh 链，phle_kobj_delta=0。
+        assertTrue(asset(Ek143204Table.assetPath(Ek143204Table.ENTRIES[0])).readText().contains("\"phle_kobj_delta\": 3424"))
+        assertTrue(asset(Ek143204Table.assetPath(Ek143204Table.ENTRIES[1])).readText().contains("\"phle_kobj_delta\": 0"))
     }
 
     @Test
     fun noHeavyArtifactsAreShipped() {
         val files = dir("payload/ek143204").walkTopDown().filter { it.isFile }.toList()
-        assertEquals("28 份 profile + uar + 两个脚本", 31, files.size)
+        // 9.688：uar + 两个脚本 + 上游两份 profile = 5 个文件。
+        assertEquals("uar + 两个脚本 + 上游两份 profile", 5, files.size)
         assertTrue("143204 资产总量超 430 KB", files.sumOf { it.length() } < 430_000L)
         assertTrue(
             "不该随包 BTF / ksyms / ko",

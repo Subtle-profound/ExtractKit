@@ -6,9 +6,9 @@
 核对命令：
 
 ```
-python tools/check-artifacts.py          # 6 个原生资产 vs 指纹基线，任何不符 exit 1
+python tools/check-artifacts.py          # 5 个原生资产 vs 指纹基线，任何不符 exit 1
 python tools/check-artifacts.py --write  # 改完资产后重写 size/sha256，随后必须跑 gen-sums.py --write
-python tools/gen-sums.py                 # assets/ 全部 148 个文件的两份 SHA256SUMS
+python tools/gen-sums.py                 # assets/ 全部 121 个文件的两份 SHA256SUMS
 python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 vs upstream/VENDOR.sha256
 ```
 
@@ -19,22 +19,31 @@ python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 v
 | `payload/ek53361/EK-53361` | 675,208 | 813c65c9df22… | LingRoot 2.4.0 / woshigenm `CVE-2026-53361` 分支，Rust 静态链，Windows 构建 | **否** |
 | `payload/ek53361/EK-53361-SIG` | 621,832 | 8caa18ff3a65… | 同一分支的 exp53361，多 `sig_enforce` 目标与 `copy_file_range`，Termux 构建 | **否** |
 | ~~`payload/ek53361/EK-53361-LLPATCH`~~ | 257,928 | 5cbe5da02d7b… | 同分支；与 `ek53361_post.sh` 内嵌 base64 逐字节相同 | **否**（但可从脚本还原）。2026-12-18：已移出 `assets/`（从不下发，258 KB 只是打包死重）→ `app/src/test/resources/EK-53361-LLPATCH`，只作 `Ek53361AdaptiveTest` 的比对基准 |
-| `payload/ek98260` | 496,336 | 2e2f67efb508… | `payload/src/ek-core-uid0.c` 的 **9.211 代**字节 | 部分：能编、字节不等 |
+| ~~`payload/ek98260`~~ | ~~496,336~~ | ~~2e2f67efb508…~~ | 9.688（m11708）整链下架，随包字节与源码（`ek-core-uid0.c`、`ek98260-6.12/`）一并删除 | **已删** |
 | `payload/ek99235/ek99235` | 395,096 | 9e23e02842b9… | `_dl99235` 更晚修订（9.54x/9.64x 世代） | **否** |
 | `payload/ek99491tracefs/ek99491tracefs-6.6` | 131,776 | 862425225847… | `_upstream-live` 99491 **revision C**（第三方 KSU 段无源码） | 部分 |
-| `payload/ek143204/uar` | 356,504 | 34212ecab9e0… | AwesomeHyper `CVE-2026-143204`（GPL-2.0）+ 本仓库 `payload/src/ek143204/` 十处保护性补丁（9.683 早停与门禁取证、9.684 建连自检、9.685 自适应过滤器长度、9.686 按 `optmem_max` 选长、9.687 上限严格小于修正与成对挂载探测），clang 21.0.0（NDK r30）静态编 | **是**（逐字节复现，见 §1.1） |
+| `payload/ek143204/uar` | 350,104 | b0b7d24fcd84… | AwesomeHyper `CVE-2026-143204`（GPL-2.0）**上游原字节**：`uar.c` 67,625 B 编出，仅保留本仓库 `lateload.inc` 的 `UAR_POST_SH` 集成改动。9.688（m11708）把 9.683–9.687 的十处保护性补丁（门禁取证、建连自检、自适应过滤器、成对探测）全部撤回 | **上游**：源码与字节都在盘上，本机 NDK 不在时可取上游发行字节 |
 
 ### 为什么大部分「不可重建」
 
 1. **上游源码不在盘上。** 53361 两个引擎都需 `bindko.rs` / `mgrreg.rs` / `extractko.rs`，三份本地快照全缺；
    99235 随包二进制来自一个比手上源码树更晚、未公开的修订（源码树编出来连 `cmd` 模式都不存在）。
-2. **不同代。** `payload/src/ek-core-uid0.c` 是 9.213 代，随包 `ek98260` 是 9.211 代；`ek-calib.c` 与（9.670 起已随标定链一起删掉的）`ek-calib`
-   的日志前缀都不一样。重编得到的是**另一代行为**，不能直接替换。
-3. **工具链不同。** 98260 6.12 是 clang 21.0.0（r563880c）编的 ET_DYN；本机 NDK r30 是 r574158c。
+2. **不同代（9.688 起只剩历史意义）。** 曾经的 `payload/src/ek-core-uid0.c`（9.213 代）与随包 `ek98260`（9.211 代）不是一代；
+   9.688（m11708）随 98260 整链下架，源码与字节都已删除，这一条不再约束任何出货资产。
+3. **工具链不同。** 98260 6.12 支曾是 clang 21.0.0（r563880c）编的 ET_DYN（本机 NDK r30 是 r574158c），该支已删；
    本机无 rustc（`stable-x86_64-pc-windows-msvc` 缺 `rustc.exe`），53361/99235 的 Rust 引擎无法重编
    （98937 整组已于 2026-12-18 删除，见 §4）。
 
-### 1.1 ek143204 uar 的重建（逐字节）
+### 1.1 ek143204 uar：源码齐，字节可复现
+
+随包 `payload/ek143204/uar` = 350,104 B，sha256 `b0b7d24fcd8422d1e72241e769f7d2e5f20746686181b6d0c6da6b17c23db300`。
+它由 `payload/src/ek143204/` 编出：上游 `uar.c`（67,625 B，与 AwesomeHyper 仓库快照相同）+ `profile.c` / `profile.h`
++ 本仓库两个 include —— `stageb.inc` 与 `lateload.inc`（只在 uar 拿到 uid0 后拉起 `ksu_stage.sh`，即 `UAR_POST_SH` 钩子）。
+
+9.683–9.687 期间 uar.c 上叠过十处保护性补丁（门禁取证、建连自检、自适应热过滤器、成对探测），9.688（m11708）全部撤回，
+`uar.c` 回到上游快照；因此 `tools/check-artifacts.py` 的 required 只剩 `CVE-2026-143204` / `late-load` / `UAR_POST_SH` /
+`--allow-shell` / `--profile` 这几个上游与集成都有的串，`forbidden` 反向禁止 `[!] gate a=` / `UAR_LEAK_SWEEP_MAX` /
+`UAR_FILTER_INSNS` / `[*] hot filter` / `FILTER_FAIL` 回来。
 
 ```
 cd payload/src/ek143204
@@ -43,23 +52,32 @@ D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.ex
   -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections -o uar uar.c profile.c
 ```
 
-产物 350,168 B，sha256 `5f7956a13f9b85b8…` 与随包字节相同（2026-12-19 实测，同机同 NDK 下可复现；换 clang 版本会改哈希）。
-本地改动共四处（vivo `phle_kobj_delta` 门、sys_exit 探针守卫、门禁取证、横扫钳制与摘要），逐条写在 `payload/src/ek143204/NOTES.md`。
+2026-12-19 实测（本机 NDK r30）：产物 350,104 B / `b0b7d24fcd84…`，与随包字节**逐字节相同**（同 NDK 下可复现；换 clang 版本会改哈希）。
+`uar.c` 末尾用 `#include "stageb.inc"` / `#include "lateload.inc"`，必须在 `payload/src/ek143204/` 目录下编，这两个 .inc 不能改名。
 
 ### 可重建的那部分怎么建
 
 ```
-# payload/src 全树的语法检查（不需要真链接）
+# 1) uar（ek143204 链）：唯一可复现的原生资产，必须站在它自己的目录里编
+cd payload/src/ek143204
+NDK="D:/dsh tool/android-ndk-r30" ; "$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe" \
+  --target=aarch64-linux-android33 -O2 -s -static -Wall -Wextra -Wno-unused-parameter -pthread \
+  -ffunction-sections -fdata-sections -Wl,--gc-sections -o uar uar.c profile.c
+# 产物拷到 app/src/main/assets/payload/ek143204/uar：350,104 B / sha256 b0b7d24fcd84…
+# uar.c 靠 #include "stageb.inc" 与 "lateload.inc"，两个 .inc 不能改名、不能搬到别的目录
+
+# 2) 其余原生源码只做语法检查（它们没有随包字节，或字节不可复现 —— 见第 1 节）
 NDK="D:/dsh tool/android-ndk-r30" ; "$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe" \
   --target=aarch64-linux-android34 --sysroot="$NDK/toolchains/llvm/prebuilt/windows-x86_64/sysroot" \
-  -fsyntax-only -I payload/src payload/src/ek-core-uid0.c
-
-# 真编（产物默认落到 app/src/main/assets/payload/ek98260，会改身份 → 先看第 3 节）
-NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
+  -fsyntax-only -I payload/src payload/src/ek-calib.c payload/src/ek53361_llpatch.c
 ```
 
-两个脚本都先跑 `tools/gen-ksu-stage.py --check`：`payload/src/ksu_stage.h` 是 `assets/stage/ksu_stage.sh` 的
-生成物（唯一源），漂移就拒绝编译。
+`payload/src/ksu_stage.h` 是 `assets/stage/ksu_stage.sh` 的生成物（唯一源），改脚本后先跑
+`python tools/gen-ksu-stage.py --write`；`--check` 发现漂移就拒绝编译。
+
+9.688 起 `tools/build-payload.sh` 已重指向 uar（原来编的是随 98260 一起删掉的 `ek-core-uid0.c`）；
+`tools/check-env-plumbing.py` 与 `tools/check-parity.py` 只服务已下架的 98260，同批删除。
+
 
 ## 2. 脚本类资产：都有源，且在同一棵树里
 
@@ -70,20 +88,34 @@ NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
 | `ek99235_chain.sh` | `assets/payload/ek99235/` | `upstream/aoki-99235/`（**只有 Rust 源，没有 harness**） | 自研壳；变量名口径与 App 不一致（App 导 `EK99235_RELEASE`，脚本读 `CVE99235_RELEASE`——**现存缺陷**） |
 | `symlib/kallsyms/*.ksg` | `assets/symlib/` | boot 镜像 kallsyms（`tools/find-kallsyms.py` 可重建） | 各链共用的全符号表；`linux_kernel_index.tsv` 同目录 |
 | `ek143204_run.sh` / `ek143204_post.sh` | `assets/payload/ek143204/` | 自研（无上游对应物；上游只有 C 里的一体化链路） | 驱动壳 + uid0 侧钩子：uar 起链、四道 sha 钉、尾部转日志、`kill -9` 收掉永挂的 uar；post.sh 只做「开 enforce → 调 ksu_stage.sh → 判活 → 收尾」 |
-| `profiles/ek143204-*.json`（28 份） | `assets/payload/ek143204/profiles/` | `D:/boot` 36 份镜像离线生成：解包 + BTF + `tools/find-kallsyms.py` | 自研生成器产出，全部 `verified=0`（未经真机）；上游 profile 契约见其 `src/profile.h`，一个键都不能少 |
+| `profiles/ek143204-*.json`（2 份） | `assets/payload/ek143204/profiles/` | 上游 AwesomeHyper 发布（vivo 6.12.58 `pd2618` / 一加 6.18.21 `pyb110`） | 上游原样 42 键 JSON（`verified=1`）。9.688（m11708）删掉 28 份本机生成 profile，随包只留这 2 条；其它内核改成本机标定现场生成（`EkProfileForge.forge143204`，存 `files/ek143204/p-<hash>.json`） |
 
 ## 3. 改资产之前必须知道的三件事
 
-1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 117 行）三处必须同步，
-   否则症状是「payload 推不上去」（deploy 阶段 sha 校验失败），不是「提权失败」。改完按这个顺序跑：
+1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 121 行）三处必须同步，
+   否则 `PayloadCatalogTest` 先红，装机后推包时的字节校验也会对不上。改完按这个顺序跑：
    `check-artifacts.py --write` → `gen-sums.py --write` → `:app:testDebugUnitTest`。
-2. **`ek98260` 不要用当前源码重编直接替换。** 当前源是 9.213 代，出厂字节是 9.211 代；9.213 的 `pipe_plant`
-   成功会把 `hit` 置 1，使 `if(!hit)` 那道防 panic 闸门对 `MODE_FAKE` 形同虚设（9.218 修的就是这个）。
+2. ~~**`ek98260` 不要用当前源码重编直接替换。**~~ 9.688（m11708）整链下架，源码与字节都已删除；
+   这条只剩史料价值（当年 9.213 源码代的 `pipe_plant` 会把 `hit` 置 1，使 `if(!hit)` 防 panic 闸门失效）。
    替换前必须先补闸门 + 真机跑 `[check] READY` 与 leak-only。
 3. ~~6.12 支出货是 ET_DYN（依赖 `/system/bin/linker64`），重编不能加 `-static`；6.6 支才是静态链。~~
-   9.681 起 6.12 / 6.6 族字节都已下架，随包只剩静态链的 `payload/ek98260`；这条只剩史料价值。
+   9.681 起族内字节全部下架，9.688 连通用字节一起删；随包只剩静态链的 ek53361 / ek99235 / ek99491tracefs / uar。只剩史料价值。
 
 ## 4. 已删除的资产
+
+### 4.0 整条 98260 链与它的全部资源（2026-12-19，9.688）
+
+用户 m11708：「98260 下架」。协议层没有变化，是产品决定：本机 6.6.118 上 98260 只在同 boot 第一次命中，之后 `park_forever` 僵尸 + `CHAIN_STOP:panic_on_warn_set`（9.688 前最后一次取证见 `extract-20261219-223408.log`，15/15 写原语 miss）。
+
+| 资产 / 代码 | 体积 | 处置 |
+|---|---|---|
+| `assets/payload/ek98260`（通用载荷） | 496,336 | 删除；`Payloads.UID0`、`Payloads.FAM`、`uidChain`、`adaptive612` 同步移除 |
+| `payload/src/ek-core-uid0.c` | — | 删除（含 `ksu_stage.h` 内嵌脚本与 `--target` 六开关） |
+| `payload/src/ek98260-6.12/` | — | 删除（9.681 族内字节下架后已无调用方） |
+| `docs/98260-flow.md` | — | 删除；`ChainKind.UID0`、`GlassSheets` 里的 98260 行、`KitTabs` 致谢链接、`ExtractEngine.deploy()` 一并移除 |
+| `payload/fam/*`（44 份） | 707,088 | 已死于 9.681（见 4.1） |
+
+`upstream/woshigenm-98260/` 保留：只作血统与历史对照，仓内没有对应链。
 
 ### 4.1 98260 族内字节（2026-12-19，9.681）
 
@@ -117,7 +149,7 @@ NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
 | 53361（Rust 引擎） | `upstream/woshigenm-53361/` | woshigenm · CVE-2026-53361（MPL-2.0） |
 | 99235 | `upstream/aoki-99235/` | Aoki-Shinshi · CVE-2026-99235（MPL-2.0） |
 | 99491 | `upstream/fanxiaochao-99491/` | FANXIAOCHAO · CVE-2026-99491（GPL-2.0） |
-| 98260 | `upstream/woshigenm-98260/` | woshigenm · CVE-2026-98260（MIT，HEAD `8c0a63f`） |
+| 98260（**已下架，仅血统**） | `upstream/woshigenm-98260/` | woshigenm · CVE-2026-98260（MIT，HEAD `8c0a63f`） |
 
 **只在盘上、没有入仓的副本**（体积大或与随包二进制不同代，只作排查参考）：
 

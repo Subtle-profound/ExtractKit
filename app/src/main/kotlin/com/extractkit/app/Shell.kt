@@ -297,7 +297,7 @@ object Shell {
             reapNote = "reap skipped: no su yet"
             return emptyList()
         }
-        val guard = runSu("pgrep -f 'ek98260' | head -n 1", 2_000) ?: return emptyList()
+        val guard = runSu("pgrep -f 'extract-kit/ek' | head -n 1", 2_000) ?: return emptyList()
         val alive = guard.second.trim()
         if (alive.isNotEmpty()) {
             reapNote = "reap skipped: payload pid=" + alive + " alive (isolate)"

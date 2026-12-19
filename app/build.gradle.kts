@@ -18,8 +18,8 @@ android {
         applicationId = "com.extractkit.app"
         minSdk = 31
         targetSdk = 35
-    versionCode = 876
-    versionName = "9.687"
+    versionCode = 877
+    versionName = "9.688"
         // 9.651：所有运行链路只认 /proc/modules 中是否存有 ksud/kernelsu 模块。
         // 9.668：修复第 23 行注释吞掉换行导致资源语言限定失效的问题。
 
@@ -51,7 +51,7 @@ android {
     }
     androidResources {
         localeFilters += listOf("zh", "en")
-        noCompress += listOf("ek98260")
+        // 9.688：ek98260 已下架，不再需要免压缩条目。
     }
     lint {
  // AGP 8.7 lint crashes on Kotlin 2.4; release lint is disabled

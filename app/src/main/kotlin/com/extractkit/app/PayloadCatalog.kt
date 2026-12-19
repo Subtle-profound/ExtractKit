@@ -9,18 +9,11 @@ data class Payload(
 )
 
 object Payloads {
-    // name 同时被当作设备侧文件名，必须是可读标识而不是某个旧二进制的 sha。
-    // 9.281：整包回到 9.213 的字节（那是本机真机唯一成功过的一套）。
-    // 9.516（用户 m19893）：全族只留这一份 —— 它不带 EXPECT_FAMILY 闸门，结构偏移
-    // 全部来自 device.cfg（内置表 / 本机标定），6.1/6.6/6.12/6.18 跑同一个文件；
-    // 9.681（用户 m09180）：族内字节（-6.6 / -6.12 / -adaptive）全部下架，全内核只跑这一个文件。
-    // 表外内核没有 cfg，会在 NO_CFG 闸门被挡下，不会拿 6.6 常量去打别的内核。
-    val UID0 = Payload(
-        "ek98260",
-        "payload/ek98260",
-        "2e2f67efb508db1efa1651997c26dc2f354a0964ca57374dacc369abac8dbcdd",
-        "静态 arm64，POSIX timer UAF → fake cred → ksud late-load（9.213 真机成功字节）",
-    )
+    // 9.688（用户 m11708「直接把98260链路删除及其资源」）：ek98260（CVE-2026-98260
+    // POSIX timer UAF）这条链整体下架 —— 随包字节 assets/payload/ek98260、payload/src
+    // 里的两份源码、ConfigGen 的 device.cfg 闸门都不再服务于任何链。
+    // 依据：本机 6.6.118-g554929766a0d 上 15/15 写原语 miss，载荷 park 后 App 只能空等 420s。
+    // 现在引擎里能跑的只有 ek99491tracefs（tracefs/wacom 分支）。
     /**
      * 9.298：EK-W1（wacom HID UAF）链的载荷，每支内核一份。
      *
@@ -66,12 +59,6 @@ object Payloads {
     /** 99491 链按族取二进制；族外回落 6.6（9.408 起不再设门）。 */
     fun wacomFor(family: String?): Payload? = WACOM[family ?: ""] ?: WACOM["6.6"]
 
-    // 9.681（用户 m09180「所有内核使用一套 payload」）：族分支整体退役 ——
-    // ek98260-6.6 / -6.12 / -6.12-adaptive 三份族内字节已从 assets 删除，路由表随之删空。
-    // 依据：9.679 真机（6.6.89-android15）用 9.188 代 6.6 族字节 4/4 plant miss（burst hit=0、
-    // stream miss），同一台机 9.29 的老字节 3/3 hit=1 —— 族字节不比 [UID0] 强，只会分流。
-    // 现在形态差异全部交给 device.cfg；没有 cfg 的内核在 NO_CFG 闸门被挡下。
-
 
 }
 
@@ -94,25 +81,30 @@ data class Mode(
 }
 
 object Modes {
+    // 9.688：98260 下架后，这两个 id 换成 99491 tracefs 链（ExtractEngine 只认 id，
+    // 具体动作由 runSingle 无条件走 runEk99491tracefsChain，args / successMarkers / timeout
+    // 只用于日志与步进显示）。
+    private val wacom = Payloads.WACOM["6.6"]!!
+
     val ALL: List<Mode> = listOf(
         Mode(
-            "extract_uid0",
-            "③ 提取 root · uid0 fake → KernelSU",
-            Payloads.UID0,
-            args = "fake",
-            successMarkers = listOf(Verdict.MARKER_CHILD_UID0, "[+] ksu ready", "KSU_LOADED"),
-            timeoutSec = 420,
+            "extract_wacom",
+            "③ 提取 root · 99491 tracefs → KernelSU",
+            wacom,
+            args = "tracefs",
+            successMarkers = listOf("[+] ksu ready", "KSU_LOADED"),
+            timeoutSec = 600,
             persists = true,
-            note = "fake cred + 补 SELinux + ksud late-load。成功后 exploit 进程会驻留，别 kill。",
+            note = "tracefs/wacom UAF → cred patch → 管理器 ksud late-load。",
         ),
         Mode(
-            "chain_uid0",
-            "★ 一键：提取（uid0）",
-            Payloads.UID0,
+            "chain_99491",
+            "★ 一键：提取（99491 tracefs）",
+            wacom,
             timeoutSec = 0,
             persists = true,
-            note = "9.146 起写前检查由 payload 自行完成。",
-            steps = listOf("extract_uid0"),
+            note = "9.688 起 98260 已下架，这一条是引擎里唯一的链。",
+            steps = listOf("extract_wacom"),
         ),
     )
 

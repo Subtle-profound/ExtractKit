@@ -34,8 +34,9 @@ class PayloadCatalogTest {
             .firstOrNull { it.isDirectory }
             ?: error("找不到 assets 目录（cwd=${File(".").absolutePath}）")
 
-    // 9.681：全内核只有一份载荷，族内字节已下架。
-    private fun allPayloads(): List<Payload> = listOf(Payloads.UID0)
+    // 9.688（用户 m11708）：98260 链下架，全仓只剩 99491 tracefs 一份载荷，
+    // 三个族键（6.12/6.1/6.6）指向同一份 asset，按 asset 去重后只校验一次。
+    private fun allPayloads(): List<Payload> = Payloads.WACOM.values.distinctBy { it.asset }
 
     @Test
     fun everyPayloadExistsWithMatchingSha() {

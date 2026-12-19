@@ -74,6 +74,14 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
     /** EK-W1（CVE-2026-99491）那份 profile 的状态：这一份才决定 99491 能不能直接跑。 */
     var wacomLabel by mutableStateOf("未标定"); private set
     var wacomOk by mutableStateOf(false); private set
+    /**
+     * 9.688（用户 m11905「标定解析器也要更新 适配新的4个链路」）：143204 那份上游扁平 profile。
+     * 98260 下架后这条是「现场造 profile 才能跑」的第二条链（第一条是 99491）。
+     */
+    var ek143204Label by mutableStateOf("未标定"); private set
+    var ek143204Ok by mutableStateOf(false); private set
+    /** 四条可用链的逐条结论：链路名 → 「✓ …」或「✗/未完成 …」。标定页列表直接读它。 */
+    val chainRows = mutableStateListOf<Pair<String, String>>()
     var busy by mutableStateOf(false); private set
     var ready by mutableStateOf(false); private set
     var canSave by mutableStateOf(false); private set
@@ -128,6 +136,9 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         ek99235Layout = null
         wacomOk = false
         wacomLabel = "未标定"
+        ek143204Ok = false
+        ek143204Label = "未标定"
+        chainRows.clear()
         showAdvanced = false
         verdict = null
         verdictOk = false
@@ -136,6 +147,12 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         btfLabel = "未解析"
 
         viewModelScope.launch {
+            // 四条链各自的结论，最后一次落到 chainRows（9.688）。98260 已下架，不再是「门槛」。
+            var c53361: String? = null
+            var c99235: String? = null
+            var c99491: String? = null
+            var c143204: String? = null
+            var legacyCallOk = true
             try {
                 log("opening file...")
                 var header = withContext(Dispatchers.IO) { readHeader(resolver, uri) }
@@ -223,8 +240,13 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                     runCatching { Btf.parse(btfBytes) }.onSuccess { parsed ->
                         btf = parsed
                         ek99235Layout = EkProfileForge.structure99235(parsed)
-                        if (ek99235Layout == null) log("! 99235 BTF 布局不完整（需 task_struct/cred/trace_event_*/event_trigger_data/hist_trigger_data 等 25 字段）")
-                        else log("✓ 99235 结构布局：25 个 BTF 字段 + cred 槽 0x400")
+                        if (ek99235Layout == null) {
+                            c99235 = "缺 BTF 字段"
+                            log("! 99235 BTF 布局不完整（需 task_struct/cred/trace_event_*/event_trigger_data/hist_trigger_data 等 25 字段）")
+                        } else {
+                            c99235 = "✓ 25 个 BTF 字段 + cred 槽"
+                            log("✓ 99235 结构布局：25 个 BTF 字段 + cred 槽 0x400")
+                        }
                         runCatching { ConfigGen.offsetsFromBtf(parsed) }.onSuccess { off ->
                             offsets = off
                             log(off.pretty())
@@ -268,8 +290,11 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                         runCatching { EkSymsStore.save(getApplication(), release, syms, dynCred, dynSkb, found.ambiguousNames, ek99235Layout) }.getOrNull()
                     }
                     if (ekSyms == null) {
+                        c53361 = "符号表没存下（只能用内置 ksyms）"
                         log("! ek-syms: 本机符号表没存下，53361 只能用 apk 内置 ksyms")
                     } else {
+                        c53361 = "✓ " + syms.size + " 个符号" +
+                            (if (dynCred != null || dynSkb != null) " + 动态锚点" else "（锚点固定）")
                         log("✓ ek-syms: " + syms.size + " names, " + ekSyms.length() + " B -> 53361 bindko；99235 BTF 布局=" + if (ek99235Layout == null) "缺失（表外 99235 拒跑）" else "26 项已保存")
                     }
                     if (offsets == null) {
@@ -298,11 +323,12 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                             cs.detail.forEach { log("   $it") }
                         }
                         ?: run {
-                            // 9.7xx（G5-01）：这条分支只负责提示与置失败态。真正的拦截在 evaluate()：
-                            // 下面 buildProfile() 会把 timer/cred/task 三个 0 带过去，evaluate 的非零门禁
-                            // 会把它判成「找不到调用点」并让 canSave=false —— 以前这里被 6.6 基线常量掩盖了。
+                            // 9.688：98260 已下架，这条反解只服务旧 device.cfg 的 timer/cred/task 三个锚点。
+                            // 以前这里直接 fail() 把整页判成「漏洞已修复」，结果四条新链一条都跑不到；
+                            // 现在只降级成日志 + 置 legacyCallOk=false，真正缺锚点时 evaluate() 仍会拦。
                             showAdvanced = true
-                            fail("漏洞已修复或不支持：找不到 kmem_cache_alloc 调用点（call site 反解失败，不出 profile）")
+                            legacyCallOk = false
+                            log("! 找不到 kmem_cache_alloc 调用点：只影响旧 device.cfg 那三个锚点，不影响下面四条链")
                         }
 
                     if (missing.isEmpty()) {
@@ -317,20 +343,42 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
 
                 // ---- EK-W1（CVE-2026-99491）的 profile：这条链的键跟上面那套完全无关，单独算一份
                 buildWacomProfile(kern, found?.relativeBase ?: 0L)
+                c99491 = if (wacomOk) "✓ " + wacomLabel else wacomLabel
 
-                // 解析完就把 profile 组装好，等用户点「保存 profile」
+                // ---- 143204：第五条链，同样只吃自己的扁平 JSON
+                build143204Profile()
+                if (ek143204Ok) c143204 = "✓ " + ek143204Label else c143204 = ek143204Label
+
+                // 解析完就把旧 device.cfg（98260 时代的格式）组装好，等用户点「保存 profile」
                 if (offsets != null && syms.isNotEmpty()) {
                     val p = buildProfile()
                     profile = p
                     evaluate(p)
-                    ready = verdictOk && p != null
-                    canSave = ready
-                    if (ready) {
+                    if (verdictOk && p != null && legacyCallOk) {
+                        ready = true
+                        canSave = true
                         log("· you may save the profile; same-kernel devices then skip calibration")
                         applyToSoftware()
                     }
-                } else {
-                    if (verdict == null) fail("标定失败：BTF 偏移或符号表没拿到")
+                }
+
+                // 98260 下架后，「这台能不能提权」不该再由 task_struct / k_itimer 那套锚点定生死：
+                // 四条链各自有结论，任一条拿到可用参数就算这台有得跑（9.688，用户 m11905）。
+                chainRows.clear()
+                chainRows.add("53361 AF_UNIX GC" to (c53361 ?: "未完成（缺符号表）"))
+                chainRows.add("99235 tracefs" to (c99235 ?: "未完成（缺 BTF）"))
+                chainRows.add("99491 Wacom" to (c99491 ?: "未完成（缺 boot 段 / BTF / 符号表）"))
+                chainRows.add("143204 OOO-queue" to (c143204 ?: "未完成"))
+                val chainOk = listOf(c53361, c99235, c99491, c143204).count { it?.startsWith("✓") == true }
+                if (chainOk > 0) {
+                    ready = true
+                    canSave = true
+                    if (!verdictOk) {
+                        verdictOk = true
+                        verdict = "✓ 本机有 " + chainOk + "/4 条链拿到了可用参数（旧 device.cfg 已随 98260 下架，不再是门槛）"
+                    }
+                } else if (verdict == null) {
+                    fail("标定失败：四条链都没拿到可用参数（缺 BTF、缺符号表，或 KMI 不适配）")
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
@@ -349,6 +397,60 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
      * 99491 的 profile 与上面 ConfigGen 那套是两套东西：payload 要的是扁平 JSON、绝对符号地址、
      * cred 分配点低 21 位、cap 位图。算完直接落盘，提权时 ExtractEngine 会优先推这一份。
      */
+    /**
+     * 9.688（用户 m11905）：CVE-2026-143204 的本机 profile。
+     *
+     * 上游 uar 只吃它自己那套扁平 JSON（payload/src/ek143204/profile.c 里 PJ_NUM/PJ_STR 两张表），
+     * 所以这里不是「再拼一份 cfg」：结构项全部用本机 BTF 现算，5 个符号从本机 kallsyms 取，
+     * 常量项照上游写死，最后跑一遍 uar 自己的几何自检 —— 过了才落盘，运行期只认 release 全串相等。
+     */
+    private fun build143204Profile() {
+        if (!EkProfileForge.supports143204(release)) {
+            ek143204Label = if (release == "?" || release.isBlank()) "缺版本串" else "KMI 不适配"
+            log("! 143204 skipped: 这条链只适配 6.6/6.12/6.18（39 位 VA + 整套 slide/heap 常量），本机是 $release")
+            return
+        }
+        val parsed = btf
+        if (parsed == null) {
+            ek143204Label = "缺 BTF"
+            log("! 143204 skipped: 要镜像内嵌 BTF 才算得出 sk_buff/cred/tcp_sock/binder_proc 几何")
+            return
+        }
+        if (syms.isEmpty()) {
+            ek143204Label = "缺符号表"
+            log("! 143204 skipped: 本机 kallsyms 没扫出来")
+            return
+        }
+        val missing = EkProfileForge.SYMS_143204.filter { (syms[it] ?: 0L) == 0L }
+        if (missing.isNotEmpty()) {
+            ek143204Label = "缺符号 " + missing.size + " 个"
+            log("! 143204: 本机 kallsyms 缺 " + missing.joinToString() + "（上游 profile.c 这五个都是必填）")
+            return
+        }
+        val (layout, why) = EkProfileForge.structure143204Detail(parsed)
+        if (layout == null) {
+            ek143204Label = "BTF 几何缺项"
+            log("! 143204: " + (why ?: "布局算不出"))
+            return
+        }
+        val json = EkProfileForge.forge143204(release, syms, layout)
+        if (json == null) {
+            ek143204Label = "拼 profile 失败"
+            log("! 143204: 42 键拼装失败（缺项，或 uar 的几何自检没过）")
+            return
+        }
+        val saved = Ek143204Store.save(getApplication(), release, json)
+        if (saved == null) {
+            ek143204Label = "已算完（存不下）"
+            log("! 143204 profile built but could not be saved")
+            return
+        }
+        ek143204Ok = true
+        ek143204Label = "已解析（" + layout.size + " 项 / " + saved.length() + " B）"
+        log("✓ 143204 profile: 38 数值 + 5 符号 + 4 字符串，几何自检通过，" + saved.length() + " B, saved")
+        log("  uar 只在 uname().release == " + release + " 时加载它（上游 strcmp 整串，不做近似匹配）")
+    }
+
     private fun buildWacomProfile(image: ByteArray, relativeBase: Long) {
         val parsed = btf
         if (parsed == null || syms.isEmpty() || relativeBase == 0L) {
@@ -502,7 +604,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         }
     }.getOrNull()
 
-    /** 解析成功后自动执行：生成 device_config.h + device.cfg 并下发（旧版「导入软件」按钮已并入这里）。 */
+    /** 解析成功后自动执行：生成 device_config.h + device.cfg 存到 App 目录（9.688 起不再下发 —— device.cfg 的唯一消费者 ek98260 已下架）。 */
     private suspend fun applyToSoftware() {
         val off = offsets ?: return
         if (syms.isEmpty()) return
@@ -550,22 +652,13 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         }
         val cfgFile = ConfigGen.cfgFile(ctx)
         cfgFile.writeBytes(blob)
-        log("device.cfg: ${blob.size} B → ${cfgFile.absolutePath}")
-        val (rc, out) = withContext(Dispatchers.IO) {
-            Shell.pushFile("/data/local/tmp/extract-kit/device.cfg", blob, executable = false)
-        }
-        log(
-            if (rc == 0) "✓ 已自动导入软件（device.cfg 已下发）"
-            else "! 下发失败：${out.trim()}（下次「开始提权」部署时还会再推一次）",
-        )
-        ctx.getSharedPreferences("cfg", android.content.Context.MODE_PRIVATE).edit()
-            .putString("release", release)
-            .putLong("at", System.currentTimeMillis())
-            .apply()
+        log("device.cfg: ${blob.size} B → ${cfgFile.absolutePath}（只留在本机，不再下发）")
+        // 9.688（m11708）：98260 下架后 device.cfg 已无消费者，原来那句「✓ 已自动导入软件（device.cfg 已下发）」
+        // 会让人以为提权参数已经生效。这里只写盘、不再 Shell.pushFile，也不报成功。
         AppState.needsReprobe = true
         log("==== device_config.h （${header.length} B）====")
         ringAppendAll(logLines, header.lineSequence(), MAX_LINES)
-        message = "已导入软件：$release"
+        message = "已标定：$release（device_config.h / device.cfg 在 App 目录）"
     }
 
     /** 用当前解析结果组装一个可保存/分享的 profile。 */

@@ -95,14 +95,17 @@ class RunLogPipelineTest {
     }
 
     @Test
-    fun pushOverwritesEveryFileAndReportsOneLine() {
+    fun everyPushGoesThroughPushFile() {
         val src = main("ExtractEngine.kt")
-        // 不再「先探 sha256，命中就跳过」，也不再推后复核/chmod 补救。
+        // 9.688：98260 的 deploy()（批量推送 + 计数 + 复核）整段下架，引擎不再自带推送汇总。
+        assertFalse(src.contains("fun deploy("))
         assertFalse(src.contains("up to date (sha256 + exec ok)"))
         assertFalse(src.contains("fun ensureExecutable("))
-        assertTrue(src.contains("Shell.pushFile(path, bytes)"))
-        assertTrue(src.contains("log(\"! 推送失败：\" + failed)"))
-        assertTrue(src.contains("log(\"✓ 推送完毕：\" + pushed + \" 个文件\")"))
+        assertFalse(src.contains("推送完毕"))
+        // 引擎侧剩下的四条自推路径仍然只走 Shell.pushFile，且都带显式 executable 意图。
+        assertEquals("引擎侧四处 pushFile", 4, Regex(Regex.escape("Shell.pushFile(dest, bytes")).findAll(src).count())
+        assertTrue(src.contains("Shell.pushFile(dest, bytes, executable = false)"))
+        assertTrue(src.contains("Shell.pushFile(dest, bytes, executable = true)"))
         // 三条自推路径（53361 / 99235 / 模块脚本）同样只走 pushFile。
         assertTrue(main("Ek53361.kt").contains("Shell.pushFile(path, bytes, exec)"))
         assertTrue(main("Ek99235.kt").contains("Shell.pushFile(path, bytes, exec)"))
@@ -121,7 +124,7 @@ class RunLogPipelineTest {
         assertFalse(src.contains("log(\"· kernel: \" + kernel)"))
         assertTrue(src.contains("==== start: EK-99235"))
         assertTrue(src.contains("==== start: EK-53361"))
-        assertTrue(src.contains("==== start: 默认链（uid0）"))
+        assertTrue("9.688：98260 下架后末支链头是 99491", src.contains("==== start: EK-99491（tracefs → uid0 → ksu）"))
         // ① 段必须有一行可见结果，否则成功链的 ① 只剩链头。
         assertTrue(main("Ek99235.kt").contains("log(\"✓ 推送完毕：\" + pushes.size"))
         assertTrue(main("Ek53361.kt").contains("log(\"✓ 推送完毕：\" +"))
@@ -185,8 +188,15 @@ class RunLogPipelineTest {
         assertTrue(ui.contains("label = if (busy) \"执行中…\" else \"开始提权\","))
         // 文案不再跟授权走（9.674 那套被用户否掉）
         assertFalse(ui.contains("runLabel"))
-        // 起跑本身不看授权：链自己的门口判据决定能不能往下走
-        assertTrue(ui.contains("onRun = { model.start(runChoice.pkg) },"))
+        // 9.688（m11905）：受限时点开始钮不再无反应 —— 直接跳 Shizuku（没装退商店再退官网），
+        // 授权正常时仍不看授权，起跑交给链自己的门口判据。
+        assertTrue(ui.contains("onRun = {"))
+        assertTrue(ui.contains("if (needsAuth) {"))
+        assertTrue(ui.contains("model.openShizuku()"))
+        assertTrue("Shizuku 跳转入口在", ui.contains("val launchShizuku: () -> Unit = {"))
+        assertTrue("没装 Shizuku 时回落到商店", ui.contains("market://details?id="))
+        assertTrue("商店也起不来时退到官网", ui.contains("https://shizuku.rikka.app/"))
+        assertTrue("装了就直接起它的前台入口", ui.contains("getLaunchIntentForPackage(SHIZUKU_PKG)"))
         assertFalse(ui.contains("if (needsAuth) handleBanner(authAction) else model.start"))
         // 回到前台重探一次授权（用户原话：包括从后台返回到前台）
         assertTrue(ui.contains("if (event == Lifecycle.Event.ON_RESUME) model.refresh()"))

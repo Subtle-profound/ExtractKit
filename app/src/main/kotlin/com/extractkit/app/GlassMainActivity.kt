@@ -257,13 +257,33 @@ class GlassMainActivity : ComponentActivity() {
             val authAction = model.banner.action
             val needsAuth = authAction == BannerAction.REQUEST_PERM || authAction == BannerAction.INSTALL_SHIZUKU
             val authorized = !needsAuth
+            // 9.688（用户 m11905）：跳 Shizuku 必须「看得见」。装了就给它的前台入口，
+            // 没装 / 包被隐藏就退到商店，再退到官网；每条分支都留一行日志，不再只有一句 not installed。
+            val launchShizuku: () -> Unit = {
+                val i = packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)
+                if (i != null) {
+                    startActivity(i)
+                } else {
+                    val market = Intent(
+                        Intent.ACTION_VIEW,
+                        android.net.Uri.parse("market://details?id=$SHIZUKU_PKG"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val web = Intent(
+                        Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://shizuku.rikka.app/"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (runCatching { startActivity(market) }.isSuccess) {
+                        model.log("! Shizuku ($SHIZUKU_PKG) not installed; opened the store page")
+                    } else if (runCatching { startActivity(web) }.isSuccess) {
+                        model.log("! Shizuku ($SHIZUKU_PKG) not installed; opened https://shizuku.rikka.app/")
+                    } else {
+                        model.log("! Shizuku ($SHIZUKU_PKG) not installed and no store/web handler")
+                    }
+                }
+            }
             val handleBanner: (BannerAction) -> Unit = { a ->
                 when (a) {
-                    BannerAction.INSTALL_SHIZUKU -> {
-                        val i = packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)
-                        if (i != null) startActivity(i)
-                        else model.log("! Shizuku ($SHIZUKU_PKG) not installed")
-                    }
+                    BannerAction.INSTALL_SHIZUKU -> launchShizuku()
                     BannerAction.REQUEST_PERM -> model.requestPermission()
                     BannerAction.OPEN_MANAGER -> {
                         // 9.384: after a successful boot with Shizuku gone, the selected
@@ -297,6 +317,7 @@ class GlassMainActivity : ComponentActivity() {
                 banner = model.banner,
                 busy = model.busy,
                 authorized = authorized,
+                warn = needsAuth,
                 safeMode = safeMode,
                 onSafeMode = { on ->
                     UiStore.setSafeMode(on)
@@ -304,8 +325,22 @@ class GlassMainActivity : ComponentActivity() {
                 },
                 onLog = openLog,
                 onBanner = { handleBanner(model.banner.action) },
-                // 起跑本身不看授权（9.673 用户第 1 条）：链自己的门口判据决定能不能往下走。
-                onRun = { model.start(runChoice.pkg) },
+                // 9.688（用户 m11905）：环境受限时点「开始提权」不再静默什么都不做 ——
+                // 真跳 Shizuku（没装就跳商店），授权回来后按钮自动变回长形态再起跑。
+                // 授权正常时仍不看授权，起跑交给链自己的门口判据（9.673 用户第 1 条）。
+                onRun = {
+                    if (needsAuth) {
+                        model.log("! 环境受限：先完成 Shizuku 授权再开始提权")
+                        if (authAction == BannerAction.INSTALL_SHIZUKU) {
+                            launchShizuku()
+                        } else {
+                            model.requestPermission()
+                            model.openShizuku()
+                        }
+                    } else {
+                        model.start(runChoice.pkg)
+                    }
+                },
                 onBackend = { UiStore.openSheet(UiSheet.BACKEND) },
                 onManager = { UiStore.openSheet(UiSheet.MANAGER) },
                 onSupport = { UiStore.openSheet(UiSheet.SUPPORT) },
@@ -498,7 +533,7 @@ class GlassMainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** 四级文案：本机 cfg > 内置 profile > 已收录（未验证）> 未知 */
+    /** 文案：按当前链判「已适配 / 需补什么」；9.688 起没有 98260 的 cfg 分支。 */
     private fun adaptLabel(
         kernel: String,
         wacom: Boolean = false,
@@ -524,8 +559,8 @@ class GlassMainActivity : ComponentActivity() {
             }
         }
         if (ek) {
-            // 53361 吃的是 per-build profile（build token 精确匹配），与 98260 的六支矩阵、
-            // 99491 的家族表都无关；这一支必须独立，否则选 53361 时主页会显示 6.12 那套判据。
+            // 53361 吃的是 per-build profile（build token 精确匹配），与 99491 的家族表无关；
+            // 这一支必须独立，否则选 53361 时主页会显示 6.12 那套判据。
             val hit = Ek53361Table.forKernel(kernel)
             // 只说明「本机这颗在表里」，不报 bindko / 实测 / 来源这些过程判据。
             if (hit != null) return "已适配"
@@ -538,7 +573,9 @@ class GlassMainActivity : ComponentActivity() {
                 else -> "需标定"
             }
         }
-        if (wacom) {
+        // 9.688：98260 下架后，143204 / 99235 / 53361 之外就只剩 99491 这一条链，
+        // 所以这里不再看 prefs 里的 useEk99491tracefs，落到这里就是 99491。
+        run {
             // 9.409：与 ExtractEngine 的放行判据一一对应 —— 内置 profile（7 条，
             // RelMatch 认同一颗内核）、本机标定产物、旧的 WacomCalibrated 前缀名单。
             // 之前这里只看旧前缀名单（只有 6.6 那一条），6.12/6.1 明明内置了也显示
@@ -552,24 +589,6 @@ class GlassMainActivity : ComponentActivity() {
             }
             return "需标定"
         }
-        val hasCfg = runCatching { ConfigGen.cfgBytesForCurrentKernel(this) != null }.getOrDefault(false)
-        if (hasCfg) return "已适配"
-        val hit = ConfigGen.PROFILES.firstOrNull { ConfigGen.sameKernel(it.release, kernel) }
-        if (hit != null) {
-            // 只带 4 个 cred 锚点的那几条走 offsets-only：没有 do_timer_create，靠尺寸软匹配
-            val hasText = (hit.symbols["do_timer_create"] ?: 0L) != 0L
-            return if (hasText) "已适配" else "已适配"
-        }
-        val known = runCatching { ConfigGen.knownFor(kernel, android.os.Build.MODEL) }.getOrNull()
-        if (known != null) {
-            val rate = if (known.success + known.failure > 0) {
-                " · 成功率 ${known.success * 100 / (known.success + known.failure)}%"
-            } else {
-                ""
-            }
-            return "已收录$rate"
-        }
-        return "需标定"
     }
 
     private fun open(cls: Class<*>, autorun: Boolean = false) {
@@ -652,6 +671,8 @@ private fun GlassHome(
     busy: Boolean,
     /** 9.675：Shizuku 已授权 → 左边是「开始提权」长胶囊，否则缩成小闪电圆钮（与「日志」互换） */
     authorized: Boolean,
+    /** 9.688（用户 m11905）：环境受限时在状态栏标题前画警示动画 */
+    warn: Boolean,
     safeMode: Boolean,
     onSafeMode: (Boolean) -> Unit,
     onBanner: () -> Unit,
@@ -696,7 +717,7 @@ private fun GlassHome(
         when (tab) {
             MainTab.HOME -> GlassHomeContent(
                 entered, onTheme, device, kernel, manager, managerLocked, backendLabel, adaptLabel,
-                banner, busy, authorized, safeMode, onSafeMode, onBanner, onRun, onLog,
+                banner, busy, warn, authorized, safeMode, onSafeMode, onBanner, onRun, onLog,
                 onBackend, onManager, onSupport, onKernel, pageBackdrop,
             )
              MainTab.CALIB -> {
@@ -747,6 +768,7 @@ private fun GlassHomeContent(
     adaptLabel: String,
     banner: Banner,
     busy: Boolean,
+    warn: Boolean,
     authorized: Boolean,
     safeMode: Boolean,
     onSafeMode: (Boolean) -> Unit,
@@ -796,6 +818,7 @@ private fun GlassHomeContent(
                 title = banner.title,
                 value = banner.sub,
                 busy = busy,
+                warn = warn,
                 // 提示色（深琥珀）在夜色底色上偏暗，按主题往亮一档插值
                 accent = androidx.compose.ui.graphics.lerp(
                     Color(banner.accent),
@@ -1012,6 +1035,7 @@ private fun GlassRow(
     value: String,
     accent: Color,
     busy: Boolean = false,
+    warn: Boolean = false,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1040,11 +1064,107 @@ private fun GlassRow(
                     modifier = Modifier.size(36.dp, 33.dp),
                 )
                 Spacer(Modifier.width(8.dp))
+            } else if (warn) {
+                // 9.688（用户 m11905）：环境受限（未装 / 未授权 Shizuku）时标题前挂一个警示动画。
+                // 动作照 DawnUI Essentials 的 Warning：三角形先晃，感叹号从上方落下并回弹，
+                // 三角形被压得一沉；2.8 s 一轮。减弱动态时只留静止三角形，不晃不落。
+                WarnGlyph(
+                    accent = shownAccent,
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier.size(36.dp, 33.dp),
+                )
+                Spacer(Modifier.width(8.dp))
             }
             Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = ink)
         }
         Spacer(Modifier.height(4.dp))
         Text(value, fontSize = 14.sp, color = shownAccent)
+    }
+}
+
+/** 0..1 相位按表线性插值，用来复刻 DawnUI Warning 的 keyframes（2.8 s 一轮）。 */
+private fun warnTrack(t: Float, vararg ks: Pair<Float, Float>): Float {
+    var prevT = ks[0].first
+    var prevV = ks[0].second
+    for (i in 1 until ks.size) {
+        val kt = ks[i].first
+        val kv = ks[i].second
+        if (t <= kt) {
+            if (kt <= prevT) return kv
+            val f = ((t - prevT) / (kt - prevT)).coerceIn(0f, 1f)
+            return prevV + (kv - prevV) * f
+        }
+        prevT = kt
+        prevV = kv
+    }
+    return prevV
+}
+
+/**
+ * 环境受限的警示图标：三角形先左右晃（-4° / +4° / -2.5°），感叹号从上方落下并回弹
+ * （0 → -26% → 0 → -6% → 0），三角在落点被压一沉（scaleY 0.90），2.8 s 循环一次。
+ * 静态帧（减弱动态）取相位 0.70：三角形正立、感叹号在位。
+ */
+@Composable
+private fun WarnGlyph(accent: Color, reducedMotion: Boolean, modifier: Modifier = Modifier) {
+    val phaseState = if (reducedMotion) null else
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "warnGlyph").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = tween(2800, easing = androidx.compose.animation.core.LinearEasing),
+            ),
+            label = "warnPhase",
+        )
+    Canvas(modifier) {
+        // 只在绘制阶段读相位：每帧重绘，不触发组合层重组。
+        val phase = phaseState?.value ?: 0.70f
+        val w = size.width
+        val h = size.height
+        val rot = warnTrack(
+            phase,
+            0f to 0f, 0.06f to -4f, 0.12f to 4f, 0.18f to -2.5f, 0.24f to 0f, 1f to 0f,
+        )
+        val sx = warnTrack(
+            phase,
+            0f to 1f, 0.24f to 1f, 0.50f to 1.05f, 0.56f to 1f, 0.61f to 1.02f, 0.65f to 1f, 1f to 1f,
+        )
+        val sy = warnTrack(
+            phase,
+            0f to 1f, 0.24f to 1f, 0.50f to 0.90f, 0.56f to 1f, 0.61f to 0.96f, 0.65f to 1f, 1f to 1f,
+        )
+        val dy = warnTrack(
+            phase,
+            0f to -1.60f, 0.28f to -1.60f, 0.30f to -1.43f, 0.48f to 0f,
+            0.54f to -0.26f, 0.60f to 0f, 0.64f to -0.06f, 0.68f to 0f, 1f to 0f,
+        )
+        val da = warnTrack(phase, 0f to 0f, 0.28f to 0f, 0.30f to 1f, 0.94f to 1f, 0.96f to 0f, 1f to 0f)
+        val cx = w / 2f
+        val cy = h * 0.63f
+        val stroke = w * 0.075f
+        val tri = Path().apply {
+            moveTo(cx, h * 0.20f)
+            lineTo(w * 0.95f, h * 0.86f)
+            lineTo(w * 0.05f, h * 0.86f)
+            close()
+        }
+        withTransform({
+            scale(sx, sy, pivot = Offset(cx, cy))
+            rotate(rot, pivot = Offset(cx, cy))
+        }) {
+            drawPath(tri, accent, style = Stroke(width = stroke, cap = StrokeCap.Round))
+        }
+        withTransform({ translate(0f, dy * h) }) {
+            val tone = accent.copy(alpha = accent.alpha * da)
+            drawLine(
+                color = tone,
+                start = Offset(cx, h * 0.38f),
+                end = Offset(cx, h * 0.62f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawCircle(color = tone, radius = stroke * 0.62f, center = Offset(cx, h * 0.75f))
+        }
     }
 }
 

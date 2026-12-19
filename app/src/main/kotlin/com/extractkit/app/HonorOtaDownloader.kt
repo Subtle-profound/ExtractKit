@@ -31,6 +31,8 @@ internal object HonorOtaDownloader {
     class FetchException(message: String) : Exception(message)
 
     private const val MAX_DOWNLOAD = 1L shl 30   // 1 GiB 上限，防伪 Content-Length/恶意清单撑爆内存
+    // 9.688：整包是 7.7 GiB 级的 zip，单独给上界（防伪 Content-Length），且整包不落内存、边读边写。
+    private const val MAX_FULL = 10L shl 30
 
     data class Result(val displayName: String, val size: Long, val kernel: String?)
 
@@ -317,6 +319,95 @@ internal object HonorOtaDownloader {
 
             cb.onProgress(grandTotal, grandTotal, meter.bps())
             cb.onDone(Result(displayName, maxEnd, kernel))
+        } catch (e: Exception) {
+            cb.onError(e.message ?: e.javaClass.simpleName)
+        }
+    }
+    /**
+     * 9.688（用户 m11905）：整包原样落盘（Download/ExtractKit/xxx.zip）。
+     *
+     * 与 [fetch] 的区别：boot.img 走 Range 只取一段并解 payload；这里要的是 OTA 整包本身，
+     * 所以先探测总长，再按 200 全量流式读，字节直接写进 MediaStore 输出流，不经过内存。
+     * 总长优先取 Content-Range（先发 bytes=0-0），拿不到再退回 Content-Length。
+     */
+    fun fetchFull(ctx: Context, versionId: Long, cb: Callback, isCancelled: () -> Boolean = { false }) {
+        try {
+            val base = "https://$HOST/TDS/data/bl/files/v$versionId/f1/full"
+
+            cb.onPhase("连接荣耀 CDN · 读取 filelist")
+            val xml = String(httpBytes("$base/filelist.xml"), Charsets.UTF_8)
+            fun tag(name: String) = Regex("<$name>([^<]+)</$name>").find(xml)?.groupValues?.get(1)
+            val spath = tag("spath") ?: throw FetchException("filelist 缺 spath")
+            val zipUrl = "$base/$spath"
+            val name = spath.substringAfterLast('/').ifEmpty { "ota_v$versionId.zip" }
+
+            cb.onPhase("探测整包大小")
+            var total = 0L
+            run {
+                val c = open(zipUrl, "0-0")
+                try {
+                    if (c.responseCode == 206) {
+                        val cr = c.getHeaderField("Content-Range")   // bytes 0-0/123456
+                        total = cr?.substringAfterLast('/')?.trim()?.toLongOrNull() ?: 0L
+                    } else if (c.responseCode == 200) {
+                        total = c.contentLength.toLong()
+                    }
+                } finally {
+                    c.disconnect()
+                }
+            }
+            if (total <= 0L) throw FetchException("读不到整包总长（CDN 未返回 Content-Range）")
+            if (total > MAX_FULL) throw FetchException("整包 $total 字节超过上限 $MAX_FULL")
+
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ExtractKit")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw FetchException("无法在 Download/ 创建文件")
+            var read = 0L
+            try {
+                cb.onPhase("下载整包 (" + "%.2f".format(total / 1073741824.0) + " GB)")
+                cb.onProgress(0, total, 0.0)
+                val c = open(zipUrl, null)
+                // 这里必须是 200：整包不接受分段语义（否则读到的只是被截断的一段）。
+                if (c.responseCode != 200) {
+                    c.disconnect()
+                    throw FetchException("HTTP " + c.responseCode + "（期望 200 整包） @ " + zipUrl)
+                }
+                val meter = SpeedMeter()
+                val buf = ByteArray(128 * 1024)
+                ctx.contentResolver.openOutputStream(uri)?.use { raw ->
+                    val out = java.io.BufferedOutputStream(raw, 256 * 1024)
+                    c.inputStream.use { ins ->
+                        while (true) {
+                            if (isCancelled()) throw FetchException("已取消")
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            read += n
+                            if (read > MAX_FULL) throw FetchException("整包超过上限 $MAX_FULL")
+                            meter.add(read)
+                            cb.onProgress(read, total, meter.bps())
+                        }
+                    }
+                    out.flush()
+                } ?: throw FetchException("无法打开 Download/ 输出流")
+                c.disconnect()
+                if (read != total) throw FetchException("下载不完整：期望 " + total + " 实际 " + read)
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                ctx.contentResolver.update(uri, values, null, null)
+            } catch (e: Exception) {
+                runCatching { ctx.contentResolver.delete(uri, null, null) }
+                throw e
+            }
+
+            cb.onProgress(total, total, 0.0)
+            cb.onDone(Result(name, total, null))
         } catch (e: Exception) {
             cb.onError(e.message ?: e.javaClass.simpleName)
         }

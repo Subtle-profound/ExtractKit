@@ -294,76 +294,6 @@ class ExtractEngine(
 
     private fun ok(cmd: String): Boolean = Shell.exec(cmd).first == 0
 
-    // ------------------------------------------------------------------ 部署
-
-    /**
-     * 部署 payload + device.cfg。
-     *
-     * `cfg` / `cfgKnown`：调用方（runSingle）已经算过 cfg 字节时直接传进来，
-     * cfgBytesForCurrentKernel 内部要做全量结构校验，一轮里算两遍纯属浪费。
-     *
-     * 9.673（用户第 2 条）：不再「先 sha256 比对、命中就跳过」，也不再推完复核 ——
-     * 一律 `rm -f` 后直写同一路径（ETXTBSY 的正确规避是 unlink，open(O_TRUNC) 才会被拒），
-     * 推完立刻跑链。屏幕上推送段只留一行结论；每条命令的 rc 仍进日志文件。
-     */
-    suspend fun deploy(
-        payloads: List<Payload>,
-        cfg: ByteArray? = null,
-        cfgKnown: Boolean = false,
-    ): Boolean = withContext(Dispatchers.IO) {
-        Shell.exec("mkdir -p $WORK_DIR 2>/dev/null")
-        var failed: String? = null
-        var pushed = 0
-        for (p in payloads) {
-            val bytes = runCatching { ctx.assets.open(p.asset).use { it.readBytes() } }.getOrNull()
-            if (bytes == null) {
-                failed = "读不到 assets/" + p.asset
-                break
-            }
-            val path = "$WORK_DIR/${p.name}"
-            Shell.exec("rm -f $path 2>/dev/null")
-            val (code, out) = Shell.pushFile(path, bytes)
-            if (code != 0) {
-                failed = p.name + " rc=" + code + " " + out.trim()
-                break
-            }
-            pushed++
-        }
-        if (failed == null) {
-            // device.cfg：本机标定过的优先，其次用内置 profile（同内核设备开箱即用）。
-            // 9.668：没有可用 cfg 时必须删掉上一轮残留的 device.cfg，否则 payload 会读到旧标定。
-            val cfgBytes = if (cfgKnown) cfg else ConfigGen.cfgBytesForCurrentKernel(ctx)
-            val target = "$WORK_DIR/device.cfg"
-            Shell.exec("rm -f $target 2>/dev/null")
-            if (cfgBytes != null) {
-                val (code, out) = Shell.pushFile(target, cfgBytes, executable = false)
-                if (code != 0) {
-                    Shell.exec("rm -f $target 2>/dev/null")
-                    failed = "device.cfg rc=" + code + " " + out.trim()
-                } else {
-                    pushed++
-                    // 9.182 / 9.296：出处（内置表 name/release、boot 指纹前 8 位）写进日志文件，
-                    // 屏幕上推送段只留结论行 —— 「内置表到底有没有生效」仍然查得到。
-                    val curRelease = System.getProperty("os.version").orEmpty()
-                    val builtin = ConfigGen.profileFor(curRelease)
-                        ?.takeIf { ConfigGen.sameKernel(it.release, curRelease) }
-                    val origin = builtin?.bootSha256?.take(8).orEmpty()
-                    val src = if (builtin != null) {
-                        "builtin profile ${builtin.name} / ${builtin.release}" +
-                            if (origin.isEmpty()) "" else " / boot=$origin"
-                    } else "local calibration / device profile"
-                    log("· device.cfg src=" + src + " (" + cfgBytes.size + " B)")
-                }
-            }
-        }
-        if (failed != null) {
-            log("! 推送失败：" + failed)
-            return@withContext false
-        }
-        log("✓ 推送完毕：" + pushed + " 个文件")
-        true
-    }
-
     /**
      * 单步模式直接跑；steps 非空时按顺序串起来，任一步不通过就中止 ——
      * 这样"自检不过还硬上主链"这种事不会发生。
@@ -496,32 +426,9 @@ class ExtractEngine(
                 env,
             )
         }
-        // 注意：判断「能不能跑」只看有没有对得上这台内核的 device.cfg（内置 profile / 本机标定 / 导入的
-        // device.cfg 都算），不能只看内置列表——否则自己标定完的内核会被 ENV_UNMATCHED 挡住。
-        // cfg 只算一次：下面把同一份字节传给 deploy()，不再让它自己重算一遍。
-        val cfgBytes = ConfigGen.cfgBytesForCurrentKernel(ctx)
-        val hasCfg = cfgBytes != null
-        // 9.681（用户 m09180「所有内核使用一套 payload」）：不再按族分流字节 —— 族内字节
-        // （-6.6 / -6.12 / -adaptive）已从 assets 下架，模式目标即最终载荷。
-        // kernelFam 只剩日志标注用途；路由与 cfg 判据都不看它。
-        val kernelFam = ReleaseMatrix.familyOf(env.kernel)
-        val pickedPayload = mode.target
-        // 只有自己解析 device.cfg 的字节（通用 UID0）才需要 cfg 门。
-        val armPrefs = ctx.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE)
-        // 99491 链走自己的 profile/标定（deployProfile），不消费 device.cfg，不能被 CFG 门提前挡死。
-        val wantsWacom = armPrefs.getBoolean("useEk99491tracefs", false)
-        val needsCfg = pickedPayload === Payloads.UID0
-        if (needsCfg && !hasCfg) log("[cfg] gate=hasCfg hasCfg=false allow=$allowUnmatched needsCfg=$needsCfg")
-        if (!wantsWacom && needsCfg && !hasCfg && !allowUnmatched) {
-            return@withContext Outcome(
-                false, "NO_CFG",
-                """这台内核（${env.kernel}）没有可用的 device.cfg：
-${ConfigGen.cfgDiagnosis(ctx)}
-payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不通。
-去「标定」重新导入本机 boot.img（解析完会自动保存并下发 device.cfg）。""",
-                env,
-            )
-        }
+        // 9.688（用户 m11708「直接把98260链路删除及其资源」）：98260 那条链整段下架 ——
+        // device.cfg 闸门（NO_CFG）、ek98260 的 warm-up "check"、payload deploy 与结尾的
+        // verify/isRooted 判据全部删除。引擎里现在只剩 99491 tracefs 一条链。
         // m01283 第 7 条：tracefs 是**执行期**资源，不在起跑前挡人。探到的只是通用可写性，
         // 而 payload 真正要的是 rss_stat/trigger 可写与 trace_pipe_raw 可读 —— 探针≠判据，
         // 所以这里只留一行线索，真挂了由链自己吐出具体原因（ExtractEngine.kt:226 的 probe 仍保留）。
@@ -536,168 +443,41 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
         // 常量按 build 编死，只跑 payload/ek99491tracefs/<已标定 build>，名单外直接拒跑。
         // 9.324：cred 补丁 + AVC permissive 窗口把 uid=0 交给它自己的 root 子进程，模块加载
         // 与管理器注册都在那个进程里完成（in-process finit_module），--exec 只跑 ksu_stage.sh 复核。
-        if (wantsWacom) {
-            val fam = ReleaseMatrix.familyOf(env.kernel) ?: ""
-            // 9.408：不再按家族拦。99491 是全数据驱动的（偏移来自 profile、符号来自
-            // ko-syms 表），同一份二进制在 5.10/5.15/6.1/6.6/6.12/6.18 乃至矩阵外的
-            // 版本上都能跑；能不能拿到 uid=0 由真机决定，但不会在放行这一层停住。
-            val wp = Payloads.wacomFor(fam)
-            if (wp == null) {
-                log("! wacom chain has no payload at all (asset missing)")
-                return@withContext Outcome(false, "WACOM_UNSUPPORTED",
-                    "CVE-2026-99491 payload asset is missing from the apk")
-            }
-            if (!Payloads.WACOM.containsKey(fam)) {
-                log("· wacom: family=" + (if (fam.isEmpty()) "matrix-outside" else fam) +
-                    " has no dedicated entry; using the shared 99491 payload: " + wp.name)
-            }
-            // 9.354：三种来源任一命中就放行 —— ① 9.354 起内置的 profile 库（我们离线从真镜像算的），
-            // ② 用户自己在「标定」页从本机 boot.img 算出来存下的，③ 9.298 起的旧前缀名单（可执行文件编死常量）。
-            val cal = CalibMatch.profileFor(env.kernel, WacomCalibrated.RELEASES)
-            val builtin = WacomBuiltin.forKernel(env.kernel)
-            val mined = WacomCalibStore.bytesFor(ctx, env.kernel) != null
-            if (cal == null && builtin == null && !mined) {
-                log("! wacom chain: this kernel has neither a built-in profile nor a calibrated one")
-                log("  built-in: " + WacomBuiltin.releases().joinToString(","))
-                log("  prefixes: " + WacomCalibrated.RELEASES.sorted().joinToString(","))
-                log("  any kernel family can run this chain once calibrated — 标定 > 导入本机固件包,")
-                log("  let it derive the 99491 offsets from this boot.img, then press 开始提权 again")
-                return@withContext Outcome(false, "WACOM_UNMATCHED",
-                    "CVE-2026-99491 needs a profile for this exact kernel; calibrate its boot.img first")
-            }
-            val src = when {
-                mined -> "in-app calibration for " + env.kernel
-                builtin != null -> "built-in profile for " + env.kernel
-                else -> "calibrated for " + cal
-            }
-            log("· wacom payload: " + wp.name + " (" + src + "; single pass, stage runs as uid=0)")
-            return@withContext runEk99491tracefsChain(wp, env, mgrSafe, onStageUpdate, onPhase)
+        val fam = ReleaseMatrix.familyOf(env.kernel) ?: ""
+        // 9.408：不再按家族拦。99491 是全数据驱动的（偏移来自 profile、符号来自
+        // ko-syms 表），同一份二进制在 5.10/5.15/6.1/6.6/6.12/6.18 乃至矩阵外的
+        // 版本上都能跑；能不能拿到 uid=0 由真机决定，但不会在放行这一层停住。
+        val wp = Payloads.wacomFor(fam)
+        if (wp == null) {
+            log("! wacom chain has no payload at all (asset missing)")
+            return@withContext Outcome(false, "WACOM_UNSUPPORTED",
+                "CVE-2026-99491 payload asset is missing from the apk")
         }
-        log("· payload: " + pickedPayload.name + "（全内核一套字节；族内字节已下架，偏移全部来自 device.cfg）family=" +
-            (kernelFam ?: "out-of-matrix"))
-
-
-        // 9.135：deploy() 曾在重构里被漏掉，导致设备上一直是旧二进制（日志看不出变化）。
-        // 每次执行前都核对/推送，payload 里的 build 标记也会把版本打到日志里。
-        onPhase?.invoke(RunPhase.PREPARE)
-        if (!deploy(listOf(pickedPayload), cfgBytes, cfgKnown = true)) {
-            log("! payload deploy failed; aborted (avoid running stale binary)")
-            return@withContext Outcome(false, "DEPLOY", "payload deploy failed (see log)")
+        if (!Payloads.WACOM.containsKey(fam)) {
+            log("· wacom: family=" + (if (fam.isEmpty()) "matrix-outside" else fam) +
+                " has no dedicated entry; using the shared 99491 payload: " + wp.name)
         }
-
-        // 9.269：perfprobe / honor.map / ko66.ko / insmod 全部退役 —— 六支 payload 现在
-        // 都用同一套实现（fake cred + ksu_stage 里的管理器 ksud late-load），不再往设备
-        // 推任何链外资产，也不再按族切命令行参数。
-        //
-
-        // 9.157：预检不再用于「判断能不能跑」，但这一步必须保留 —— 它有副作用。
-        // payload 的 trace_start 会把能挂的 tracefs 事件写 enable=1，而这个状态跨进程保留：
-        // 9.155 的主链日志里就有 `[trace] /events/kmem/rss_stat: kmem_cache_alloc already armed`，
-        // 说明上一轮 check 已经替主链挂好了。9.156 删掉 check 后主链要冷启动自己挂事件，
-        // 本机 SELinux 把 8 个 direct enable 全拒（errno=13）挂不上，plant 之后的回收就落在
-        // 没有被验证过的页上 -> panic。所以这里仍然先跑一次 check，但只写日志，不决定去留。
-        if (pickedPayload.name.startsWith("ek98260")) {
-            val warmArgs = "check"
-            val warmMarkers = listOf("[check] READY")
-            onStageUpdate("warm ${pickedPayload.name} check")
-            log("---- warm-up: ${pickedPayload.name} ${warmArgs.trim()} (arms tracefs events only) ----")
-            val warm = stream(
-                cmd = RunEnv.command(
-                    WORK_DIR, pickedPayload.name, warmArgs, managerPkg, stageScript,
-                ),
-                markers = warmMarkers,
-                timeoutSec = 150,
-                persistOnSuccess = false,
-                onStageUpdate = onStageUpdate,
-            )
-            // 9.643: 126/127 是启动失败，不是可利用性失败；继续跑 main 只会重复同一错误并掩盖根因。
-            if (!warm.ok && PayloadExecProbe.isLaunchFailure(warm.exitCode)) {
-                val why = "payload launch failed (${warm.reason}); chmod/deploy was verified but exec was denied. " +
-                    "Check the exec/stat line in the deploy log (owner, mount noexec, SELinux)."
-                log("! $why; stop before main chain")
-                return@withContext Outcome(false, "PAYLOAD_EXEC", why, env)
-            }
-            log(if (warm.ok) "· warm-up done (${warm.marker}); running main chain"
-                else "· warm-up not READY (${warm.reason}); continue main chain")
+        // 9.354：三种来源任一命中就放行 —— ① 9.354 起内置的 profile 库（我们离线从真镜像算的），
+        // ② 用户自己在「标定」页从本机 boot.img 算出来存下的，③ 9.298 起的旧前缀名单（可执行文件编死常量）。
+        val cal = CalibMatch.profileFor(env.kernel, WacomCalibrated.RELEASES)
+        val builtin = WacomBuiltin.forKernel(env.kernel)
+        val mined = WacomCalibStore.bytesFor(ctx, env.kernel) != null
+        if (cal == null && builtin == null && !mined) {
+            log("! wacom chain: this kernel has neither a built-in profile nor a calibrated one")
+            log("  built-in: " + WacomBuiltin.releases().joinToString(","))
+            log("  prefixes: " + WacomCalibrated.RELEASES.sorted().joinToString(","))
+            log("  any kernel family can run this chain once calibrated — 标定 > 导入本机固件包,")
+            log("  let it derive the 99491 offsets from this boot.img, then press 开始提权 again")
+            return@withContext Outcome(false, "WACOM_UNMATCHED",
+                "CVE-2026-99491 needs a profile for this exact kernel; calibrate its boot.img first")
         }
-        log("· manager pkg: ${mgrSafe ?: "unset (payload uses com.sukisu.ultra)"}")
-        onStageUpdate("run ${pickedPayload.name} ${mode.args.ifEmpty { "(default)" }}")
-        log("---- main chain: ${pickedPayload.name} ${mode.args} ----")
-        onPhase?.invoke(RunPhase.EXEC)
-        val res = stream(
-            cmd = RunEnv.command(
-                WORK_DIR, pickedPayload.name, mode.args, managerPkg, stageScript,
-            ),
-            markers = mode.successMarkers,
-            timeoutSec = mode.timeoutSec,
-            persistOnSuccess = mode.persists,
-            onStageUpdate = onStageUpdate,
-        )
-        when {
-            res.ok && mode.persists ->
-                log("✓ success marker hit (${res.marker}). Process parked; do not kill, reboot to clean up.")
-            res.ok -> log("✓ success marker hit (${res.marker})")
-            res.parked -> log("! no root; payload parked (${res.reason})")
-            res.timedOut -> log("! timeout (${mode.timeoutSec}s), no success marker")
-            else -> log("! no success marker (${res.reason})")
+        val src = when {
+            mined -> "in-app calibration for " + env.kernel
+            builtin != null -> "built-in profile for " + env.kernel
+            else -> "calibrated for " + cal
         }
-        if (res.ok && mode.persists) {
-            // 98260: child report 先到，ksud 在同一驻留进程里继续装载；这里只等模块并记诊断日志，
-            // 不作为 Outcome.ok 的依据 —— 最终成功由 RunModel.settleOnModule 读 /proc/modules 裁决。
-            onStageUpdate("ksud module after uid0")
-            val moduleState = observeKsudModule(6_000L)
-            log(when (moduleState) {
-                ModuleObservation.LOADED -> "· ksud module present; resident payload left running (not killed)"
-                ModuleObservation.ABSENT -> "! uid0 marker seen but ksud module absent after 6s; payload left running (not killed)"
-                ModuleObservation.UNKNOWN -> "· uid0 marker seen; /proc/modules unreadable, module state unknown; payload left running (not killed)"
-            })
-        }
-
-        onStageUpdate("verify result")
-        var verify = verify()
-        // 本层 Outcome.ok 只表示 extract 层 uid：su -c id 显示 uid=0，或 payload 自报 cred 已改。
-        // 标记只说明 payload 自己认为跑完了，不能单独当证据 ——
-        // 之前 marker="kernelsu" 被 "kernelsu →（无）" 命中，直接把失败报成成功。
-        // 模块是否加载（最终成功）由 RunModel.settleOnModule 另行读 /proc/modules 裁决。
-        var rooted = isRooted(verify)
-        var tries = 0
-        while (!rooted && tries < 4) {
-            kotlinx.coroutines.delay(700)
-            verify = verify()
-            rooted = isRooted(verify)
-            tries++
-        }
-        verify.forEach { log("  $it") }
-        // su 不可用但 payload 自报 child uid=0 时，本层也算 rooted（extract 层 cred 已改）：
-        // 那种情况是管理器还没给 shell 授权，不是 exploit 没成功（见 Verdict 的注释）；
-        // 注意这里只说明 cred 已改，不代表内核模块已加载。
-        if (!rooted && Verdict.rooted(verify, res.marker, res.ok)) {
-            rooted = true
-            log("· su unauthorized, but payload reported child uid=0 (cred changed); extract-layer rooted")
-        }
-        if (res.ok && !rooted) log("! marker hit without root: fail (marker is not evidence)")
-
-        // fatal（内核异常特征）必须让整轮判失败，否则会误报成功；取 streaming 结果里的标志。
-        // 注意：persists 模式 ok 只按本层 rooted 判定，最终成功仍由 RunModel.settleOnModule 裁决。
-        val ok = !res.fatal && if (mode.persists) rooted else res.ok
-        Outcome(
-            ok = ok,
-            stage = when {
-                ok -> "DONE"
-                res.parked -> "PARKED"
-                PayloadExecProbe.isLaunchFailure(res.exitCode) -> "PAYLOAD_EXEC"
-                else -> "EXPLOIT"
-            },
-            detail = buildString {
-                if (res.ok) appendLine("marker: ${res.marker}" + if (rooted) "" else " (no root, not a success)")
-                if (res.timedOut) appendLine("timeout: ${mode.timeoutSec}s")
-                if (PayloadExecProbe.isLaunchFailure(res.exitCode)) appendLine("payload could not start (${res.reason}); see DEPLOY/exec diagnostic above")
-                appendLine(Verdict.summary(verify, res.marker, res.ok) + if (rooted && !Verdict.suUid0(verify)) " (authorize su in the manager)" else "")
-                if (mode.persists && res.ok) appendLine("note: parked process must not be killed; reboot to clean up.")
-            },
-            env = env,
-            verify = verify,
-        )
+        log("· wacom payload: " + wp.name + " (" + src + "; single pass, stage runs as uid=0)")
+        return@withContext runEk99491tracefsChain(wp, env, mgrSafe, onStageUpdate, onPhase)
     }
 
     /**

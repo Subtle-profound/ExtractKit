@@ -101,7 +101,7 @@ class RunModelTest {
     fun backendLabelFollowsPref() {
         // 9.323: the chain list shows the vulnerability number plus its principle, so the
         // backend label carries the CVE id instead of the internal chain id.
-        assertEquals("CVE-2026-98260 · posix timer UAF", backendOf())
+        assertEquals("CVE-2026-99491 · tracefs 分支", backendOf())
         // 9.527（m21649）：99491 只保留 tracefs 一支，标签不再随 prefs 分叉；
         // 旧装机残留的 "real_cred"/"no-tracefs" 也必须落到同一个标签。
         assertEquals("CVE-2026-99491 · tracefs 分支", backendOf(wacom = true))

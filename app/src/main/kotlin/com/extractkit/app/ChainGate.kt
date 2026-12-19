@@ -4,7 +4,7 @@ import android.content.Context
 
 /**
  * 一轮提权的三段（用户 m01283 第 2 条）：推送文件 → 执行提权 → 检查管理器注册。
- * 界面上只认这三个标签，链内部的细粒度进度挂在后面（「② 执行提权 · run ek98260」）。
+ * 界面上只认这三个标签，链内部的细粒度进度挂在后面（「② 执行提权 · run ek99491tracefs」）。
  */
 enum class RunPhase(val label: String) {
     PREPARE("① 推送文件"),
@@ -24,8 +24,7 @@ enum class RunPhase(val label: String) {
  * 返回 null = 能跑；非空 = 不能跑的原因（短词 + 长句，见 GateBlock）。
  */
 internal enum class ChainKind {
-    /** 通用链：9.681 起全内核只有 ek98260 这一份字节，判据是 device.cfg 有没有（内置表命中或已标定）。 */
-    UID0,
+    // 9.688（用户 m11708）：UID0（ek98260 posix timer）整条链下架，枚举值与门口判据一并删除。
     EK53361,
     EK99235,
     /** ek99491 tracefs：内置表 / 标定名单 / 本机标定三源任一命中。 */
@@ -46,11 +45,6 @@ internal object ChainGate {
     fun block(ctx: Context, kind: ChainKind, kernel: String): GateBlock? {
         val rel = kernel.ifBlank { "未知内核" }
         return when (kind) {
-            // 9.681（用户 m09180）：随包只剩一份全内核通用的 ek98260，它的结构偏移全部来自
-            // device.cfg —— 所以「有字节」等价于「有 cfg」（内置 profile / 本机标定 / 导入的 cfg）。
-            ChainKind.UID0 -> if (ConfigGen.cfgBytesForCurrentKernel(ctx) != null) null
-            else GateBlock("缺偏移数据", "内置表里没有 " + rel + "，这颗内核也还没标定成功；先去标定")
-
             ChainKind.EK53361 -> if (Ek53361Table.forKernel(kernel) != null) null
             else if (EkSymsStore.textFor(ctx, kernel) != null) null
             else GateBlock("无内核匹配", "EK-53361 内置表里没有 " + rel + "，本机也还没生成过符号表；先去标定")
@@ -65,11 +59,15 @@ internal object ChainGate {
             else GateBlock("无内核匹配", "EK-99491 内置表里没有 " + rel + "，这颗内核也还没做过 wacom 标定")
 
             ChainKind.EK143204 -> if (Ek143204Table.forRelease(kernel) != null) null
+            // 9.688（用户 m11905）：本机标定出来的 profile 也算「有字节」。上游是 strcmp 整串，
+            // 所以 Ek143204Store 也只看全串相等 —— 近似匹配等于把别的 build 的偏移写进写原语。
+            else if (Ek143204Store.bytesFor(ctx, kernel) != null) null
             else GateBlock(
                 "无内核匹配",
-                "EK-143204 内置表里有 " + Ek143204Table.ENTRIES.size + " 条 per-build profile（" +
+                "EK-143204 内置表里有 " + Ek143204Table.ENTRIES.size + " 条上游 profile（" +
                     Ek143204Table.summary() + "），" + rel +
-                    " 不在表内；上游用 strcmp 整串比对 uname -r，差一个字符就拒跑，不做前缀/KMI 放宽",
+                    " 不在表内，本机也还没标定出它的 profile；上游用 strcmp 整串比对 uname -r，" +
+                    "差一个字符就拒跑，不做前缀/KMI 放宽。去「标定」页导入这颗内核的 boot.img 再生成一份",
             )
         }
     }

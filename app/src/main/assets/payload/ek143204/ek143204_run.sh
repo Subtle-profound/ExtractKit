@@ -84,7 +84,7 @@ _flush() {
 # uar 的永久失败点都是「打一行标记再 for(;;) pause()」。见到这些标记说明它已经
 # 不会再有任何进展，立刻收尾，不再空等 timeout。
 _term() {
-  grep -m1 -E "^(LEAK_FAIL|CRED_LEAK_FAIL|FILTER_FAIL|(WRITE|VERIFY|GATE|VIEW)_FAIL )" "$D/uar.log" 2>/dev/null
+  grep -m1 -E "^(LEAK_FAIL|CRED_LEAK_FAIL|(PROOF_)?WRITE_FAIL |(VERIFY|GATE|VIEW)_FAIL )" "$D/uar.log" 2>/dev/null
 }
 
 i=0
@@ -133,11 +133,9 @@ else
   _why=
 fi
 [ -n "$_why" ] || _why=${EARLY:-timeout}
-# 9.684：Stage A 连辅助 TCP 对都建不起来时，uar 会连着打 16 次同样的错误再
-# LEAK_FAIL；这条不是「漏洞没打穿」，而是本机连准备工作都做不到，单独标出来。
-if [ "$_why" = leak_fail ] && grep -q "aux pair failing at" "$D/uar.log" 2>/dev/null; then
-  _why=aux_pair_unavailable
-fi
+# 9.688（m11708）：uar 已还原成上游字节，9.684–9.687 的准备阶段自检与热过滤器探针
+# 都下架了，所以这里不再把 leak_fail 改写成「准备阶段做不到」—— 上游只会在
+# 打穿失败时打 LEAK_FAIL/CRED_LEAK_FAIL，那两种就是真的「漏洞没打穿」。
 say "· 失败原因：$_why"
 echo "EK143204_RESULT=FAIL ok=0 why=$_why"
 exit 30
