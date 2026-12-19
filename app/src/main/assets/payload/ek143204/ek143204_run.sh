@@ -59,22 +59,57 @@ export EXTRACTKIT_MGR EXTRACTKIT_KO_NAME EXTRACTKIT_APP_ROOT EK143204_DIR
 UP=$!
 say "· uar pid=$UP  log=$D/uar.log"
 
+# 9.683：uar 的日志要边跑边转出来（它成功后会永远停在 pause()，以前只能等超时
+# 再看最后 60 行）。按「已完整的行」增量推送，末行没换行时留到下一轮，避免把一行
+# 拆成两条。
+ULIN=0
+UOFF=0
+_stream() {
+  [ -f "$D/uar.log" ] || return 0
+  _ln=$(wc -l <"$D/uar.log" 2>/dev/null | tr -d " ")
+  [ -n "$_ln" ] || return 0
+  [ "$_ln" -gt "$ULIN" ] || return 0
+  tail -n "+$((ULIN + 1))" "$D/uar.log" 2>/dev/null | sed "s/^/[uar] /"
+  ULIN=$_ln
+  UOFF=$(head -n "$ULIN" "$D/uar.log" 2>/dev/null | wc -c | tr -d " ")
+}
+_flush() {
+  [ -f "$D/uar.log" ] || return 0
+  _fsz=$(wc -c <"$D/uar.log" 2>/dev/null | tr -d " ")
+  [ -n "$_fsz" ] || return 0
+  [ "$_fsz" -gt "$UOFF" ] || return 0
+  tail -c "+$((UOFF + 1))" "$D/uar.log" 2>/dev/null | sed "s/^/[uar] /"
+  UOFF=$_fsz
+}
+# uar 的永久失败点都是「打一行标记再 for(;;) pause()」。见到这些标记说明它已经
+# 不会再有任何进展，立刻收尾，不再空等 timeout。
+_term() {
+  grep -m1 -E "^(LEAK_FAIL|CRED_LEAK_FAIL|(WRITE|VERIFY|GATE|VIEW)_FAIL )" "$D/uar.log" 2>/dev/null
+}
+
 i=0
 LIVE=0
+EARLY=
 while [ "$i" -lt "$TO" ]; do
   if grep -q "^$KON " /proc/modules 2>/dev/null; then LIVE=1; break; fi
   [ -f "$D/post.result" ] && break
-  if [ ! -d "/proc/$UP" ]; then break; fi
+  _stream
+  _t=$(_term)
+  if [ -n "$_t" ]; then
+    EARLY=$(echo "$_t" | cut -d" " -f1 | tr "A-Z" "a-z")
+    say "· uar 已终止：$_t（不再空等）"
+    break
+  fi
+  if [ ! -d "/proc/$UP" ]; then EARLY=uar_exited; break; fi
   i=$((i + 1))
   if [ $((i % 10)) -eq 0 ]; then
     say "· 等待 ${i}s：$(tail -n 1 "$D/uar.log" 2>/dev/null)"
   fi
   sleep 1
 done
+_stream
+_flush
 
-if [ -f "$D/uar.log" ]; then
-  tail -n 60 "$D/uar.log" 2>/dev/null | sed "s/^/[uar] /"
-fi
 if [ -f "$D/post.out" ]; then
   tail -n 40 "$D/post.out" 2>/dev/null | sed "s/^/[post] /"
 fi
@@ -97,7 +132,7 @@ if [ -f "$D/post.result" ]; then
 else
   _why=
 fi
-[ -n "$_why" ] || _why=timeout
+[ -n "$_why" ] || _why=${EARLY:-timeout}
 say "· 失败原因：$_why"
 echo "EK143204_RESULT=FAIL ok=0 why=$_why"
 exit 30

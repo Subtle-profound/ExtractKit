@@ -133,6 +133,12 @@ class Ek143204Test {
         assertTrue("没有等 post.result", sh.contains("post.result"))
         assertTrue("没有回收 uar", sh.contains("kill -9"))
         assertTrue("模块判据丢了", sh.contains("grep -q ") && sh.contains("/proc/modules"))
+        // 9.683：uar 的失败点都是「打一行标记再死循环 pause()」，脚本必须边跑边把
+        // 日志转出来，见到标记立刻收尾，而不是空等到 timeout。
+        assertTrue("没有增量转 uar 日志", sh.contains("_stream") && sh.contains("[uar] "))
+        assertTrue("没有补吐末行", sh.contains("_flush"))
+        assertTrue("没有探终止标记", sh.contains("LEAK_FAIL") && sh.contains("CRED_LEAK_FAIL"))
+        assertTrue("没有把终止原因当 why", sh.contains("EARLY"))
     }
 
     @Test
@@ -149,7 +155,7 @@ class Ek143204Test {
     @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
-        assertEquals(350168, b.size)
+        assertEquals(351512, b.size)
         assertEquals(0x7f, b[0].toInt() and 0xff)
         assertEquals(69, b[1].toInt())
         assertEquals(2, b[4].toInt() and 0xff)                       // ELFCLASS64
@@ -158,6 +164,10 @@ class Ek143204Test {
         val text = String(b, Charsets.ISO_8859_1)
         assertFalse("不该依赖动态链接器", text.contains("linker64"))
         assertTrue("缺少上游标记", text.contains("CVE-2026-143204"))
+        // 9.683：门禁取证与横扫摘要必须在二进制里（否则真机失败时还是一行 LEAK_FAIL）。
+        assertTrue("缺门禁取证", text.contains("[!] gate a="))
+        assertTrue("缺横扫摘要", text.contains("leak sweep exhausted"))
+        assertTrue("缺横扫钳制开关", text.contains("UAR_LEAK_SWEEP_MAX"))
     }
 
     @Test
