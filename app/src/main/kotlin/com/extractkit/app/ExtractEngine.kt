@@ -501,22 +501,16 @@ class ExtractEngine(
         // cfg 只算一次：下面把同一份字节传给 deploy()，不再让它自己重算一遍。
         val cfgBytes = ConfigGen.cfgBytesForCurrentKernel(ctx)
         val hasCfg = cfgBytes != null
-        // 98260 主链选哪份字节：6.6 / 6.12（仅 profile 表内精确 release）走族内字节，
-        // 其余（含 6.1、6.18、表外 6.12）回落通用 UID0；其它链固定 mode.target。
+        // 9.681（用户 m09180「所有内核使用一套 payload」）：不再按族分流字节 —— 族内字节
+        // （-6.6 / -6.12 / -adaptive）已从 assets 下架，模式目标即最终载荷。
+        // kernelFam 只剩日志标注用途；路由与 cfg 判据都不看它。
         val kernelFam = ReleaseMatrix.familyOf(env.kernel)
-        // 9.654: UID0 链的路由收敛到 Payloads.uidChain：旧白名单命中永远走旧资产；旧表不命中时
-        // 唯一例外是精确命中 adaptive release 且本轮确实有 cfg 可发射（hasCfg）。
-        // 其它链（mode.target 不是 UID0）固定原目标，完全不经过该函数。
-        val pickedPayload = if (mode.target === Payloads.UID0) {
-            Payloads.uidChain(kernelFam, env.kernel, hasCfg)
-        } else mode.target
-        // 只有自己解析 device.cfg 的字节（通用 UID0、6.6 族）才需要 cfg 门；
-        // 6.12 旧族常量编死在二进制里不依赖 cfg；9.654 adaptive 候选与通用 UID0 一样必须吃 cfg。
+        val pickedPayload = mode.target
+        // 只有自己解析 device.cfg 的字节（通用 UID0）才需要 cfg 门。
         val armPrefs = ctx.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE)
         // 99491 链走自己的 profile/标定（deployProfile），不消费 device.cfg，不能被 CFG 门提前挡死。
         val wantsWacom = armPrefs.getBoolean("useEk99491tracefs", false)
-        val needsCfg = pickedPayload === Payloads.UID0 || pickedPayload.name == "ek98260-6.6" ||
-            pickedPayload === Payloads.ADAPTIVE_612
+        val needsCfg = pickedPayload === Payloads.UID0
         if (needsCfg && !hasCfg) log("[cfg] gate=hasCfg hasCfg=false allow=$allowUnmatched needsCfg=$needsCfg")
         if (!wantsWacom && needsCfg && !hasCfg && !allowUnmatched) {
             return@withContext Outcome(
@@ -579,7 +573,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             log("· wacom payload: " + wp.name + " (" + src + "; single pass, stage runs as uid=0)")
             return@withContext runEk99491tracefsChain(wp, env, mgrSafe, onStageUpdate, onPhase)
         }
-        log("· payload: " + pickedPayload.name + (if (Payloads.fam(kernelFam, env.kernel) != null) "（族内字节）" else if (pickedPayload === Payloads.ADAPTIVE_612) "（adaptive 候选）" else "（通用字节）") + "（全族统一，无分支）family=" +
+        log("· payload: " + pickedPayload.name + "（全内核一套字节；族内字节已下架，偏移全部来自 device.cfg）family=" +
             (kernelFam ?: "out-of-matrix"))
 
 
@@ -634,7 +628,7 @@ payload 只会用编译期常量（6.6.118 那套），在别的内核上跑不�
             cmd = RunEnv.command(
                 WORK_DIR, pickedPayload.name, mode.args, managerPkg, stageScript,
             ),
-            markers = if (pickedPayload.name == "ek98260-6.6") listOf(Verdict.MARKER_CHILD_UID0) else mode.successMarkers,
+            markers = mode.successMarkers,
             timeoutSec = mode.timeoutSec,
             persistOnSuccess = mode.persists,
             onStageUpdate = onStageUpdate,

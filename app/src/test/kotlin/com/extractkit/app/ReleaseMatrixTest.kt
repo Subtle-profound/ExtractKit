@@ -63,7 +63,7 @@ class ReleaseMatrixTest {
     @Test
     fun everyFamilyIsRecognisedByTheMatrix() {
         // 9.518（用户 m20101/m20126）：UID0 只保留 9.213 的 ek98260 字节；6.6 的 per-family
-        // 载荷在 Payloads.FAM 里单独路由。这里只校验族矩阵能认出四支。
+        // 载荷 9.681 起只有一份（Payloads.UID0），不再按族路由。这里只校验族矩阵能认出四支。
         for (rel in listOf(
             "6.1.157-android14",
             "6.6.118-android15-8-g2e6b9c3812c5-ab15114928-4k",

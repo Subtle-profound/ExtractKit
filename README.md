@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.680 (versionCode 869) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.680.apk` |
+| 当前版本 | 9.681 (versionCode 870) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.681.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -54,7 +54,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | CVE-2026-53361 | `Ek53361.kt` | AF_UNIX GC OOB，__skb_unlink 满宽写 | ko 从已装管理器 `.so` 现场抽（引擎 `extractko`，9.680 起不随包任何 ko，vermagic 主.次 不符即 R10）；bindko / loadko / 动态管理器注册；uid0 + 模块 live + 管理器显示工作 |
 | CVE-2026-99235 | `Ek99235.kt` | tracefs hist field_var UAF，写 __static_call_update + prepare_creds → KSU | KSU_LOADED（唯一带 CFI 绕过） |
 | CVE-2026-99491 | `WacomBuiltin` + payload | Wacom / ksu_stage 装载 | tracefs 分支判定 |
-| CVE-2026-98260 | `ConfigGen.PROFILES` | POSIX timer UAF，6.12 专用 | 8 字节归零 |
+| CVE-2026-98260 | `ConfigGen.PROFILES` | POSIX timer UAF；9.681 起全内核只此一份载荷（族字节与 adaptive 候选已删除），偏移全部来自 device.cfg | 8 字节归零 |
 
 **统一成功判据（9.651+）**：所有运行链路的最终判据只有一个——`/proc/modules` 中出现 `kernelsu`/`ksu`/`ksud` 即为成功。`RunModel.kt` 的 `ksudModuleIsSuccess()` 只在 `LOADED` 时为真；`settleOnModule()` 是各运行分支的共同收尾，无论引擎自报成功或失败都会重读，只有模块在才记 `rooted=true`。
 
@@ -139,7 +139,7 @@ extract-kit/
 │   │   ├── Ek53361.kt / Ek99235.kt / EkCalib.kt / KallsymsFinder.kt / BootImage.kt   # 链与解析
 │   │   ├── CalibrationModel.kt / ConfigGen.kt / EkProfileForge.kt / EkSymsStore.kt   # 标定
 │   │   └── Manager*.kt / Verdict.kt / *Table.kt / PayloadCatalog.kt                # 自检/判定/清单
-│   ├── assets/payload/        # ek-core-uid0 / ek53361 / ek99235 / ek99491tracefs / fam / SHA256SUMS
+│   ├── assets/payload/        # ek98260（全内核唯一载荷）/ ek53361 / ek99235 / ek99491tracefs / SHA256SUMS
 │   ├── assets/symlib/         # 全内核 kallsyms（各链共用）+ linux_kernel_index.tsv
 │   ├── assets/stage/          # ksu_stage.sh（唯一源，payload/src/ksu_stage.h 由它生成）
 │   ├── res/drawable-nodpi/    # ic_ek_background.png / ic_ek_foreground.png（图标）

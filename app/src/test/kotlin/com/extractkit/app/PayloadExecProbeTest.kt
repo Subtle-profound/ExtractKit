@@ -7,11 +7,11 @@ import org.junit.Test
 
 /** 9.643: sha256 正确不等于可执行；这里钉住 chmod 结果与 -x 的解析。 */
 class PayloadExecProbeTest {
-    private val path = "/data/local/tmp/extract-kit/ek98260-6.6"
+    private val path = "/data/local/tmp/extract-kit/ek98260"
 
     @Test
     fun cachedFileWithExecBitNeedsNoRedeploy() {
-        val out = "-rwxr-xr-x 1 shell shell u:object_r:shell_data_file:s0 476048 2026-12-16 $path\n" +
+        val out = "-rwxr-xr-x 1 shell shell u:object_r:shell_data_file:s0 496336 2026-12-16 $path\n" +
             "EK_CHMOD=0\nEK_EXEC=0\n"
         val status = PayloadExecProbe.parse(out)
         assertTrue(status.executable)
@@ -23,7 +23,7 @@ class PayloadExecProbeTest {
     @Test
     fun permissionDeniedChmodIsNotExecutable() {
         val out = "chmod: $path: Operation not permitted\nEK_CHMOD=1\n" +
-            "-rw-r--r-- 1 root root u:object_r:shell_data_file:s0 476048 2026-12-16 $path\nEK_EXEC=1\n"
+            "-rw-r--r-- 1 root root u:object_r:shell_data_file:s0 496336 2026-12-16 $path\nEK_EXEC=1\n"
         val status = PayloadExecProbe.parse(out)
         assertFalse(status.executable)
         assertEquals(1, status.chmodRc)

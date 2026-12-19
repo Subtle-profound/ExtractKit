@@ -4,7 +4,7 @@ import android.content.Context
 
 /**
  * 一轮提权的三段（用户 m01283 第 2 条）：推送文件 → 执行提权 → 检查管理器注册。
- * 界面上只认这三个标签，链内部的细粒度进度挂在后面（「② 执行提权 · run ek98260-6.6」）。
+ * 界面上只认这三个标签，链内部的细粒度进度挂在后面（「② 执行提权 · run ek98260」）。
  */
 enum class RunPhase(val label: String) {
     PREPARE("① 推送文件"),
@@ -24,7 +24,7 @@ enum class RunPhase(val label: String) {
  * 返回 null = 能跑；非空 = 不能跑的原因（短词 + 长句，见 GateBlock）。
  */
 internal enum class ChainKind {
-    /** 通用链：ek98260 族字节，判据是 device.cfg 有没有（内置表命中或已标定）。 */
+    /** 通用链：9.681 起全内核只有 ek98260 这一份字节，判据是 device.cfg 有没有（内置表命中或已标定）。 */
     UID0,
     EK53361,
     EK99235,
@@ -40,15 +40,10 @@ internal object ChainGate {
     fun block(ctx: Context, kind: ChainKind, kernel: String): GateBlock? {
         val rel = kernel.ifBlank { "未知内核" }
         return when (kind) {
-            // 两件事算「有字节」：① 有 cfgl（内置 profile / 本机标定 / 导入的 device.cfg）；
-            // ② 这颗 release 精确命中族内编死常量的随包字节（6.12 三条白名单），后者不读 cfg。
-            // 6.6 族不走 ② —— 它要 payload 自己解析 device.cfg，没 cfg 在引擎里必然 NO_CFG。
-            ChainKind.UID0 -> {
-                val fam = ReleaseMatrix.familyOf(kernel)
-                val bundled = fam != null && fam != "6.6" && Payloads.fam(fam, kernel) != null
-                if (ConfigGen.cfgBytesForCurrentKernel(ctx) != null || bundled) null
-                else GateBlock("缺偏移数据", "内置表里没有 " + rel + "，这颗内核也还没标定成功；先去标定")
-            }
+            // 9.681（用户 m09180）：随包只剩一份全内核通用的 ek98260，它的结构偏移全部来自
+            // device.cfg —— 所以「有字节」等价于「有 cfg」（内置 profile / 本机标定 / 导入的 cfg）。
+            ChainKind.UID0 -> if (ConfigGen.cfgBytesForCurrentKernel(ctx) != null) null
+            else GateBlock("缺偏移数据", "内置表里没有 " + rel + "，这颗内核也还没标定成功；先去标定")
 
             ChainKind.EK53361 -> if (Ek53361Table.forKernel(kernel) != null) null
             else if (EkSymsStore.textFor(ctx, kernel) != null) null

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "出厂原生资产的指纹基线。sha256/size 由 tools/check-artifacts.py --write 维护；required/forbidden 字面量是人工研判的不变量，脚本只核对不生成。",
+  "note": "出厂原生资产的指纹基线。sha256/size 由 tools/check-artifacts.py --write 维护；required/forbidden 字面量是人工研判的不变量，脚本只核对不生成。9.681（用户 m09180）：payload/fam/* 三份族内字节已删除，条目随之移除。",
   "artifacts": [
     {
       "path": "payload/ek53361/EK-53361",
@@ -43,43 +43,6 @@
       "forbidden": [
         "[+] ksu ready"
       ]
-    },
-    {
-      "path": "payload/fam/ek98260-6.6",
-      "size": 476048,
-      "sha256": "29273996225875b603f2ac8e38f6e895eae8062b58e4657ff1396157e9f21444",
-      "origin": "9.188 代二进制，源码不在仓库",
-      "reproducible": "no",
-      "required": [
-        "[check] ",
-        "child report uid="
-      ],
-      "forbidden": []
-    },
-    {
-      "path": "payload/fam/ek98260-6.12",
-      "size": 103632,
-      "sha256": "955f0941406f82654dc63e80603b61b711ebcfe7143c2735671c2e08e9942496",
-      "origin": "refdata/98260 build401（2026-11-23），源 payload/src/ek98260-6.12/*",
-      "reproducible": "partial",
-      "required": [
-        "[check] ",
-        "KSU_LOADED",
-        "child report uid="
-      ],
-      "forbidden": []
-    },
-    {
-      "path": "payload/fam/ek98260-6.12-adaptive",
-      "size": 127408,
-      "sha256": "1e1ada1cd8555ed7280d1044b7e54bcb5761fb5290a0e08248203bafacc2e2c2",
-      "origin": "同 6.12，带 EXKEXT01 cfg 扩展",
-      "reproducible": "partial",
-      "required": [
-        "[check] ",
-        "EXKEXT01"
-      ],
-      "forbidden": []
     },
     {
       "path": "payload/ek99235/ek99235",

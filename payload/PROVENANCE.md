@@ -6,9 +6,9 @@
 核对命令：
 
 ```
-python tools/check-artifacts.py          # 10 个原生资产 vs 指纹基线，任何不符 exit 1
+python tools/check-artifacts.py          # 5 个原生资产 vs 指纹基线，任何不符 exit 1
 python tools/check-artifacts.py --write  # 改完资产后重写 size/sha256，随后必须跑 gen-sums.py --write
-python tools/gen-sums.py                 # assets/ 全部 124 个文件的两份 SHA256SUMS
+python tools/gen-sums.py                 # assets/ 全部 117 个文件的两份 SHA256SUMS
 python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 vs upstream/VENDOR.sha256
 ```
 
@@ -20,9 +20,6 @@ python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 v
 | `payload/ek53361/EK-53361-SIG` | 621,832 | 8caa18ff3a65… | 同一分支的 exp53361，多 `sig_enforce` 目标与 `copy_file_range`，Termux 构建 | **否** |
 | ~~`payload/ek53361/EK-53361-LLPATCH`~~ | 257,928 | 5cbe5da02d7b… | 同分支；与 `ek53361_post.sh` 内嵌 base64 逐字节相同 | **否**（但可从脚本还原）。2026-12-18：已移出 `assets/`（从不下发，258 KB 只是打包死重）→ `app/src/test/resources/EK-53361-LLPATCH`，只作 `Ek53361AdaptiveTest` 的比对基准 |
 | `payload/ek98260` | 496,336 | 2e2f67efb508… | `payload/src/ek-core-uid0.c` 的 **9.211 代**字节 | 部分：能编、字节不等 |
-| `payload/fam/ek98260-6.6` | 476,048 | 292739962258… | 9.188 代，对应源码不在仓库 | **否** |
-| `payload/fam/ek98260-6.12` | 103,632 | 955f0941406f… | `refdata/98260/build401`（2026-11-23），源 = `payload/src/ek98260-6.12/*` | 部分 |
-| `payload/fam/ek98260-6.12-adaptive` | 127,408 | 1e1ada1cd855… | 同上 + `EXKEXT01` cfg 扩展 | 部分 |
 | `payload/ek99235/ek99235` | 395,096 | 9e23e02842b9… | `_dl99235` 更晚修订（9.54x/9.64x 世代） | **否** |
 | `payload/ek99491tracefs/ek99491tracefs-6.6` | 131,776 | 862425225847… | `_upstream-live` 99491 **revision C**（第三方 KSU 段无源码） | 部分 |
 
@@ -62,15 +59,28 @@ NDK="D:/dsh tool/android-ndk-r30" bash tools/build-payload.sh
 
 ## 3. 改资产之前必须知道的三件事
 
-1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 122 行）三处必须同步，
+1. **sha256 有消费者。** `PayloadCatalog.kt` 的常量 + 两份 `assets/SHA256SUMS.txt`（各 117 行）三处必须同步，
    否则症状是「payload 推不上去」（deploy 阶段 sha 校验失败），不是「提权失败」。改完按这个顺序跑：
    `check-artifacts.py --write` → `gen-sums.py --write` → `:app:testDebugUnitTest`。
 2. **`ek98260` 不要用当前源码重编直接替换。** 当前源是 9.213 代，出厂字节是 9.211 代；9.213 的 `pipe_plant`
    成功会把 `hit` 置 1，使 `if(!hit)` 那道防 panic 闸门对 `MODE_FAKE` 形同虚设（9.218 修的就是这个）。
    替换前必须先补闸门 + 真机跑 `[check] READY` 与 leak-only。
-3. **6.12 支出货是 ET_DYN**（依赖 `/system/bin/linker64`），重编**不能**加 `-static`；6.6 支才是静态链。
+3. ~~6.12 支出货是 ET_DYN（依赖 `/system/bin/linker64`），重编不能加 `-static`；6.6 支才是静态链。~~
+   9.681 起 6.12 / 6.6 族字节都已下架，随包只剩静态链的 `payload/ek98260`；这条只剩史料价值。
 
-## 4. 已删除的两组不可达资产（2026-12-18）
+## 4. 已删除的资产
+
+### 4.1 98260 族内字节（2026-12-19，9.681）
+
+| 资产 | 体积 | 为什么删 |
+|---|---|---|
+| `payload/fam/ek98260-6.6` | 476,048 | 9.679 真机（6.6.89-android15）4/4 plant miss（`burst hit=0` / `stream miss`）；同机 9.29 的通用字节 3/3 命中。用户 m09180 决定全内核一套 payload |
+| `payload/fam/ek98260-6.12` | 103,632 | 同上统一；其 3 条白名单 release 在 `ConfigGen.PROFILES` 里都有内置 cfg，删除不减少可跑内核 |
+| `payload/fam/ek98260-6.12-adaptive` | 127,408 | 同上；候选本身「未真机验证」（verified=0） |
+
+合计 707,088 B。`tools/check-artifacts.py` 的指纹表同步移除这三条；路由表（`Payloads.FAM` / `uidChain` / `adaptive612`）与 `Ek98260FamilyRouteTest` / `Ek98260AdaptiveRouteTest` 一并删除，新增 `SinglePayloadTest` 钉住「只有一份」。
+
+### 4.2 两组不可达资产（2026-12-18）
 
 | 组 | 体积 | 当时为什么不可达 | 现在 |
 |---|---|---|---|

@@ -34,8 +34,8 @@ class PayloadCatalogTest {
             .firstOrNull { it.isDirectory }
             ?: error("找不到 assets 目录（cwd=${File(".").absolutePath}）")
 
-    private fun allPayloads(): List<Payload> =
-        listOf(Payloads.UID0) + Payloads.FAM.values.toList()
+    // 9.681：全内核只有一份载荷，族内字节已下架。
+    private fun allPayloads(): List<Payload> = listOf(Payloads.UID0)
 
     @Test
     fun everyPayloadExistsWithMatchingSha() {

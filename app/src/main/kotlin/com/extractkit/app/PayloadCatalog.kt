@@ -13,6 +13,7 @@ object Payloads {
     // 9.281：整包回到 9.213 的字节（那是本机真机唯一成功过的一套）。
     // 9.516（用户 m19893）：全族只留这一份 —— 它不带 EXPECT_FAMILY 闸门，结构偏移
     // 全部来自 device.cfg（内置表 / 本机标定），6.1/6.6/6.12/6.18 跑同一个文件；
+    // 9.681（用户 m09180）：族内字节（-6.6 / -6.12 / -adaptive）全部下架，全内核只跑这一个文件。
     // 表外内核没有 cfg，会在 NO_CFG 闸门被挡下，不会拿 6.6 常量去打别的内核。
     val UID0 = Payload(
         "ek98260",
@@ -65,88 +66,11 @@ object Payloads {
     /** 99491 链按族取二进制；族外回落 6.6（9.408 起不再设门）。 */
     fun wacomFor(family: String?): Payload? = WACOM[family ?: ""] ?: WACOM["6.6"]
 
-    /**
-     * 9.518（用户 m20101 / m20126）：98260 主链恢复按族取二进制。
-     *
-     * 9.516 曾把四族统一到 [UID0]，6.6 真机直接 panic：fam 这几份带 9.202 shim、
-     * `[cfg] mode=symbols`、`stage %s verify failed; retry`，而 UID0 是 9.213 的老字节
-     * （走 `[btf] device.cfg` + `--slide`），不是同一代程序，cfg 与流程也不配套。
-     *
-     * 6.1 按 m20126 的指示不在此表内 —— 它跑统一的 [UID0] 字节。
-     */
-    val FAM: Map<String, Payload> = mapOf(
-        "6.6" to Payload(
-            "ek98260-6.6", "payload/fam/ek98260-6.6",
-            "29273996225875b603f2ac8e38f6e895eae8062b58e4657ff1396157e9f21444",
-            "9.518: 98260 6.6 族字节（476,048 B，本机实测可用）",
-        ),
-        "6.12" to Payload(
-            "ek98260-6.12", "payload/fam/ek98260-6.12",
-            "955f0941406f82654dc63e80603b61b711ebcfe7143c2735671c2e08e9942496",
-            "9.518: 98260 6.12 族字节（103,632 B）",
-        ),
-    )
-
-    /**
-     * 9.633: 6.12 族二进制只内置 4 条精确 release（payload/src/ek98260-6.12/kernel_profile.h，
-     * strcmp 全串匹配）。表外 6.12 一律不路由到这份字节，回落通用 UID0（走标定 cfg）。
-     * 6.18 从 FAM 移除：payload/fam/ek98260-6.18 是 EK-CORE 的另一套 CLI（--exec），
-     * 不认 "fake" 参数，也吐不出 child report uid=0，故 6.18 与 6.1 一样走通用 UID0。
-     */
-    val FAM_612_RELEASES: Set<String> = setOf(
-        "6.12.38-android16-5-gfde7767f6ef6-abogki481467632-4k",
-        "6.12.58-android16-6-g3a7ac1674240-abogki541502914-4k",
-        "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k",
-        // 9.655: g142 真机暴露旧 98260 族字节的 ksu-patched.ko 读取 EACCES，
-        // 迁到重建的 cfg-driven 候选（修复落盘权限并真正读取设备配置）。
-    )
-
-    /** 族内没有可用字节时返回 null，调用方回落到 [UID0]（6.1、6.18、表外 6.12 都是这条）。 */
-    fun fam(family: String?, release: String? = null): Payload? {
-        val f = family ?: return null
-        if (f == "6.12" && release !in FAM_612_RELEASES) return null
-        return FAM[f]
-    }
-
-    /**
-     * 9.655: 98260 6.12 的 cfg-driven 候选（NDK r30 重新链接的独立 PIE，保留 main/check/wait CLI）。
-     * 精确 release 白名单：g142（真机权限修复迁移）与 BSN-AN00（静态候选）。
-     * 旧 FAM_612_RELEASES 中其余三条仍走 [FAM] 原字节，其余族完全不变。
-     * 候选内含同一个 release 的未真机验证 adaptive profile（verified=0，trace 走运行时探测），
-     * 常量全部来自 ConfigGen 发射的 EXKCFG01+EXKEXT01；ExtractEngine 仅在本轮确能发射 cfg 时选用。
-     */
-    val ADAPTIVE_612 = Payload(
-        "ek98260-6.12-adaptive",
-        "payload/fam/ek98260-6.12-adaptive",
-        "1e1ada1cd8555ed7280d1044b7e54bcb5761fb5290a0e08248203bafacc2e2c2",
-        "9.659: 98260 6.12 adaptive 候选（127,408 B；补 g142 目标模块缺失的 init_cred 映射，未解析符号诊断保留）",
-    )
-
-    /** 新候选的精确 release 白名单：g142（真机迁移）与 BSN-AN00，均为 ConfigGen 内置 profile。 */
-    val ADAPTIVE_612_RELEASES: Set<String> = setOf(
-        "6.12.58-android16-6-g42fcf008ff5c-abogki504518581-4k",
-        "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k",
-    )
-
-    /** 旧表不命中、且精确命中新候选 release 时才返回候选；其它任何输入返回 null（调用方回落旧路径）。 */
-    fun adaptive612(family: String?, release: String?): Payload? {
-        if (family != "6.12") return null
-        if (release == null || release !in ADAPTIVE_612_RELEASES) return null
-        if (release in FAM_612_RELEASES) return null
-        return ADAPTIVE_612
-    }
-
-    /**
-     * UID0 链的纯路由决定（ExtractEngine 与单测共用同一份真值）：
-     * 1) 旧族表命中（6.6 任意、6.12 其余三条精确 release）→ 旧资产，有无 cfg 都一样；
-     * 2) 否则仅当本轮确实有可发射 cfg 且精确命中 adaptive release → 新候选；
-     * 3) 其余一律回落通用 UID0（与 9.653 之前完全一致）。
-     */
-    fun uidChain(family: String?, release: String?, hasCfg: Boolean): Payload {
-        fam(family, release)?.let { return it }
-        if (hasCfg) adaptive612(family, release)?.let { return it }
-        return UID0
-    }
+    // 9.681（用户 m09180「所有内核使用一套 payload」）：族分支整体退役 ——
+    // ek98260-6.6 / -6.12 / -6.12-adaptive 三份族内字节已从 assets 删除，路由表随之删空。
+    // 依据：9.679 真机（6.6.89-android15）用 9.188 代 6.6 族字节 4/4 plant miss（burst hit=0、
+    // stream miss），同一台机 9.29 的老字节 3/3 hit=1 —— 族字节不比 [UID0] 强，只会分流。
+    // 现在形态差异全部交给 device.cfg；没有 cfg 的内核在 NO_CFG 闸门被挡下。
 
 
 }
