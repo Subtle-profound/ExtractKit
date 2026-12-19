@@ -113,7 +113,7 @@ internal object Ek143204 {
         // 于是靠 run.sh 里那四个字面量 sha 钉住被 exec 的字节。
         onPhase?.invoke(RunPhase.PREPARE)
         val (mk, mkOut) = Shell.exec(
-            "echo id-probe; id; rm -rf $DIR 2>/dev/null; mkdir -p $DIR && chmod 777 $DIR; " +
+            "echo id-probe; id; mkdir -p $DIR && chmod 777 $DIR; " +
                 "ls -ldn $DIR 2>&1; df -h /data 2>/dev/null | tail -n 1; " +
                 "grep -c ^processor /proc/cpuinfo 2>/dev/null",
         )
@@ -127,11 +127,11 @@ internal object Ek143204 {
             Triple(POST, post, true),
             Triple(STAGE, stage, true),
         )
-        for ((path, bytes, exec) in pushes) {
-            val (rc, out) = Shell.pushFile(path, bytes, exec)
-            if (rc != 0) return Outcome(false, "EK143204_PUSH_FAILED", "push $path failed: $out")
-        }
-        log("✓ 推送完毕：" + pushes.size + " 个文件（" + DIR + "）")
+        // 9.693（审计 L-11）：目录不再整棵删空重推 —— 设备上 size+sha256+执行位全等的文件直接跳过。
+        val ens = Shell.ensureFiles(pushes)
+        if (ens.rc != 0) return Outcome(false, "EK143204_PUSH_FAILED", ens.why)
+        if (ens.pushed == 0) log("· ek143204: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")
+        log("✓ 就位：" + pushes.size + " 个文件（" + DIR + "，本轮新推 " + ens.pushed + "）")
 
         onPhase?.invoke(RunPhase.EXEC)
         val cmd = "EK143204_MGR=" + shellWord(managerPkg) + " EK143204_DIR=" + DIR +

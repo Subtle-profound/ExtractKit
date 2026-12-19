@@ -771,9 +771,11 @@ if grep -q "^$KON " /proc/modules; then
   fi
   echo "[ksu] kernelsu already running; $MGR becomes registered only after reboot"
   echo "[ksu] hint=reboot"
-  echo 1 > /sys/fs/selinux/enforce 2>/dev/null
-  echo "[ksu] enforce=$(getenforce)"
-  exit 0
+  echo "[ksu] exit=7 (module live but manager NOT re-registered)"
+  # 9.692（审计 L-18）: 这里原来 exit 0 —— 模块确实在 /proc/modules 里，但管理器包名还是
+  # 加载那一刻的旧值，调用方（ek143204_post.sh / chain）只看退出码，就把「部分成功」记成
+  # 「注册完成」。改成 7：模块仍然算活（/proc/modules 判据不变），但不再冒充注册成功。
+  leave 7
 fi
 
 
@@ -818,7 +820,9 @@ try_load() {
   echo "[ksu] late-load try=$TRY_N flags=$* (t+$_el s)"
   # 9.311：以前用 "$KSUD" late-load ... | tail 再读 PIPESTATUS —— ash/mksh 上
   # 没有 PIPESTATUS，LAST_RC 会退化成 tail 的 0（假成功）。改成先取输出再取 rc。
-  _out=$("$KSUD" late-load "$@" 2>&1)
+  # 9.692（审计 L-14）：RUNTO 原先只用在 REGISTER_ONLY 分支，阶梯本体裸跑；
+  # 注释说的「每层最多 4 s」其实没生效，一个卡住的 ksud 会把 30 s 预算烧完才走。
+  if [ -n "$RUNTO" ]; then _out=$($RUNTO "$KSUD" late-load "$@" 2>&1); else _out=$("$KSUD" late-load "$@" 2>&1); fi
   LAST_RC=$?
   printf '%s\n' "$_out" | tail -n 6
   echo "[ksu] late-load try=$TRY_N rc=$LAST_RC"
@@ -940,6 +944,8 @@ for _k in panic_on_oops panic_on_warn; do
     echo "[ksu] $_k=0 (already)"
     continue
   fi
-  su -c "echo 0 > $_p" 2>/dev/null || echo 0 > "$_p" 2>/dev/null
+  # 9.693（审计 L-17）：su 是另一条 IPC（管理器 su 服务），没有上限时一次挂住就把整条
+  # 收尾堵死在这里 —— 加 3 s 上限，超时就退回直接写（root 本来就写得动）。
+  timeout 3 su -c "echo 0 > $_p" 2>/dev/null || echo 0 > "$_p" 2>/dev/null
   echo "[ksu] $_k=$(cat "$_p" 2>/dev/null) (was ${_v:-unreadable})"
 done

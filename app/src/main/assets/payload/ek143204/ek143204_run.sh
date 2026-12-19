@@ -10,7 +10,11 @@
 
 D=${EK143204_DIR:-/data/local/tmp/ek143204}
 MGR=${EK143204_MGR:-com.sukisu.ultra}
+# 9.692（审计 L-23）：KON 全仓没有生产端（只有这一个默认值），拿它去 grep
+# /proc/modules 等于把「模块名恰好叫 kernelsu」当前提。改成与 ek99235_chain.sh:12
+# 同一个口径：只用于显示，判活走 module_live()。
 KON=${EK143204_KO_NAME:-kernelsu}
+module_live() { grep -Eq '^(kernelsu|ksu|ksud|kernelsu_lkm|kernelsu_[^ ]+|ksu_[^ ]+) ' /proc/modules 2>/dev/null; }
 TO=${EK143204_TIMEOUT:-1500}
 APP_ROOT=${EK143204_APP_ROOT:-/data/app}
 UAR_SHA=__UAR_SHA__
@@ -21,7 +25,7 @@ STAGE_SHA=__STAGE_SHA__
 say() { echo "$*"; }
 fail() { echo "EK143204_RESULT=FAIL ok=0 why=$1"; exit "$2"; }
 
-if grep -q "^$KON " /proc/modules 2>/dev/null; then
+if module_live; then
   say "· 内核模块已加载，跳过载荷"
   echo "EK143204_RESULT=OK ok=1 root=1 ksud=1 mgr=already why=-"
   exit 0
@@ -53,7 +57,13 @@ EXTRACTKIT_MGR="$MGR"
 EXTRACTKIT_KO_NAME="$KON"
 EXTRACTKIT_APP_ROOT="$APP_ROOT"
 EK143204_DIR="$D"
-export EXTRACTKIT_MGR EXTRACTKIT_KO_NAME EXTRACTKIT_APP_ROOT EK143204_DIR
+# 9.693（审计 L-15，复核后降级为诊断）：uar 的 ksud_late_load() 一旦看到 UAR_POST_SH（上面
+# 已导出）就直接 fork 我们的 post.sh 并提前返回，编译期默认包名 me.yuki.fina
+# （lateload.inc:12）根本走不到，所以不存在「先按错包名注册一遍」。但 uar.c:1686 的
+# resolve_manager() 在启动时就会跑，缺 UAR_MANAGER 时它按 me.yuki.fina 解析失败并打一行
+# manager resolve failed —— 补上真包名，日志才不会被这行误导。
+UAR_MANAGER="$MGR"
+export EXTRACTKIT_MGR EXTRACTKIT_KO_NAME EXTRACTKIT_APP_ROOT EK143204_DIR UAR_MANAGER
 
 "$D/uar" --profile "$D/profile.json" >>"$D/uar.log" 2>&1 &
 UP=$!
@@ -91,7 +101,7 @@ i=0
 LIVE=0
 EARLY=
 while [ "$i" -lt "$TO" ]; do
-  if grep -q "^$KON " /proc/modules 2>/dev/null; then LIVE=1; break; fi
+  if module_live; then LIVE=1; break; fi
   [ -f "$D/post.result" ] && break
   _stream
   _t=$(_term)
@@ -115,10 +125,23 @@ if [ -f "$D/post.out" ]; then
 fi
 
 kill -9 "$UP" 2>/dev/null
-if [ "$LIVE" != 1 ] && grep -q "^$KON " /proc/modules 2>/dev/null; then LIVE=1; fi
+if [ "$LIVE" != 1 ] && module_live; then LIVE=1; fi
 
+# 9.692（审计 L-19）：原先判 grep -q "appid"，而 ksu_stage.sh:734/739-740 的
+# 失败输出同样含 appid（"appid lines seen=0" / "manager appid NOT re-registered"），
+# 于是注册失败也被记成 crowned。只认三条成功标记：
+#   [ksu] manager registered: <pkg>            （REGISTER_ONLY 支）
+#   [ksu] manager registered by re-load: <pkg>  （卸载重载支）
+#   [ksu] late-load ladder ok=1 winner=[... --package-name ...]  （阶梯用了我们的包名）
+# 阶梯赢了但没带 --package-name 时模块在、管理器却是载荷默认值：记 loaded_unpinned。
 MGR_STATE=unverified
-if [ -f "$D/post.out" ] && grep -q "appid" "$D/post.out" 2>/dev/null; then MGR_STATE=crowned; fi
+if [ -f "$D/post.out" ]; then
+  if grep -qE '\[ksu\] (manager registered(: | by re-load: )|late-load ladder ok=1 winner=\[[^]]*--package-name)' "$D/post.out" 2>/dev/null; then
+    MGR_STATE=crowned
+  elif grep -q "KSU_LOADED" "$D/post.out" 2>/dev/null; then
+    MGR_STATE=loaded_unpinned
+  fi
+fi
 
 if [ "$LIVE" = 1 ]; then
   _id=$(id -u 2>/dev/null)
@@ -129,6 +152,10 @@ fi
 
 if [ -f "$D/post.result" ]; then
   _why=$(sed -n "s/^POST_ABORT=//p" "$D/post.result" 2>/dev/null | head -n 1)
+  # 9.692（审计 L-12）: post.sh 现在把 ksu_stage 的退出码与原因写进 POST_DONE 行；
+  # 原来这里只认 POST_ABORT=，注册失败（rc=3/4/5/6/7）全被显示成 timeout。
+  [ -n "$_why" ] || _why=$(sed -n "s/^POST_DONE=.*why=//p" "$D/post.result" 2>/dev/null | head -n 1)
+  [ "$_why" = "-" ] && _why=
 else
   _why=
 fi

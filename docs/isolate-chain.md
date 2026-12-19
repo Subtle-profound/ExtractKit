@@ -1,5 +1,12 @@
 # 提权窗口内的场外因素清单（9.270 isolate）
 
+> **9.688 起本文描述的这条链已整体下架**（用户 m11708 第 1 条）：98260 载荷、
+> `payload/src/ek-core-uid0.c`、`app/src/main/assets/payload/ek98260` 全部删除，
+> App 侧不再有入口（`PayloadCatalog` 只剩 99491/Wacom 一条多步链）。本文作为历史记录保留：
+> 文中 `ek-core-uid0.c:NNNN` 的行号、`ek98260` 资产、`Modes.extract_uid0` 都已不存在。
+> `payload/src/ksu_stage.h` 仍在仓库里，但已没有任何 C 源 include 它（只剩生成物存档），
+> 它仍然跟着 `app/src/main/assets/stage/ksu_stage.sh` 一起更新。
+
 目标：从 payload 起来到它 parking 的这段时间里，**只有链路自己在动**。任何第三方进程、
 App 自己的清理逻辑、我的 adb 探测，都可能把「借来的 cred 页」提前还给 cred_jar，
 从而触发 slub 双归属 -> `BUG()` -> 整机重启（panic_on_oops=1 时 Oops 也是重启）。
@@ -52,20 +59,20 @@ uid=0（`[child] setresuid(0,0,0)=0 resuid=0/0/0`），但**整趟没有 ksu 交
 
 ### 1. 内嵌脚本：不删，改成「单源 + 生成物」（2026-12-18 更正）
 
-- 9.273 曾经把 `payload/src/ksu_stage.h` 删掉、让 `ek-core-uid0.c` 不再 include 它，
+- （历史）9.273 曾经把 `payload/src/ksu_stage.h` 删掉、让 `ek-core-uid0.c` 不再 include 它，
   前提是 payload 只跑 `EXTRACTKIT_STAGE` 指向的那份脚本（由 App 推）。**这在当前源码里
-  不成立**：`ek-core-uid0.c:1515` 仍然把 `KSU_STAGE_SCRIPT` 整份写到
+  不成立**（当时）：`ek-core-uid0.c:1515` 仍然把 `KSU_STAGE_SCRIPT` 整份写到
   `/data/local/tmp/ksu_stage.sh`，那个符号只能来自头文件；删掉 include 源码直接编不过
-  （2026-12-18 复核：`--target=aarch64-linux-android34 -fsyntax-only` 报
+  （2026-12-18 复核，前提是那个文件还在；9.688 已随链一起删掉：`--target=aarch64-linux-android34 -fsyntax-only` 报
   `fatal error: ksu_stage.h file not found`）。本文档此前描述的状态与仓库相反，已按实测改回。
 - 现在的规矩是**单源 + 生成物**：唯一源是 `app/src/main/assets/stage/ksu_stage.sh`
-  （42,512 B，sha256 515e607c…），`payload/src/ksu_stage.h` 由
+  （当前 42,797 B，sha256 8aae8462…），`payload/src/ksu_stage.h` 由
   `tools/gen-ksu-stage.py` 生成（逐行转成相邻 C 字符串字面量，头部写字节数与 sha256），
   **不要手工编辑**。`tools/build-payload.sh` 在编译前跑 `gen-ksu-stage.py --check`，
   漂移就 exit 1，两份副本不会再静默不同步。
-- 仍然存在的一处历史包袱：随包 `app/src/main/assets/payload/ek98260` 里内嵌的是 9.211 代的
-  11,027 B 旧快照，与现资产不同代（G13-01 同源）。重建 payload 时会自带新快照，
-  在那之前不要把旧二进制当作「当前脚本」的证据。
+- （已消除）原先随包 `app/src/main/assets/payload/ek98260` 里内嵌的是 9.211 代 11,027 B 旧快照，
+  与现资产不同代。9.688 删掉整条 98260 资产后，这份旧快照也不存在了；
+  现在唯一的消费方是 App 侧 `ManagerAudit.deploy()` 推的 assets 原文件。
 - App 侧 `ManagerAudit.deploy()` 推完用 `wc -c` 读回字节数，与 asset 尺寸不等就判失败。
 
 ### 2. 真 cred 路径也要交接（9.274）

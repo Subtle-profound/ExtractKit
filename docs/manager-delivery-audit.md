@@ -29,9 +29,9 @@
 
 ## 护栏（回归用）
 
-- `tools/check-env-plumbing.py`：`mgr_sanitize` 必须在 wait 分支前；`ep[]` 必须带 `g_mgr_env`；跑 `ksu_stage` 的那次 `execve` 的 `envp` 必须带 `g_mgr_env`；必须存在 `mgrprobe`。已接进 `tools/build-payload.sh`。
-- `tools/test-resolve.sh`：宿主机造假树跑解析，13 条断言（self / cross / 无来源 / 不含 `ksu/bin/ksud` / DRYRUN）。
-- `mgrprobe`：`EXTRACTKIT_MGR=<pkg> ./payload mgrprobe` 用**和凭据子进程完全相同的 ep[]** 走一遍 exec，打印父子两侧包名，不碰内核。
+- ~~`tools/check-env-plumbing.py`~~（**已删**，只服务 ek-core-uid0 链）：`mgr_sanitize` 必须在 wait 分支前；`ep[]` 必须带 `g_mgr_env`；跑 `ksu_stage` 的那次 `execve` 的 `envp` 必须带 `g_mgr_env`；必须存在 `mgrprobe`。已接进 `tools/build-payload.sh`。
+- ~~`tools/test-resolve.sh`~~（**已删**，同上）：宿主机造假树跑解析，13 条断言（self / cross / 无来源 / 不含 `ksu/bin/ksud` / DRYRUN）。
+- ~~`mgrprobe`~~（**已删** —— 98260 载荷的子命令，随 `payload/src/ek-core-uid0.c` 一起删；9.688 之后注册只剩一个入口：`assets/stage/ksu_stage.sh` 的 `late-load`）：`EXTRACTKIT_MGR=<pkg> ./payload mgrprobe` 用**和凭据子进程完全相同的 ep[]** 走一遍 exec，打印父子两侧包名，不碰内核。
 
 ## 7.12 真机实测（PPG-AN00 / 6.6.118）
 

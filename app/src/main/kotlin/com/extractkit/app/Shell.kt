@@ -297,7 +297,13 @@ object Shell {
             reapNote = "reap skipped: no su yet"
             return emptyList()
         }
-        val guard = runSu("pgrep -f 'extract-kit/ek' | head -n 1", 2_000) ?: return emptyList()
+        // 9.692（审计 L-22）: 原模式 'extract-kit/ek' 全仓没有生产者能命中 —— 四条链的载荷
+        // cmdline 分别是 ek53361 / ek9923s / ek143204/uar / ./ek99491tracefs.bin（99491 还是
+        // cwd 相对路径），守卫因此恒不命中，重连时会把持页的 :shell 一起 kill -9。
+        // 同时把「探测命令自身」挡掉：pgrep 只排除自己，不排除包它的 sh -c，所以每个候选都
+        // 用 [x] 断开字面量（sh -c 的 cmdline 里是 'ek9923[5]'，ERE 'ek9923[5]' 不匹配它）。
+        val guardPattern = "'ek5336[1]|ek9923[5]|ek14320[4]|ek99491tracef[s]|ksu_stage.s[h]'";
+        val guard = runSu("pgrep -f " + guardPattern + " | head -n 1", 2_000) ?: return emptyList()
         val alive = guard.second.trim()
         if (alive.isNotEmpty()) {
             reapNote = "reap skipped: payload pid=" + alive + " alive (isolate)"
@@ -542,6 +548,75 @@ object Shell {
         trace("\$ push " + path + " " + bytes.size + " B" + (if (executable) " 0755" else " 0644"))
         trace(LogFmt.resultLine("push", r.first, why.ifBlank { null }))
         return r
+    }
+
+    /** 一次 ensureFiles 的读数：rc 非 0 即失败，pushed/skipped 只用于日志。 */
+    data class EnsureReport(val rc: Int, val why: String, val pushed: Int, val skipped: Int)
+
+    /**
+     * 9.693（审计 L-11）：设备侧探活 —— 一条命令同时拿回 size / sha256 / 可执行位。
+     * 返回 path -> (size, sha256, execBit)；只包含 ls 真实列出、且两段都能解析的项。
+     * 任何一段失败都只是「没探到」，由调用方回落到正常推送，不在这里报错。
+     */
+    fun probeFiles(paths: List<String>): Map<String, Triple<Long, String, Boolean>> {
+        if (paths.isEmpty()) return emptyMap()
+        val q = paths.joinToString(" ") { shQuote(it) }
+        val out = runCatching {
+            exec("wc -c $q 2>/dev/null; echo ---; sha256sum $q 2>/dev/null; echo ---; ls -l $q 2>/dev/null").second
+        }.getOrDefault("")
+        val seg = out.replace("\r\n", "\n").split(Regex("(?m)^---$"))
+        if (seg.size < 3) return emptyMap()
+        val sizes = HashMap<String, Long>()
+        for (line in seg[0].split("\n")) {
+            val m = Regex("^\\s*(\\d+)\\s+(.+?)\\s*$").find(line) ?: continue
+            sizes[m.groupValues[2]] = m.groupValues[1].toLongOrNull() ?: continue
+        }
+        val hashes = HashMap<String, String>()
+        for (line in seg[1].split("\n")) {
+            val m = Regex("^([0-9a-fA-F]{64})\\s+\\*?(.+?)\\s*$").find(line) ?: continue
+            hashes[m.groupValues[2]] = m.groupValues[1].lowercase()
+        }
+        val execs = HashMap<String, Boolean>()
+        for (line in seg[2].split("\n")) {
+            val parts = line.trim().split(Regex("\\s+"))
+            if (parts.size < 9) continue
+            val mode = parts[0]
+            if (mode.length != 10 || mode[0] != '-' && mode[0] != 'd') continue
+            execs[parts.last()] = mode[3] == 'x'
+        }
+        val out2 = HashMap<String, Triple<Long, String, Boolean>>()
+        for ((p, sz) in sizes) {
+            val h = hashes[p] ?: continue
+            out2[p] = Triple(sz, h, execs[p] ?: false)
+        }
+        return out2
+    }
+
+    /**
+     * 9.693（审计 L-11）：只推与本地字节不一致的文件，其余靠一次探活跳过。
+     * 每条链原先都是「rm -rf 目录 + 全量重推」（53361 ≈1.13 MB / 99235 ≈1.08 MB / 143204 ≈400 KB），
+     * 命中缓存时整批只剩 1 次 exec、0 字节。size+sha256+执行位三者全等才算命中。
+     */
+    fun ensureFiles(items: List<Triple<String, ByteArray, Boolean>>): EnsureReport {
+        if (items.isEmpty()) return EnsureReport(0, "", 0, 0)
+        val probe = runCatching { probeFiles(items.map { it.first }) }.getOrDefault(emptyMap())
+        var pushed = 0
+        var skipped = 0
+        for ((path, bytes, execBit) in items) {
+            val want = sha256Hex(bytes)
+            val got = probe[path]
+            if (got != null && got.first == bytes.size.toLong() &&
+                got.second.equals(want, ignoreCase = true) && (!execBit || got.third)
+            ) {
+                skipped++
+                continue
+            }
+            val (rc, out) = pushFile(path, bytes, execBit)
+            if (rc != 0) return EnsureReport(rc, "push $path failed: $out", pushed, skipped)
+            pushed++
+        }
+        trace("\$ ensure pushed=" + pushed + " cached=" + skipped)
+        return EnsureReport(0, "", pushed, skipped)
     }
 
     private fun pushFileRaw(path: String, bytes: ByteArray, executable: Boolean = true): Pair<Int, String> {

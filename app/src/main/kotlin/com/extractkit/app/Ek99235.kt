@@ -132,7 +132,7 @@ internal object Ek99235 {
 
         // 9.7xx: 这一条只负责把目录建出来；原先顺带跑的 ls -ldn / df -h 是纯诊断，
         // 每次点击都白搭一次往返，改成失败时再问一次。
-        val (mk, _) = Shell.exec("rm -rf $DIR 2>/dev/null; mkdir -p $DIR/ksyms && chmod -R 777 $DIR")
+        val (mk, _) = Shell.exec("mkdir -p $DIR/ksyms && chmod -R 777 $DIR")
         if (mk != 0) {
             val (_, why) = Shell.exec("ls -ldn $DIR 2>&1; df -h /data 2>/dev/null | tail -n 1")
             return Outcome(false, "EK99235_NO_DIR", "mkdir $DIR failed: " + why.trim().replace("\n", " | "))
@@ -146,16 +146,20 @@ internal object Ek99235 {
         if (kaslrEngine != null) pushes.add(Triple(KASLR_ENGINE, kaslrEngine, true))
         if (kaslrProf != null) pushes.add(Triple(KASLR_PROF, kaslrProf, false))
         // 9.673（用户第 2 条）：不再回读 sha256 复核，推完立刻跑链。
-        for ((path, bytes, exec) in pushes) {
-            val (rc, out) = Shell.pushFile(path, bytes, exec)
-            if (rc != 0) return Outcome(false, "EK99235_PUSH_FAILED", "push $path failed: $out")
-        }
+        // 9.693（审计 L-11）：目录不再整棵删空重推 —— 设备上 size+sha256+执行位全等的文件直接跳过。
+        val ens = Shell.ensureFiles(pushes)
+        if (ens.rc != 0) return Outcome(false, "EK99235_PUSH_FAILED", ens.why)
+        if (ens.pushed == 0) log("· ek99235: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")
         // 9.674（m07384 第 2 条）：① 段原先一条结果都没有（中点行被过滤），补一行可见的收尾。
-        log("✓ 推送完毕：" + pushes.size + " 个文件（" + DIR + "）")
+        log("✓ 就位：" + pushes.size + " 个文件（" + DIR + "，本轮新推 " + ens.pushed + "）")
 
         // 手动 slideHex 走 EK99235_SLIDE 环境变量；否则脚本用已就位的随包/锻造 kaslr profile 跑 kaslrleak。
         // 内核号由 App 直接给出，省掉脚本里 uname -r 的两次 fork（脚本只在缺省时才问）。
-        val releaseEnv = "EK99235_RELEASE=" + shellWord(kernel) + " "
+        // 9.692（审计 L-01）：脚本读的是 CVE99235_RELEASE（ek99235_chain.sh:27），
+        // 这里原先只发 EK99235_RELEASE，等于内核号从来没送到，procfs 受限机型必 exit 78。
+        // 过渡期两个都发：老脚本读 EK99235_RELEASE 也不会因此变空。
+        val releaseEnv = "CVE99235_RELEASE=" + shellWord(kernel) +
+            " EK99235_RELEASE=" + shellWord(kernel) + " "
         val slideEnv = if (manualSlide) releaseEnv + "EK99235_SLIDE=" + shellWord(slideHex) + " " else releaseEnv
         onPhase?.invoke(RunPhase.EXEC)
         val session = Shell.stream(slideEnv + "EK99235_MGR=" + shellWord(managerPkg) + " sh $SCRIPT", tracked = true)

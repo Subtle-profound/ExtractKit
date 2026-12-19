@@ -477,7 +477,7 @@ class ExtractEngine(
             else -> "calibrated for " + cal
         }
         log("· wacom payload: " + wp.name + " (" + src + "; single pass, stage runs as uid=0)")
-        return@withContext runEk99491tracefsChain(wp, env, mgrSafe, onStageUpdate, onPhase)
+        return@withContext runEk99491tracefsChain(wp, env, mgrSafe, onStageUpdate, onPhase, persists = mode.persists)
     }
 
     /**
@@ -881,6 +881,7 @@ class ExtractEngine(
         managerPkg: String?,
         onStageUpdate: (String) -> Unit,
         onPhase: ((RunPhase) -> Unit)? = null,
+        persists: Boolean = false,
     ): Outcome = withContext(Dispatchers.IO) {
         val binName = WACOM_BIN
         val binPath = WACOM_PATH
@@ -983,7 +984,12 @@ class ExtractEngine(
             cmd = chainCmd,
             markers = listOf("[+] ksu ready"),
             timeoutSec = 600,
-            persistOnSuccess = false,
+            // 9.692（审计 L-21）: 这里原写死 false，而 PayloadCatalog 给这条载荷标了 persists=true。
+            // 载荷打完 "[+] ksu ready" 后驻留持页、永不 EOF，false 下 keepAlive 永远为假 => 空等到
+            // timeoutSec=600 判 timedOut => late=false => 报 WACOM_FAILED，随后 streamEndAction
+            // (eof=false, keepAlive=false)=TERMINATE 把持页进程打死。改成读该 Mode 的 persists 字段
+            // 命中 marker 后只收 800 ms 尾部就脱离，LEAVE 而不是 TERMINATE。
+            persistOnSuccess = persists,
             // 只列 payload 二进制里真实存在的失败输出：所有 ksu 失败行是 "[-] ksu: ..."。
             failMarkers = listOf("PARKED", "[-] oracle miss", "[-] ksu: ", "real_cred did not take the forged cred", "already ran a fire run"),
             onStageUpdate = onStageUpdate,

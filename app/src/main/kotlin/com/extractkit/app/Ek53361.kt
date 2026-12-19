@@ -15,7 +15,7 @@ import kotlinx.coroutines.ensureActive
  * 用一次配对写把 CAP_SETUID/CAP_SYS_MODULE 落到 cap_permitted/cap_bset、
  * 再由 credchild 自己 setuid(0) 并把 `/proc/self/status` 打出来。
  * 9.459 (m11014)：拿到 uid0 + caps 之后，credchild 的 execprobe 会以 envp=0 执行
- * 我们下发的 post.sh（53361 主引擎从 env EK53361_POST 读路径再经 argv 传递；链脚本 ek53361_chain.sh:89 已导出），
+ * 我们下发的 post.sh（53361 主引擎从 env EK53361_POST 读路径再经 argv 传递；链脚本 ek53361_chain.sh:135 已导出），
  * 那段脚本以 root 身份把管理器自家的 ksud(.so) 落盘、late-load 装 kernelsu 模块，
  * 顺序与 9.453 验证过的 ksu_boot.c 一致（late-load -> /data/adb/ksud -> install -> /proc/modules）。
  */
@@ -145,7 +145,7 @@ internal object Ek53361 {
         // 所以把身份 / 目录属主 / 剩余空间 / 残留一起打进日志，清干净再推。
         onPhase?.invoke(RunPhase.PREPARE)
         val (mk, mkOut) = Shell.exec(
-            "echo id-probe; id; rm -rf $DIR 2>/dev/null; mkdir -p $DIR && chmod 777 $DIR; " +
+            "echo id-probe; id; mkdir -p $DIR && chmod 777 $DIR; " +
                 "ls -ldn $DIR 2>&1; df -h /data 2>/dev/null | tail -n 1",
         )
         log("· ek53361: 预检 " + mkOut.trim().replace("\n", " | "))
@@ -196,12 +196,19 @@ internal object Ek53361 {
                 log("! ek53361: symlib 里没有这颗 build 的全量 kallsyms（symlib/kallsyms/" + tok + ".ksg）。请在「标定」里导入本机 boot.img，标定成功后会自动生成本机符号表并优先使用")
             }
         }
+        // 9.693: 本轮不需要签名引擎时必须把它删掉 —— 目录不再整棵清空，残留的旧 SIG 会在
+        // post.sh 的 force 分支里被当成可用的签名原语。
+        if (pushes.none { it.first == "$DIR/EK-53361-SIG" }) Shell.exec("rm -f $DIR/EK-53361-SIG 2>/dev/null")
         // 9.673（用户第 2 条）：不再回读 sha256 复核 —— pushFile 已按服务端长度核过一遍并修执行位，
         // 推完立刻跑链；失败时把 rc 与输出原样交回失败口径。
-        for ((path, bytes, exec) in pushes) {
-            val (rc, out) = Shell.pushFile(path, bytes, exec)
-            if (rc != 0) return Outcome(false, "EK53361_PUSH_FAILED", "push $path failed: $out")
-        }
+        // 9.693（审计 L-11）：不再整目录删掉重推。设备上 size+sha256+执行位全等的文件直接跳过，
+        // 一次探活命令覆盖整批 —— 53361 的 1.13 MB（带签名 ko 2.7 MB）稳态下只剩 1 次 exec、0 字节。
+        // 符号表目录只保留名字带本 build token 的文件：post.sh 会把 ksyms/ek*.ksyms 与
+        // full*.ksyms 全部合并，混进另一颗内核的表会把 bindko 绑到错地址。
+        Shell.exec("mkdir -p $KSYMS_DIR && find $KSYMS_DIR -maxdepth 1 -type f ! -name '*" + tok + "*' -delete",)
+        val ens = Shell.ensureFiles(pushes)
+        if (ens.rc != 0) return Outcome(false, "EK53361_PUSH_FAILED", ens.why)
+        if (ens.pushed == 0) log("· ek53361: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")
         // 9.464: 管理器 ksud 先由 uid 2000 拷到 $DIR/libksud.so；exec_probe（那时仍持有
         // CAP_SETFCAP）会在 exec sh 之前给这份副本打 security.capability，ksud 再 exec
         // 时才不会掉 CAP_SYS_MODULE —— 否则它自己那条 capsule 装载路径也起不来。
@@ -212,7 +219,7 @@ internal object Ek53361 {
             else log("· ek53361: 预拷 ksud → $DIR/ksud（${cpOut.trim()} B，真名 ksud）")
         }
         // 9.674（m07384 第 2 条）：同 Ek99235，① 段给一行可见结果（ksuSo 另算 1 个）。
-        log("✓ 推送完毕：" + (pushes.size + if (ksuSo != null) 1 else 0) + " 个文件（" + DIR + "）")
+        log("✓ 就位：" + (pushes.size + if (ksuSo != null) 1 else 0) + " 个文件（" + DIR + "，本轮新推 " + ens.pushed + "）")
 
         // POSIX 前缀赋值：脚本与它 fork 的引擎都能读到 EK53361_MGR
         onPhase?.invoke(RunPhase.EXEC)
@@ -305,8 +312,30 @@ internal object Ek53361 {
         // 9.588: 成功与否只看 EK53361_RESULT 行首 OK（module_live 成功行 root=0，root 已不是成功条件），与 Ek99235 一致。
         val ok = layers.ok
         // 9.588: 管理器是否就绪统一由 RunModel 按 /proc/modules 判，这里不再自报注册态
+        // 9.692（审计 FINAL §5 / a53361-P0-1）：permissive 是整机状态。chain.sh 是 uid2000，写不了
+        // /sys/fs/selinux/enforce；它的 EXIT trap 会在「本轮 safegate 把整机置 0 之后早退」时打
+        // EK53361_ENFORCE_LEFT_PERMISSIVE=1（R1/R11/R2/R3/R7/R13/R10/R6/R4/R5 都会命中）。
+        // 这里兜一次 setenforce 1（只有设备上已有能用的 su 才会成功），结果如实写进失败原因，
+        // 不让「点一次失败、SELinux 永远 permissive」静默留在界面上。
+        var enfNote = ""
+        if (notes.contains("EK53361_ENFORCE_LEFT_PERMISSIVE=1")) {
+            val (_, enfOut) = Shell.exec(
+                "(/system/bin/timeout 15 su -c 'setenforce 1' || /system/bin/timeout 15 /data/adb/ksu/bin/su -c 'setenforce 1') " +
+                    ">/dev/null 2>&1; cat /sys/fs/selinux/enforce 2>/dev/null",
+            )
+            val now = enfOut.trim().takeWhile { it.isDigit() }
+            if (now == "1") {
+                enfNote = "SELinux 已兜回 enforcing（本轮 safegate 曾把它置 0）。"
+                log("✓ ek53361: " + enfNote)
+            } else {
+                enfNote = "SELinux 仍是 permissive，App 兜不回来（没有可用的 su）：重启一次可恢复，" +
+                    "或自己执行 su -c 'setenforce 1'。"
+                log("! ek53361: " + enfNote)
+            }
+        }
         val detail = buildString {
             appendLine("ek53361 verdict: $result")
+            if (enfNote.isNotEmpty()) appendLine(enfNote)
             append(LogFmt.tailLines(notes.toString()))
         }.trim()
         if (!ok) log("! ek53361: $result")

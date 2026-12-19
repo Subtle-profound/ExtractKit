@@ -107,8 +107,16 @@ class RunLogPipelineTest {
         assertTrue(src.contains("Shell.pushFile(dest, bytes, executable = false)"))
         assertTrue(src.contains("Shell.pushFile(dest, bytes, executable = true)"))
         // 三条自推路径（53361 / 99235 / 模块脚本）同样只走 pushFile。
-        assertTrue(main("Ek53361.kt").contains("Shell.pushFile(path, bytes, exec)"))
-        assertTrue(main("Ek99235.kt").contains("Shell.pushFile(path, bytes, exec)"))
+        // 9.693（审计 L-11）：三条自推路径改走 Shell.ensureFiles —— 设备侧 size+sha256+执行位
+        // 全等的文件直接跳过，只有不一致的才落到 pushFile（Shell.ensureFiles 内部唯一出口）。
+        assertTrue(main("Ek53361.kt").contains("Shell.ensureFiles(pushes)"))
+        assertTrue(main("Ek99235.kt").contains("Shell.ensureFiles(pushes)"))
+        assertTrue(main("Ek143204.kt").contains("Shell.ensureFiles(pushes)"))
+        assertTrue(main("Shell.kt").contains("val (rc, out) = pushFile(path, bytes, execBit)"))
+        // 目录不再整棵删空：否则每次都要重推 1 MB 级载荷。
+        assertFalse(main("Ek53361.kt").contains("rm -rf \$DIR"))
+        assertFalse(main("Ek99235.kt").contains("rm -rf \$DIR"))
+        assertFalse(main("Ek143204.kt").contains("rm -rf \$DIR"))
         assertTrue(main("ManagerAudit.kt").contains("Shell.pushFile(SCRIPT, bytes, executable = true)"))
         assertFalse(main("Ek53361.kt").contains("pushVerified"))
         assertFalse(main("Ek99235.kt").contains("pushVerified"))
@@ -126,8 +134,8 @@ class RunLogPipelineTest {
         assertTrue(src.contains("==== start: EK-53361"))
         assertTrue("9.688：98260 下架后末支链头是 99491", src.contains("==== start: EK-99491（tracefs → uid0 → ksu）"))
         // ① 段必须有一行可见结果，否则成功链的 ① 只剩链头。
-        assertTrue(main("Ek99235.kt").contains("log(\"✓ 推送完毕：\" + pushes.size"))
-        assertTrue(main("Ek53361.kt").contains("log(\"✓ 推送完毕：\" +"))
+        assertTrue(main("Ek99235.kt").contains("log(\"✓ 就位：\" + pushes.size"))
+        assertTrue(main("Ek53361.kt").contains("log(\"✓ 就位：\" +"))
     }
 
     @Test

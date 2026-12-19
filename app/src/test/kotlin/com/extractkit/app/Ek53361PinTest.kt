@@ -134,4 +134,70 @@ class Ek53361PinTest {
         assertTrue("payload_tampered 分支必须排在兜底之前", caseAt in 1 until r6At)
     }
 
+    /**
+     * 9.692（审计 FINAL §5 / a53361-P0-1）：safegate 把整机置 permissive 后，chain.sh 的早退点
+     * （R1/R11/R2/R3/R7/R13/R10/R6/R4/R5）没有任何 uid0 进程能写回 enforcing。chain.sh 是 uid2000，
+     * 在这里写 trap 去写 /sys/fs/selinux/enforce 是无效的假动作，所以正确做法是：
+     * 1) 本轮真的把 ENF 从非 0 关成 0 才置 ENF_TOUCHED，EXIT trap 覆盖全部出口；
+     * 2) 退出时若仍是 0，打一行可判定标记 EK53361_ENFORCE_LEFT_PERMISSIVE=1；
+     * 3) App 侧读到标记后兜一次 su -c setenforce 1，并把结果写进失败原因（兜不住就明说）。
+     */
+    @Test
+    fun permissiveLeftBehindIsReportedAndRecovered() {
+        val sh = asset("payload/ek53361/ek53361_chain.sh")
+        assertTrue("没有 note_enf 函数", sh.contains("note_enf() {"))
+        assertTrue("EXIT trap 没带上 note_enf", sh.contains("trap 'rm -rf \"\$LOCK\" 2>/dev/null; note_enf' EXIT"))
+        assertTrue("INT/TERM/HUP trap 没带上 note_enf", sh.contains("note_enf; exit 130' INT TERM HUP"))
+        assertTrue("没有可判定标记", sh.contains("EK53361_ENFORCE_LEFT_PERMISSIVE=1"))
+        assertTrue("没有记录进入时的 ENF", sh.contains("ENF0=\$ENF;"))
+        assertTrue("ENF_TOUCHED 的置位条件丢了", sh.contains("if [ \"\$ENF0\" != \"0\" ] && [ \"\$ENF\" = \"0\" ]; then ENF_TOUCHED=1; fi"))
+        // 函数与 trap 必须早于第一处 safegate（否则第一轮就漏）。
+        val fnAt = sh.indexOf("note_enf() {")
+        val trapAt = sh.indexOf("note_enf' EXIT")
+        val firstSafegate = sh.indexOf("--safegate 1")
+        assertTrue("找不到 safegate 调用点", firstSafegate > 0)
+        assertTrue("函数没排在 safegate 之前", fnAt in 1 until firstSafegate)
+        assertTrue("trap 没排在 safegate 之前", trapAt in 1 until firstSafegate)
+        // 标记只在「退出时仍是 0」时打：先判 1 即返回，不能反过来把正常退出也标成泄漏。
+        val guardAt = sh.indexOf("[ \"\$(cat /sys/fs/selinux/enforce 2>/dev/null)\" = \"1\" ] && return 0")
+        assertTrue("缺少「已恢复就沉默」的守卫", guardAt > 0)
+        assertTrue("守卫必须在打标记之前", guardAt < sh.indexOf("EK53361_ENFORCE_LEFT_PERMISSIVE=1"))
+        // App 侧兜底：读到标记才动，且必须如实报告兜不住的情形。
+        val kt = listOf(
+            "src/main/kotlin/com/extractkit/app/Ek53361.kt",
+            "app/src/main/kotlin/com/extractkit/app/Ek53361.kt",
+        ).map { File(it) }.firstOrNull { it.isFile }?.readText() ?: error("找不到 Ek53361.kt")
+        assertTrue("App 侧没读标记", kt.contains("notes.contains(\"EK53361_ENFORCE_LEFT_PERMISSIVE=1\")"))
+        assertTrue("App 侧没兜 setenforce", kt.contains("su -c 'setenforce 1'"))
+        assertTrue("兜不住时没有如实说明", kt.contains("App 兜不回来"))
+        assertTrue("兜回成功没有写一句", kt.contains("SELinux 已兜回 enforcing"))
+    }
+
+    /**
+     * 9.692（审计 a53361-P0-2 / P0-3）：
+     * 1) 跨轮假结论 —— 旧逻辑只判 post.log 里有没有 `EK53361_POST_START ts=` 这个前缀，
+     *    上一轮遗留的 post.log 也满足它，于是旧结论会被当本轮结论。现在必须 ts >= 本轮 TS0。
+     * 2) post.sh 里那条 chain2 --attempts 300 的兜底引擎调用原先没有上限，内核不退就永远挂着。
+     */
+    @Test
+    fun postLogIdentityIsBoundToThisRun() {
+        val sh = asset("payload/ek53361/ek53361_chain.sh")
+        assertTrue("没有 post_is_this_run 实现", sh.contains("post_is_this_run() {"))
+        assertTrue("没有取最后一条 POST_START 的 ts", sh.contains("grep -o 'EK53361_POST_START ts=[0-9][0-9]*'"))
+        assertTrue("没有与 TS0 比较", sh.contains("[ \"\$_ts\" -ge \"\$TS0\" ]"))
+        assertFalse("还在用「前缀存在即本轮」的旧判据", sh.contains("grep -q \"EK53361_POST_START ts=\" \"\$PL\""))
+        assertFalse("还在用「前缀存在即本轮」的旧判据（等待循环）", sh.contains("grep -q 'EK53361_POST_START ts=' \"\$D/post.log\""))
+        // 两处调用点都必须换成新判据。
+        assertTrue("等待循环没换", sh.contains("if [ -r \"\$D/post.log\" ] && post_is_this_run \"\$D/post.log\"; then"))
+        assertTrue("结论闸没换", sh.contains("if ! post_is_this_run \"\$PL\"; then"))
+        // 函数必须在第一个调用点之前定义（shell 在这里不会因未定义而失败，只会静默返回 127）。
+        val fnAt = sh.indexOf("post_is_this_run() {")
+        val useAt = sh.indexOf("post_is_this_run \"\$D/post.log\"")
+        assertTrue("函数没排在调用点之前", fnAt in 1 until useAt)
+        // 引擎兜底调用必须带超时。
+        val post = asset("payload/ek53361/ek53361_post.sh")
+        assertTrue("兜底 chain2 没有超时", post.contains("/system/bin/timeout 180 \"\$ENGINE\" --profile"))
+        assertFalse("兜底 chain2 仍是无上限的裸调用", post.contains("\n  \"\$ENGINE\" --profile \"\$D/EK-53361.profile\" chain2"))
+    }
+
 }

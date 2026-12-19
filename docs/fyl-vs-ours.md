@@ -29,7 +29,7 @@
 喷溅：`mcast`（组播 socket）放 fake cred；`IC_PAD_POOL=4200`（=135×31+15）个 unix socket 当 slab padding，
 `IC_PAD_KEEP=4185`；`IC_SKBF_MIN=8` 只丢 8 个排队 order-2 报文（注释说全丢 32320 个会把 slab 淹掉）。
 
-## 我们的链路（`payload/src/ek-core-uid0.c`）
+## 我们的链路（`payload/src/ek-core-uid0.c`，**9.688 已删除**）
 
 | 阶段 | 动作 |
 |---|---|

@@ -10,6 +10,21 @@ CHILD=/data/local/tmp/credchild
 # 9.731: 单实例锁 —— 两路同时打同一条 UAF 链会互踩 uaf_progress / credchild_* 这些全局固定名。
 #   2026-12-17 真机正是在「App 点一次 + 手工再跑一次」之后掉线的形态，先互斥再谈成功率。
 #   锁放 $D 之外（App 每轮 rm -rf $D 会把锁一起删掉），holder pid 已死（含重启残留）才就地接管。
+# ---- 9.692（审计 FINAL §5 / a53361-P0-1）：permissive 是整机状态，本脚本自己写不回去 ----
+#   safegate（下文 :164 起）由载荷在进程内把 /sys/fs/selinux/enforce 置 0；写回 1 需要 uid0，
+#   而本脚本是 uid2000 —— 在这里写 trap 去写那个节点是无效的假动作。真正的回滚在 post.sh（uid0）
+#   的幂等 restore_enforcing + EXIT/INT/TERM trap 里，所以「post 跑到」的路径没问题。
+#   问题只在 R1/R11/R2/R3/R7/R13/R10/R6/R4/R5 这些早退点：机器留在 permissive，界面只说「失败」。
+#   这里不再假装能修，只把事实钉成一行可判定标记（EXIT trap 覆盖全部出口），由 App 兜一次
+#   setenforce 1，兜不住就把「重启或 su -c setenforce 1」如实写在失败原因里。
+ENF_TOUCHED=""
+note_enf() {
+  [ -n "$ENF_TOUCHED" ] || return 0
+  [ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" = "1" ] && return 0
+  echo "EK53361_ENFORCE_LEFT_PERMISSIVE=1"
+  echo "[!] SELinux 仍是 permissive：本轮 safegate 把它置 0，退出前没有 uid0 进程在场写回。"
+  echo "[!] 修法：重启一次，或 su -c setenforce 1（本脚本 uid2000，写不了 /sys/fs/selinux/enforce）。"
+}
 LOCK=/data/local/tmp/ek53361-run.lock
 if ! mkdir "$LOCK" 2>/dev/null; then
   LPID=$(cat "$LOCK/pid" 2>/dev/null)
@@ -26,8 +41,8 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   fi
 fi
 echo $$ > "$LOCK/pid" 2>/dev/null
-trap 'rm -rf "$LOCK" 2>/dev/null' EXIT
-trap 'rm -rf "$LOCK" 2>/dev/null; exit 130' INT TERM HUP
+trap 'rm -rf "$LOCK" 2>/dev/null; note_enf' EXIT
+trap 'rm -rf "$LOCK" 2>/dev/null; note_enf; exit 130' INT TERM HUP
 chmod 755 "$E" 2>/dev/null
 echo "EK53361_START engine=$E kernel=$(uname -r)"
 if [ ! -f "$E" ]; then echo "EK53361_RESULT=R9 ok=0 why=engine_missing"; exit 9; fi
@@ -140,8 +155,20 @@ if [ -f "$D/post.sh" ]; then
   TS0=$(date +%s 2>/dev/null)
   echo "EK53361_POST=$EK53361_POST"
 fi
+# 9.692（审计 a53361-P0-2）：原来只判「post.log 里有 EK53361_POST_START ts=」这个前缀是否存在，
+#   不与本轮 TS0 比较。上一轮遗留的 post.log（uid0 写的 0600，某些机型上 App 的 rm 清不掉）
+#   带着同一行前缀 ⇒ 新一轮会把旧结论当本轮结论（R13 误报、甚至把旧 OK 当成功）。
+#   这里取最后一条 POST_START 的 ts，必须 >= 本轮 TS0 才算本轮的身份证；拿不到 TS0 时退回旧行为。
+post_is_this_run() {
+  _f=$1
+  [ -n "${TS0:-}" ] || return 0
+  _ts=$(grep -o 'EK53361_POST_START ts=[0-9][0-9]*' "$_f" 2>/dev/null | tail -n 1 | sed 's/.*ts=//')
+  case "$_ts" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$_ts" -ge "$TS0" ] 2>/dev/null || return 1
+  return 0
+}
 ENF=$(cat /sys/fs/selinux/enforce 2>/dev/null)
-echo "EK53361_ENF0=$ENF"
+ENF0=$ENF; echo "EK53361_ENF0=$ENF"
 # 9.488：删掉 9.467 那个「每 boot 只能跑一轮」的守卫。它从来没有生效过 ——
 # 当时只写了「文件存在就退出」的判断，全树没有任何地方创建那个标记文件。
 # 而且真机实测同一 boot 连跑四轮、第四轮全绿，说明「第二轮必挂」不成立。
@@ -198,6 +225,8 @@ if [ "$ENF" != "0" ]; then
   echo "EK53361_RESULT=R1 ok=0 why=still_enforcing"
   exit 1
 fi
+# 本轮确实把 enforcing 从非 0 关成 0 了；此后任何出口都由上面的 EXIT trap 检查一次。
+if [ "$ENF0" != "0" ] && [ "$ENF" = "0" ]; then ENF_TOUCHED=1; fi
 
 echo "EK53361_STAGE=credleak"
 # 9.495: 这里原有一行 date > "$MARK"（9.467 的「每 boot 一次」守卫）。9.488 删守卫后 $MARK 已空，
@@ -389,7 +418,7 @@ echo "EK53361_STAGE=ksud"
       # 9.73x：post.log 是 post.sh（uid0）写的，落 ksu.done 之前一直是 0600 —— 直接重定向
       #   会让 shell 打一串 "can't open …: Permission denied"（2026-12-17 23:59 真机日志里 24 行）。
       #   用 -r 先判可读，读不到就当本轮还没产出。
-      if [ -r "$D/post.log" ] && grep -q 'EK53361_POST_START ts=' "$D/post.log" 2>/dev/null; then
+      if [ -r "$D/post.log" ] && post_is_this_run "$D/post.log"; then
         grep -q 'EK53361_KSU_RESULT=' "$D/post.log" 2>/dev/null && break
         sz=$(wc -c < "$D/post.log" 2>/dev/null)
       else
@@ -449,7 +478,7 @@ echo "EK53361_STAGE=ksud"
       exit 1
     fi
     # 9.74：跨轮假 OK 的最后一道闸 —— 认不到本轮的身份行，就不许把任何 KSU_RESULT 当本轮结论。
-    if ! grep -q "EK53361_POST_START ts=" "$PL" 2>/dev/null; then
+    if ! post_is_this_run "$PL"; then
       echo "EK53361_POSTLOG_STALE=1 pl=$PL ts0=${TS0:-none}"
       echo "EK53361_RESULT=R13 ok=0 why=postlog_not_from_this_run"
       exit 1

@@ -33,7 +33,7 @@ object Payloads {
     val WACOM: Map<String, Payload> = mapOf(
         // 9.402：99491 载荷是数据驱动的（exp.c 只 strcmp(uname release)，uhid/cred/input 偏移
         // 全从 profile 读），上游原本就是针对 6.12.58 写的，6.6 才是适配出来的。所以 6.12 不需要
-        // 另编一份二进制：同一份 127,224 B 走这个别名条目，常量由 WacomBuiltin 里
+        // 另编一份二进制：同一份 131,776 B 走这个别名条目，常量由 WacomBuiltin 里
         // 6.12.58-…-gdf8d34cadbf7 那份 profile 提供。
         "6.12" to Payload(
             "ek99491tracefs-6.6",

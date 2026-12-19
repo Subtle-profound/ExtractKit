@@ -5608,9 +5608,9 @@ elif [ "$ALLOW_SHELL" = "1" ]; then
 fi
 if [ "$SETUP_OK" -eq 0 ]; then
   say "EK53361_SETUP_FALLBACK=permissive"
-  "$ENGINE" --profile "$D/EK-53361.profile" chain2 --attempts 300 --gate 0 --safegate 1 --target selinux 2>&1 | tail -20 | sed 's/^/[fallback] /' >> "$L" 2>/dev/null
-  ENF_FB=$(cat /sys/fs/selinux/enforce 2>/dev/null)
-  say "EK53361_FALLBACK_ENFORCE=$ENF_FB"
+  # 9.692（审计 a53361-P0-3）：这里的 chain2 --attempts 300 是全文件唯一没有上限的引擎调用 ——
+  #   内核侧一旦不退，post.sh 就永远停在这一行（uid0 进程挂着，App 只能报超时）。包一层 180 s。
+  /system/bin/timeout 180 "$ENGINE" --profile "$D/EK-53361.profile" chain2 --attempts 300 --gate 0 --safegate 1 --target selinux 2>&1 | tail -20 | sed 's/^/[fallback] /' >> "$L" 2>/dev/null
   if [ "$ENF_FB" = "0" ]; then
     if [ "$ALLOW_SHELL" = "1" ]; then
       for SU in /data/adb/ksu/bin/su /system/bin/su; do

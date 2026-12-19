@@ -202,7 +202,8 @@ class Ek53361ProfileSafetyTest {
         assertTrue(chain.contains("/data/local/tmp/ek53361_post.log"))
         assertTrue(chain.contains("/data/local/tmp/ek53361_post.pid.log"))
         // 轮询本身也要先认身份，否则 30 s stall 计数会被旧文件的白写掩盖。
-        assertTrue(chain.contains("grep -q 'EK53361_POST_START ts=' \"\$D/post.log\""))
+        // 9.692：判据从「前缀存在」收紧成 ts >= 本轮 TS0（旧 post.log 也带同样的前缀）。
+        assertTrue(chain.contains("if [ -r \"\$D/post.log\" ] && post_is_this_run \"\$D/post.log\"; then"))
     }
 
     @Test fun slideLookupDoesNotDependOnTrCharacterClasses() {
