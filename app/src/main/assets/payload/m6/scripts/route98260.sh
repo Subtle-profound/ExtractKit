@@ -191,8 +191,8 @@ if [ "$LMODE" = "lateload" ]; then
   frc=$?
   cat "$WORK/finalize.txt"
   cat "$WORK/finalize.txt" >>"$LOG" 2>/dev/null
-  grep -q "^EK_FINALIZE=OK" "$WORK/finalize.txt" || fail finalize_failed "rc=$frc" 6
-  mod_live kernelsu || fail no_kernelsu_module "after finalize" 6
+  # 成功判据只看 /proc/modules：finalize 字符串/退出码只作诊断。
+  if ! mod_live kernelsu; then fail no_kernelsu_module "after finalize" 6; fi
   ok finalize "lateload registered"
 else
   # ---- 5) dynamic KO load through rootd direct-exec ---------------------
@@ -210,8 +210,10 @@ else
       log "dynload_rc2=$dlrc $(grep -E 'DYNLOAD=' "$DL_OUT" | tail -1)"
     fi
   fi
-  grep -q 'DYNLOAD=ok' "$DL_OUT" 2>/dev/null || fail dynload_failed "rc=$dlrc" 6
-  mod_live kernelsu || fail no_kernelsu_module "" 6
+  if mod_live kernelsu; then log "dynload module already live; DYNLOAD 字符串只作诊断 rc=$dlrc"; else
+    grep -q 'DYNLOAD=ok' "$DL_OUT" 2>/dev/null || fail dynload_failed "rc=$dlrc" 6
+    fail no_kernelsu_module "" 6
+  fi
   log "modules: $(grep -E '^(kernelsu|ksuhook) ' /proc/modules | tr '\n' ';') enforce=$(getenforce 2>/dev/null)"
   ok dynload "kernelsu=$(mod_count kernelsu) ksuhook=$(mod_count ksuhook)"
 fi

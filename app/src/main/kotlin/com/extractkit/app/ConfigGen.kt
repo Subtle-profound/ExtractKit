@@ -466,57 +466,13 @@ object ConfigGen {
             offsets = Baseline.offsets,
             measured = Measured(),
         ),
-        // 5.15.194 的 alloc 目标超出当前 CFI 窗口，197 的任务分配超出 SPAN；保留 0 让载荷走已实现的降级，
-        // 不把未核实返址填成坐标。UDS 事件 id 尚未真机标定，Measured 其余字段沿用同类默认值。
-        Profile(
-            name = "5.15.194-android13-8-gd1cdcc28f0f7",
-            prefix = "5.15.194-android13-8-gd1cdcc28f0f7",
-            release = "5.15.194-android13-8-gd1cdcc28f0f7",
-            models = emptyList(),
-            symbols = mapOf(
-                "do_timer_create" to 0xFFFFFFC0086ee384uL.toLong(),
-                "selinux_state" to 0xFFFFFFC00b4915f8uL.toLong(),
-                "panic_on_warn" to 0xFFFFFFC00addae10uL.toLong(),
-                "root_user" to 0xFFFFFFC00ae042a0uL.toLong(),
-                "init_user_ns" to 0xFFFFFFC00b2d83e0uL.toLong(),
-                "init_ucounts" to 0xFFFFFFC00ae05ac0uL.toLong(),
-                "init_groups" to 0xFFFFFFC00ae05658uL.toLong(),
-            ),
-            offsets = Offsets(
-                itimerSize = 0x110, itimerNode = 0x78, itimerHead = 0x98, itimerElist = 0xA8, itimerFiring = 0xB8, itimerHandling = 0xC0,
-                taskCred = 0x750, taskComm = 0x760, credSize = 0xB0, credUid = 0x4,
-                credSecurity = 0x78, credUser = 0x80, credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
-            ),
-            measured = Measured(timerSiteOffset = 0x54, credSiteLow21 = 0, credReq = 0xB0, credAlloc = 0xC0, taskAllocLow21 = 0x1D9544, taskAllocBytes = 0x1200),
-        ),
-        Profile(
-            name = "5.15.197-g6cd3806ca286-dirty",
-            prefix = "5.15.197-g6cd3806ca286-dirty",
-            release = "5.15.197-g6cd3806ca286-dirty",
-            models = emptyList(),
-            symbols = mapOf(
-                "do_timer_create" to 0xFFFFFFC0082b4130uL.toLong(),
-                "selinux_state" to 0xFFFFFFC00b181e58uL.toLong(),
-                "panic_on_warn" to 0xFFFFFFC00ad9ae10uL.toLong(),
-                "root_user" to 0xFFFFFFC00adc2f80uL.toLong(),
-                "init_user_ns" to 0xFFFFFFC00afc1110uL.toLong(),
-                "init_ucounts" to 0xFFFFFFC00adc4800uL.toLong(),
-                "init_groups" to 0xFFFFFFC00adc4338uL.toLong(),
-            ),
-            offsets = Offsets(
-                itimerSize = 0x108, itimerNode = 0x78, itimerHead = 0x98, itimerElist = 0xA8, itimerFiring = 0xB8, itimerHandling = 0xC0,
-                taskCred = 0x798, taskComm = 0x7A8, credSize = 0xB0, credUid = 0x4,
-                credSecurity = 0x78, credUser = 0x80, credUserNs = 0x88, credUcounts = 0x90, credGroups = 0x98,
-            ),
-            measured = Measured(timerSiteOffset = 0x6C, credSiteLow21 = 0x1AFCE4, credReq = 0xB0, credAlloc = 0xC0, taskAllocLow21 = 0, taskAllocBytes = 0x1480),
-        ),
         // ---- 由工具链从固件 Image 反解生成（tools: ProfileGenTest）----
 
         // ---- 9.491：用户 m14704 的镜像样本里，表里原本没有的两条（静态反解，未真机）----
         // 由 BatchProfileGenTest 从 kallsyms + BTF + call site bl 自动生成；provenance 记出处。
         // 这批 10 个样本里其余 8 条（含 vivo 6.12.58-gdf8d34cadbf7、6.6.118-ga812a1946391、
         // MTN-AN80 6.1.157-g19a495a97bff、6.1.128-g52c266270871…）表里早已收录，未重复添加。
-        // 未收录：5.15.194（cred 站点解不出，credSiteLow21=0）、6.6.118-g0908354dac1b
+        // 未收录：5.15.194/197（ksyms 不完整，已从内置表移除）、6.6.118-g0908354dac1b
         // （timer=0xA8 / cred=0xE4064 与同 KMI 兄弟差一个量级，疑似认错 bl，等复核）。
         Profile(
             name = "6.12.69-android16-6 (boot_a)",

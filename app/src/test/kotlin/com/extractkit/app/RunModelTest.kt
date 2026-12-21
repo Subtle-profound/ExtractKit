@@ -186,8 +186,8 @@ class RunModelTest {
         assertFalse(src.contains("settleOnModule(managerPkg = null)"))
         // 9.693（用户 m13945）：模块列表读得到就以它为准；只有读不到（UNKNOWN）时才允许链自己的
         // ksu ready 顶上 —— 真机上 Shizuku 中途掉线，99491 明明 late_load=true 却被判失败。
-        assertTrue(src.contains("val success = if (m6) chain!!.ok && (loaded || state == ModuleObservation.UNKNOWN)"))
-        assertTrue(src.contains("else loaded || (state == ModuleObservation.UNKNOWN && chainReady)"))
+        assertTrue(src.contains("val success = loaded || chainReady"))
+        assertFalse(src.contains("state == ModuleObservation.UNKNOWN && chainReady"))
         assertTrue(src.contains("rooted = success"))
         assertTrue(src.contains("val state = moduleObservation(waitMs)"))
         assertFalse(src.contains("rooted = outcome.ok"))

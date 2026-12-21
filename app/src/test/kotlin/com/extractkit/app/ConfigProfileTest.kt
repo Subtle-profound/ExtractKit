@@ -74,7 +74,7 @@ class ConfigProfileTest {
     fun allBuiltinProfilesProduceValidCfg() {
         // 9.507：HONOR（5.10/5.15）退役后矩阵收缩到四支，档位从 139 降到 82。
         // 这个数是「存量档位」的哨兵，增删档位时同步改这里，不要靠它证明覆盖率。
-        assertEquals("应内置 87 个内核 profile（含 multi515 的 5.15 两档与 g142 的完整档）", 87, ConfigGen.PROFILES.size)
+        assertEquals("5.15 两台缺完整 ksyms，已从内置表移除（用户 m17381）", 85, ConfigGen.PROFILES.size)
         for (p in ConfigGen.PROFILES) {
             val blob = ConfigGen.emitCfgBlob(p.symbols, p.offsets, p.measured)
             assertTrue("${p.name} 的 cfg 至少 336 B", blob.size >= 336)

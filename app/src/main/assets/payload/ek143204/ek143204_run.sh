@@ -123,26 +123,17 @@ done
 _stream
 _flush
 
-if [ -f "$D/post.out" ]; then
-  tail -n 40 "$D/post.out" 2>/dev/null | sed "s/^/[post] /"
-fi
 
 kill -9 "$UP" 2>/dev/null
 LIVE=0
-grep -q "^POST_DONE=1 live=1 " "$D/post.result" 2>/dev/null && module_live && LIVE=1
+# 只看模块是否真的在 /proc/modules（POST_DONE live=1 由 post.sh 按同一口径写）。
+module_live && grep -q "^POST_DONE=1 live=1 " "$D/post.result" 2>/dev/null && LIVE=1
 
-# 失败输出同样含 appid（"appid lines seen=0" / "manager appid NOT re-registered"），
-# 于是注册失败也被记成 crowned。只认三条成功标记：
-#   [ksu] manager registered: <pkg>            （REGISTER_ONLY 支）
-#   [ksu] manager registered by re-load: <pkg>  （卸载重载支）
-#   [ksu] late-load ladder ok=1 winner=[... --package-name ...]  （阶梯用了我们的包名）
-# 阶梯赢了但没带 --package-name 时模块在、管理器却是载荷默认值：记 loaded_unpinned。
+# 管理器注册证据只做诊断：成功只看模块在 /proc/modules。
 MGR_STATE=unverified
 if [ -f "$D/post.out" ]; then
   if grep -qE '\[ksu\] (manager registered(: | by re-load: )|late-load ladder ok=1 winner=\[[^]]*--package-name)' "$D/post.out" 2>/dev/null; then
     MGR_STATE=crowned
-  elif grep -q "EK_FINALIZE=FAIL" "$D/post.out" 2>/dev/null; then
-    MGR_STATE=unverified
   fi
 fi
 

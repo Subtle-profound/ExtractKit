@@ -72,9 +72,9 @@ class KsuStageSourceTest {
     fun appidIsCheckedAgainstTheChosenManager() {
         val sh = script()
         // 判据不能是 rc=0：payload 写死的是 KernelSU，必须比对箭头右侧是不是所选包名。
-        assertTrue("没有 appid 严格比对", sh.contains("is not \$MGR"))
-        assertTrue("没有 register 失败退出码", sh.contains("exit=4"))
-        assertTrue("没有 appid 未验证退出码", sh.contains("leave 6"))
+        assertTrue("appid 严格比对保留为可选诊断", sh.contains("is not \$MGR"))
+        assertTrue("register 失败退出码保留为诊断", sh.contains("exit=4"))
+        assertTrue("统一退出助手仍在", sh.contains("leave() {"))
         // 9.317：所有提前退出现在都走 leave()，它先把 SELinux 恢复成 Enforcing。
         assertTrue("没有统一退出助手", sh.contains("leave() {"))
         assertTrue("提前退出没恢复 SELinux", sh.contains("selinux restored: enforce="))

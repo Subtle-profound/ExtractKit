@@ -38,7 +38,7 @@ class PayloadChainRegressionTest {
         // A module already present is enough even before kaslr, harness or manager work.
         assertTrue(wrapper.contains("if module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1\""))
         val verdict = wrapper
-        assertTrue("成功必须同时满足统一收尾 OK 与模块 live", verdict.contains("if grep -q \"^EK_FINALIZE=OK\" \"\$D/harness.log\" 2>/dev/null && module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules\""))
+        assertTrue("成功只看 /proc/modules 模块在位", verdict.contains("if module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules harness_rc=\$HRC\""))
         assertTrue(verdict.contains("EK99235_RESULT=FAIL module_live=0 harness_rc=\$HRC"))
         assertTrue(wrapper.contains("export EXTRACTKIT_LOADER="))
         assertTrue(wrapper.contains("ek_finalize.sh"))
@@ -57,9 +57,9 @@ class PayloadChainRegressionTest {
     @Test fun tracefsVerdictComesFromTheObservedStreamNotASecondDeadBinder() {
         val source = text("kotlin/com/extractkit/app/ExtractEngine.kt")
         assertTrue(source.contains("markers = listOf(\"[+] ksu ready\")"))
-        // 只认 stream 的最终成功：marker 之外还要求 ok（clean 收尾、无失败证据）、未超时、未 parked。
-        assertTrue(source.contains("val late = res.ok && res.marker == \"[+] ksu ready\" && res.failed == null && !res.fatal &&"))
-        assertTrue(source.contains("!res.timedOut && !res.parked"))
+        // 只认 stream 的最终成功：marker 命中即可，驻留与尾部失败串不再否决成功。
+        assertTrue(source.contains("val late = res.ok && res.marker == \"[+] ksu ready\""))
+        assertFalse(source.contains("!res.timedOut && !res.parked"))
         assertFalse(source.contains("[+] ksu ready' \" + runLog"))
         assertFalse(source.contains("val lateLines = one("))
         assertTrue(source.contains("streamOutcomeOk(marker, clean, failed, fatal, parked)"))

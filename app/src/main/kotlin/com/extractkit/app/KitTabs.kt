@@ -227,19 +227,19 @@ internal fun TabCalibration(
     model: CalibrationModel,
 ) {
      Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) {
-         SectionHead("标定", "导入本机 boot.img，当场算出四条链各自要的参数：53361 / 99235 / 99491 / 143204。原理：从 boot.img 提取 BTF 与 kallsyms，算出结构偏移、符号地址与 slide 锚点，逐条判这条链在这台内核上到底能不能跑。")
+         SectionHead("标定", "从 boot.img 到 slide 锚点")
         FullBtn(R.drawable.ic_download, "导入 boot.img", pickBoot, backdrop)
         Spacer(Modifier.height(10.dp))
         FullBtn(R.drawable.ic_download, "导入 profile", pickProfile, backdrop)
         Spacer(Modifier.height(12.dp))
-        // 四条链的可用性（9.688 用户 m11905）：98260 下架后标定页要能直接回答「这台哪条链有参数」，
-        // 而不是只留一份旧 device.cfg 的结论。未解析时也显示四行，用户知道会算哪四条。
+        // 六条链的可用性：标定页直接回答「这台哪条链有参数」。
+        // 未解析时也显示六行（含 M6 的 98260 / 99490），用户知道会算哪六条。
         RoundedBox(backdrop) {
             CardCap("链路可用性")
             Box(Modifier.fillMaxWidth().height(1.dp).background(TabPal.divider))
             Spacer(Modifier.height(10.dp))
             if (model.chainRows.isEmpty()) {
-                listOf("53361 AF_UNIX GC", "99235 tracefs", "99491 Wacom", "143204 OOO-queue").forEach { name ->
+                listOf("53361 AF_UNIX GC", "99235 tracefs", "99491 Wacom", "143204 OOO-queue", "98260 POSIX-timer", "99490 Wacom-write").forEach { name ->
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,

@@ -42,12 +42,16 @@ internal object M6Runner {
         else -> ManagerSpec("kernelsu", listOf("lib/arm64-v8a/libksud.so"))
     }
 
-    /** 随包 M6 三条 route 只认这三个 release；98260 在 geea2a15bc40e 上已修复。 */
-    internal fun profileFor(kind: ChainKind, kernel: String): String? {
+    /**
+     * 随包 route 只带三套 release 的资产；98260 在 geea2a15bc40e 上已修复。
+     * ctx 非空时放宽白名单：只要本机 boot.img 标定过该 release，就用随包通用模板名承载生成版 profile
+     * （生成版的符号地址来自本机 kallsyms，复合站点继承同 KMI 模板），不要求命中三组硬编码。
+     */
+    internal fun profileFor(kind: ChainKind, kernel: String, ctx: Context? = null): String? {
         val g84 = "6.1.157-android14-11-g84ffa64b710b"
         val g7db = "6.1.157-android14-11-g7db56fb8f741"
         val geea = "6.1.157-android14-11-geea2a15bc40e"
-        return when (kind) {
+        val bundled = when (kind) {
             ChainKind.EK98260 -> when (kernel) {
                 g84 -> "98260.json"
                 g7db -> "98260-g7db56fb8f741.json"
@@ -61,6 +65,10 @@ internal object M6Runner {
             }
             else -> null
         }
+        if (bundled != null) return bundled
+        if (ctx != null && M6ProfileStore.bytesFor(ctx, kind, kernel) != null)
+            return if (kind == ChainKind.EK99490) "99490.profile" else "98260.json"
+        return null
     }
 
     private fun asset(ctx: Context, name: String): ByteArray? =
@@ -84,8 +92,8 @@ internal object M6Runner {
     ): Outcome {
         val label = if (kind == ChainKind.EK98260) "EK-98260" else "EK-99490"
         if (managerPkg.isBlank()) return Outcome(false, "EK_M6_NO_MANAGER", "没有根管理器包名")
-        val profName = profileFor(kind, kernel)
-            ?: return Outcome(false, "EK_M6_NO_KERNEL", "$label：内核 $kernel 不在随包 M6 表内（仅 6.1.157 g84ffa/g7db" + (if (kind == ChainKind.EK99490) "/geea" else "") + "）")
+        val profName = profileFor(kind, kernel, ctx)
+            ?: return Outcome(false, "EK_M6_NO_KERNEL", "$label：内核 $kernel 既不在随包 M6 表，也没有本机 boot.img 标定档（随包仅 6.1.157 g84ffa/g7db" + (if (kind == ChainKind.EK99490) "/geea" else "") + "）")
         val mode = if (loaderMode == "lateload") "lateload" else "kopatch"
         if (kind == ChainKind.EK99490 && mode == "lateload")
             return Outcome(false, "EK_M6_LATELOAD_COUPLED", "EK-99490 的 credload 内建 finit_module 装载主 KO，无法分离为 ksud late-load；未开火、未写 armed")
@@ -100,13 +108,28 @@ internal object M6Runner {
             val b = asset(ctx, "$ASSET/scripts/$n") ?: return Outcome(false, "EK_M6_NO_ASSET", "apk 缺少 payload/m6/scripts/$n")
             pushes.add(Triple("$BUNDLE/scripts/$n", b, n.endsWith(".sh")))
         }
+        // 本机标定过的内核优先用生成版 profile 覆盖同名的随包模板（只换字节，路径/env 不变）。
+        val generatedProfile = M6ProfileStore.bytesFor(ctx, kind, kernel)
         for (n in PROFILES) {
-            val b = asset(ctx, "$ASSET/profiles/$n") ?: return Outcome(false, "EK_M6_NO_ASSET", "apk 缺少 payload/m6/profiles/$n")
+            var b = asset(ctx, "$ASSET/profiles/$n") ?: return Outcome(false, "EK_M6_NO_ASSET", "apk 缺少 payload/m6/profiles/$n")
+            if (n == profName && generatedProfile != null) {
+                b = generatedProfile
+                log("· $label: 用本机 boot.img 标定的 $n 覆盖随包模板")
+            }
             pushes.add(Triple("$BUNDLE/profiles/$n", b, false))
         }
         for (n in SYMS) {
             val b = asset(ctx, "$ASSET/syms/$n") ?: return Outcome(false, "EK_M6_NO_ASSET", "apk 缺少 payload/m6/syms/$n")
             pushes.add(Triple("$BUNDLE/syms/$n", b, false))
+        }
+        // 任意 release：随包只有三份符号表，其余内核用本机 boot.img 标定落下的全符号表，
+        // 写到 route99490.sh 约定的 $BUNDLE/syms/$kernel.txt（kopatch 的 read_syms 认 NAME 0xADDR）。
+        if (SYMS.none { it == "$kernel.txt" }) {
+            val local = EkSymsStore.textFor(ctx, kernel)
+            if (local != null)
+                pushes.add(Triple("$BUNDLE/syms/$kernel.txt", local, false))
+            else if (kind == ChainKind.EK99490)
+                log("· $label: 警告 —— 本机没有 $kernel 的全符号表，99490 kopatch 可能因缺符号失败；请先做一次 boot.img 标定")
         }
         val (mk, mkOut) = Shell.exec(
             "mkdir -p $BUNDLE/bin $BUNDLE/scripts $BUNDLE/profiles $BUNDLE/syms $MGR $WORK 2>/dev/null; " +

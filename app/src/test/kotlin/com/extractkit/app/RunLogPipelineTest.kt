@@ -193,7 +193,7 @@ class RunLogPipelineTest {
         // 不许再把「缺证据」写成「没注册」（真机 99491 就栽在这条）。
         val run = main("RunModel.kt")
         assertTrue(run.contains("val chainReady = sawKsuReady(chain)"))
-        assertTrue(run.contains("loaded || (state == ModuleObservation.UNKNOWN && chainReady)"))
+        assertTrue(run.contains("val success = loaded || chainReady"))
         assertTrue(run.contains("internal const val KSU_READY_MARKER = \"[+] ksu ready\""))
     }
 

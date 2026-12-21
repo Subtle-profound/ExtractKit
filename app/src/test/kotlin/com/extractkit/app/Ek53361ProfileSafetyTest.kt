@@ -16,7 +16,7 @@ class Ek53361ProfileSafetyTest {
         "g3cb4124251e1" to "0x24",
         "gdb3dc12cc397" to "0x4",
     )
-    private val blocked515 = listOf("gd1cdcc28f0f7", "g6cd3806ca286")
+    private val removed515 = listOf("gd1cdcc28f0f7", "g6cd3806ca286")
 
     private fun asset(rel: String): File =
         listOf("src/main/assets/$rel", "app/src/main/assets/$rel", "extract-kit/app/src/main/assets/$rel")
@@ -94,25 +94,12 @@ class Ek53361ProfileSafetyTest {
         assertTrue(le32(fixed, permitted) and (1L shl 6) != 0L)
     }
 
-    @Test fun unverified515ProfilesKeepHistoricalDraftValuesAndAreBlocked() {
-        for (token in blocked515) {
-            val p = profile(token)
-            assertEquals("0", p["chain2_enabled"])
-            assertEquals("0", p["cred_write_targets_verified"])
-            assertEquals("0", p["uhid_waitq_layout_verified"])
-            // 保留旧草稿值，明确不作为已证实目标；不要用 6.1 BTF 盲填 5.15。
-            assertEquals("0x4", p["cred_uid_off"])
-            assertEquals("0x1c", p["cred_fsuid_off"])
-            assertEquals("0x38", p["cred_caps_off"])
-            assertEquals("0x1170", p["uhid_waitq_off"])
-        }
-    }
-
     @Test fun onlyUnverified515ProfilesAreBlockedAndBothLaunchersHonorMarker() {
         val files = assetDir("payload/ek53361/profiles").listFiles { f -> f.name.endsWith(".profile") }!!
-        assertEquals(30, files.size)
+        assertEquals(28, files.size)
         val blocked = files.filter { it.readText().lineSequence().any { l -> l.trim() == "chain2_enabled=0" } }
-        assertEquals(blocked515.map { "ek53361-$it.profile" }.toSet(), blocked.map { it.name }.toSet())
+        assertEquals(emptySet<String>(), blocked.map { it.name }.toSet())
+        for (token in removed515) assertFalse(files.any { it.name == "ek53361-$token.profile" })
         val chain = asset("payload/ek53361/ek53361_chain.sh").readText()
         val post = asset("payload/ek53361/ek53361_post.sh").readText()
         val guard = "^chain2_enabled[[:space:]]*=[[:space:]]*0[[:space:]]*$"

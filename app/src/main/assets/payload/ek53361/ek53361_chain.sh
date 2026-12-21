@@ -534,10 +534,9 @@ echo "EK53361_STAGE=ksud"
     case "$KON" in
       *[!A-Za-z0-9_]*) echo "EK53361_KON_REJECT=$KON (not [A-Za-z0-9_]; falling back to kernelsu)"; KON=kernelsu ;;
     esac
-    MOD=$(awk '{print $1}' /proc/modules 2>/dev/null | grep -Fxc -- "$KON")
-    [ -n "$MOD" ] || MOD=0
-    SYS=$(ls -d "/sys/module/$KON" /sys/module/ksu 2>/dev/null | wc -l)
-    [ "${SYS:-0}" -gt "${MOD:-0}" ] 2>/dev/null && MOD=$SYS
+# 成功判据：模块名宽匹配（真实 ko 可能是 ksu/kernelsu/ksud 或 profile 给的名字），不再精确等于 KON。
+MOD=$(grep -Ec '^(kernelsu|ksu|ksud|kernelsu_lkm|'"$KON"'[^ ]*) ' /proc/modules 2>/dev/null)
+[ -n "$MOD" ] || MOD=0
     echo "EK53361_MODULE_COUNT=$MOD"
     if [ "${MOD:-0}" -gt 0 ] 2>/dev/null; then
       echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=0 $MGRX what=module_live"

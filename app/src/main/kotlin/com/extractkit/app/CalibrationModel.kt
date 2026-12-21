@@ -80,7 +80,12 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
      */
     var ek143204Label by mutableStateOf("未标定"); private set
     var ek143204Ok by mutableStateOf(false); private set
-    /** 四条可用链的逐条结论：链路名 → 「✓ …」或「✗/未完成 …」。标定页列表直接读它。 */
+    /** M6 两条链的本机 profile 状态（98260 硬编码 links 判 ✗；99490 从 boot.img 现场生成 17 键）。 */
+    var m698260Label by mutableStateOf("未标定"); private set
+    var m698260Ok by mutableStateOf(false); private set
+    var m699490Label by mutableStateOf("未标定"); private set
+    var m699490Ok by mutableStateOf(false); private set
+    /** 六条可用链的逐条结论：链路名 → 「✓ …」或「✗/未完成 …」。标定页列表直接读它。 */
     val chainRows = mutableStateListOf<Pair<String, String>>()
     var busy by mutableStateOf(false); private set
     var ready by mutableStateOf(false); private set
@@ -138,6 +143,10 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         wacomLabel = "未标定"
         ek143204Ok = false
         ek143204Label = "未标定"
+        m698260Ok = false
+        m698260Label = "未标定"
+        m699490Ok = false
+        m699490Label = "未标定"
         chainRows.clear()
         showAdvanced = false
         verdict = null
@@ -147,11 +156,13 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         btfLabel = "未解析"
 
         viewModelScope.launch {
-            // 四条链各自的结论，最后一次落到 chainRows（9.688）。98260 已下架，不再是「门槛」。
+            // 六条链各自的结论，最后一次落到 chainRows。98260 不再是「门槛」。
             var c53361: String? = null
             var c99235: String? = null
             var c99491: String? = null
             var c143204: String? = null
+            var c98260: String? = null
+            var c99490m6: String? = null
             var legacyCallOk = true
             try {
                 log("opening file...")
@@ -345,6 +356,11 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 build143204Profile()
                 if (ek143204Ok) c143204 = "✓ " + ek143204Label else c143204 = ek143204Label
 
+                // ---- M6 两链：98260 硬编码 links 判 ✗；99490 从本机 boot.img 生成 17 键 profile
+                buildM6Profiles(kern, found?.relativeBase ?: 0L)
+                c98260 = if (m698260Ok) "✓ " + m698260Label else m698260Label
+                c99490m6 = if (m699490Ok) "✓ " + m699490Label else m699490Label
+
                 // 解析完就把旧 device.cfg（98260 时代的格式）组装好，等用户点「保存 profile」
                 if (offsets != null && syms.isNotEmpty()) {
                     val p = buildProfile()
@@ -365,16 +381,18 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 chainRows.add("99235 tracefs" to (c99235 ?: "未完成（缺 BTF）"))
                 chainRows.add("99491 Wacom" to c99491)
                 chainRows.add("143204 OOO-queue" to c143204)
-                val chainOk = listOf(c53361, c99235, c99491, c143204).count { it?.startsWith("✓") == true }
+                chainRows.add("98260 POSIX-timer" to c98260)
+                chainRows.add("99490 Wacom-write" to c99490m6)
+                val chainOk = listOf(c53361, c99235, c99491, c143204, c98260, c99490m6).count { it?.startsWith("✓") == true }
                 if (chainOk > 0) {
                     ready = true
                     canSave = true
                     if (!verdictOk) {
                         verdictOk = true
-                        verdict = "✓ 本机有 " + chainOk + "/4 条链拿到了可用参数（旧 device.cfg 已随 98260 下架，不再是门槛）"
+                        verdict = "✓ 本机有 " + chainOk + "/6 条链拿到了可用参数（旧 device.cfg 已随 98260 下架，不再是门槛）"
                     }
                 } else if (verdict == null) {
-                    fail("标定失败：四条链都没拿到可用参数（缺 BTF、缺符号表，或 KMI 不适配）")
+                    fail("标定失败：六条链都没拿到可用参数（缺 BTF、缺符号表，或 KMI 不适配）")
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
@@ -447,6 +465,47 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         log("  uar 只在 uname().release == " + release + " 时加载它（上游 strcmp 整串，不做近似匹配）")
     }
 
+    /**
+     * M6 两链标定：98260 随包硬编码绝对地址、非符号自适应，单份 boot.img 无法重建，判 ✗；
+     * 99490 复用 [M6Calib]（与 analysis/symtool.py 同契约）从本机符号 + 镜像 BL 返址 + 同 KMI 模板生成 17 键。
+     */
+    private fun buildM6Profiles(image: ByteArray, relativeBase: Long) {
+        val ctx = getApplication<Application>()
+        m698260Label = M6Calib.supported98260(release)
+        log("· " + m698260Label)
+        // 按 family 取模板：只要 6.1.157-android14-11-* 家族，就用随包通用 g84 模板（99490.profile）
+        // 作为复合站点来源；release/符号键/BL 返址全部用本机现算，只有 hid_sites/wacom_sites/
+        // data_sites/skb_site/wacom_hid_str/selinux_avc 这六个非 ELF 符号键继承模板。
+        if (!release.startsWith(M6_KMI)) {
+            m699490Label = "✗ 99490 仅适配 6.1.157-android14-11 家族"
+            log("✗ 99490(M6): $release 不在 6.1.157-android14-11 家族，99490 仅适配 6.1.157-android14-11 家族")
+            return
+        }
+        val templateName = "99490.profile"
+        val template = runCatching {
+            ctx.assets.open(M6_ASSET + "/profiles/" + templateName).use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()
+        if (template == null) {
+            m699490Label = "缺随包模板"
+            log("✗ 99490(M6) skipped: apk 缺 $templateName（复合站点必须继承同 KMI 模板）")
+            return
+        }
+        val (text, why) = M6Calib.generate99490(release, image, syms, relativeBase, template)
+        if (text == null) {
+            m699490Label = why
+            log("! 99490(M6): " + why)
+            return
+        }
+        val saved = M6ProfileStore.save(ctx, ChainKind.EK99490, release, text)
+        if (saved == null) {
+            m699490Label = "已算完（存不下）"
+            log("! 99490(M6) profile built but could not be saved")
+            return
+        }
+        m699490Ok = true
+        m699490Label = "已解析（17 键 / " + saved.length() + " B）"
+        log("✓ 99490(M6) profile: " + why + "，" + saved.length() + " B, saved")
+    }
     private fun buildWacomProfile(image: ByteArray, relativeBase: Long) {
         val parsed = btf
         if (parsed == null || syms.isEmpty() || relativeBase == 0L) {
@@ -757,5 +816,9 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         const val MAX_LINES = 600
         /** 99491 payload 的键序模板，必须与 assets 里那份一致。 */
         const val WACOM_TEMPLATE = "payload/ek99491tracefs/ek99491tracefs-profile-6.6.json"
+        /** M6 随包资产根，99490 复合站点模板从这里取。 */
+        const val M6_ASSET = "payload/m6"
+        /** M6 随包资产覆盖的 KMI family；同 family 的其它 build 复用 99490.profile 的复合站点。 */
+        const val M6_KMI = "6.1.157-android14-11-"
     }
 }

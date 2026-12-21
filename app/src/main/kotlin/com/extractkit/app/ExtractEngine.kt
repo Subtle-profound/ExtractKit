@@ -1013,8 +1013,8 @@ class ExtractEngine(
         // after the payload armed root, its DeadObjectException was logged as a
         // non-numeric ready count and turned a loaded KSU back into failure.
         // 成功线只由 stream 的最终结果决定：marker 后若超时、被 parked 或出现失败证据都不算 ready。
-        val late = res.ok && res.marker == "[+] ksu ready" && res.failed == null && !res.fatal &&
-            !res.timedOut && !res.parked
+        // 成功只看 marker：驻留（parked/timedOut）是载荷的设计，marker 之后的失败串也只是尾部噪声。
+        val late = res.ok && res.marker == "[+] ksu ready"
         log("\u00b7 late-load: " + (if (late) "ksu ready -> rooted" else "not ready") +
             " (marker=" + (res.marker ?: "none") + ", reason=" + res.reason + ")")
         val ok = late

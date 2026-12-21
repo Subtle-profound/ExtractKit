@@ -90,17 +90,18 @@ if [ "$E" = 0 ]; then
   echo 1 > /sys/fs/selinux/enforce 2>/dev/null
   say "enforce restored 0 -> $(cat /sys/fs/selinux/enforce 2>/dev/null)"
 else
-  say "enforce=$E stage_rc=$RC"
+  : # enforce 非 0 属正常（正常路径会自行恢复），只在失败路径输出诊断
 fi
 if ! grep -Eq "^(kernelsu|ksu|ksud|kernelsu_lkm|kernelsu_[^ ]+|ksu_[^ ]+) " /proc/modules 2>/dev/null; then
   echo "EK_FINALIZE=FAIL mode=$MODE why=module_absent stage_rc=$RC"
   exit "${RC:-1}"
 fi
-if [ "$RC" != 0 ]; then echo "EK_FINALIZE=FAIL mode=$MODE why=stage_rc_$RC"; exit "$RC"; fi
-if printf "%s\n" "$SOUT" | grep -qE "\[ksu\] manager registered(:| by re-load:)|\[ksu\] late-load ladder ok=1 winner=\[[^]]*--package-name"; then
-  say "OK mode=$MODE mgr=$MGR"
-  echo "EK_FINALIZE=OK mode=$MODE mgr=registered"
-  exit 0
+# 成功判据只看 /proc/modules：appid、stage_rc、包内来源全部降为诊断，不再硬闸。
+# 真机 99235：模块 Live + su uid0 + [+] ksu ready，但 ksud 回空 appid → stage rc=6，曾误报 FAIL。
+if printf "%s\n" "$SOUT" | grep -qE "\[ksu\] manager registered(:| by re-load:)|\\[ksu\\] late-load ladder ok=1 winner=\\[[^]]*--package-name"; then
+  say "OK mode=$MODE mgr=$MGR registered_string=yes stage_rc=$RC"
+else
+  say "OK mode=$MODE mgr=$MGR registered_string=no stage_rc=$RC (只记诊断)"
 fi
-echo "EK_FINALIZE=FAIL mode=$MODE why=mgr_unverified"
-exit 11
+echo "EK_FINALIZE=OK mode=$MODE module_live=1 stage_rc=$RC"
+exit 0

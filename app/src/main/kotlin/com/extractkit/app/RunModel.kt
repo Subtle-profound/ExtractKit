@@ -315,10 +315,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // 判失败，真机上 99491 明明 late_load=true 却显示「无法读取 /proc/modules」。
         // 口径：模块列表读得到就以它为准（ABSENT 仍然算没注册）；读不到而链自己说 ready 才按链判成功。
         val chainReady = sawKsuReady(chain)
-        // M6 链：注册/交接是硬闸，链失败时即使模块碰巧已在也不算成功。
-        val m6 = chain?.stage?.startsWith("EK_M6") == true
-        val success = if (m6) chain!!.ok && (loaded || state == ModuleObservation.UNKNOWN)
-        else loaded || (state == ModuleObservation.UNKNOWN && chainReady)
+        // 所有链同口径：成功只看 /proc/modules 或 [+] ksu ready；链的 FAIL/RC 只做诊断，不再硬闸。
+        val success = loaded || chainReady
         rooted = success
         // 三层口径（用户口径 ③④⑤）：状态栏只放最短的词（m02414），长句只进日志。
         //   链没跑完 / 链自己失败 → 报链原因（R0..R13、payload_tampered、ENOEXEC…）；

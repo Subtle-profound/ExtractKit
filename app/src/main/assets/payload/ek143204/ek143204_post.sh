@@ -41,9 +41,10 @@ FOUT=$(EXTRACTKIT_STAGE="$D/ksu_stage.sh" EXTRACTKIT_FIN_DIR="$D" EXTRACTKIT_MGR
 RC=$?
 printf "%s\n" "$FOUT" >> "$OUT"
 say "[post] finalize rc=$RC"
-if [ "$RC" = 0 ] && grep -q "^\[fin\] EK_FINALIZE=OK " "$OUT" 2>/dev/null; then
-  echo "POST_DONE=1 live=1 rc=0 why=-" > "$RES"
+# 成功只看模块是否真的在 /proc/modules；finalize rc 和 appid 字串只做诊断。
+if grep -Eq "^(kernelsu|ksu|ksud|kernelsu_lkm|kernelsu_[^ ]+|ksu_[^ ]+) " /proc/modules 2>/dev/null; then
+  echo "POST_DONE=1 live=1 rc=$RC why=module_live" > "$RES"
 else
-  echo "POST_DONE=1 live=0 rc=$RC why=finalize_rc_$RC" > "$RES"
+  echo "POST_DONE=1 live=0 rc=$RC why=module_absent" > "$RES"
 fi
 exit 0

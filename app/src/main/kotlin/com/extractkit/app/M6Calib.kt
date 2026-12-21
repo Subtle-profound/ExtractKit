@@ -1,0 +1,172 @@
+package com.extractkit.app
+
+/**
+ * M6+Forge 两条链的本机 profile 生成器（与 analysis/symtool.py 同一份契约， fusion：标定解析器内融合，不再多生成器）。
+ * 99490 是 17 键扁平文本：符号型键取本机 kallsyms；hid_sites/wacom_sites/data_sites/skb_site/
+ * wacom_hid_str/selinux_avc 不是独立 ELF 符号，按 symtool.py 的方式继承同 KMI 随包模板；
+ * cred_site_low21/avc_node_site_low21 从镜像反汇编 BL 返址现算，绝不写死别的 build 的低 21 位。
+ * 98260 的 links 是随包 JSON 里的硬编码绝对地址（非符号自适应），单个 boot.img 无法重建，直接判 ✗。
+ */
+internal object M6Calib {
+
+    private const val G84 = "6.1.157-android14-11-g84ffa64b710b"
+    private const val G7DB = "6.1.157-android14-11-g7db56fb8f741"
+    private const val GEEA = "6.1.157-android14-11-geea2a15bc40e"
+
+    /** 17 键固定顺序，与随包 99490*.profile 一致。 */
+    private val KEYS = listOf(
+        "release", "hid_sites", "wacom_sites", "data_sites", "uhid_hid_driver",
+        "uhid_hid_start", "skb_site", "hid_open_report", "wacom_hid_str",
+        "uhid_raw_request", "selinux_state", "wacom_udev_list_lock",
+        "cred_site_low21", "worker_link", "wacom_driver", "selinux_avc",
+        "avc_node_site_low21",
+    )
+    /** profile key → kallsyms 符号名；worker_link 的锚点是 uhid_device_add_worker。 */
+    private val SYM_KEYS = mapOf(
+        "uhid_hid_driver" to "uhid_hid_driver",
+        "uhid_hid_start" to "uhid_hid_start",
+        "uhid_raw_request" to "uhid_raw_request",
+        "hid_open_report" to "hid_open_report",
+        "selinux_state" to "selinux_state",
+        "wacom_udev_list_lock" to "wacom_udev_list_lock",
+        "wacom_driver" to "wacom_driver",
+        "worker_link" to "uhid_device_add_worker",
+    )
+    /** 复合站点：符号表里没有，按 symtool.py 规则继承同 KMI 模板。 */
+    private val TEMPLATE_KEYS = listOf(
+        "hid_sites", "wacom_sites", "data_sites", "skb_site", "wacom_hid_str", "selinux_avc",
+    )
+    private val ALLOC_SYMS = listOf(
+        "kmem_cache_alloc", "kmem_cache_alloc_noprof", "kmem_cache_zalloc",
+        "kmem_cache_alloc_trace", "kmem_cache_alloc_trace_noprof", "__kmem_cache_alloc_node",
+    )
+    private val AVC_ALLOC_FNS = listOf("avc_node_alloc", "avc_alloc_node", "avc_insert", "avc_node_insert")
+    private val HEADS = intArrayOf(0, 0x1000, 0x2000, 0x3000, 0x4000, 0x8000)
+    private const val BL_MASK = 0xFC000000.toInt()
+    private const val BL_OPCODE = 0x94000000.toInt()
+
+    internal fun supported98260(release: String): String = when (release) {
+        G84, G7DB -> "✗ 98260 POSIX-timer：links 是随包硬编码绝对地址（非符号自适应），单个 boot.img 无法重建；需从同 build 官方 M6 包取 98260.json"
+        GEEA -> "✗ 98260 POSIX-timer：$release 上该漏洞已修复（随包 route 不含此 release）"
+        else -> "✗ 98260 POSIX-timer：$release 不在随包 g84ffa/g7db 支持表内"
+    }
+
+    /**
+     * 生成 99490 profile。返回 Pair(profileText, note)：profileText 为 null 表示无法生成，note 为原因/摘要。
+     * template 是同 KMI 随包 99490 profile 原文（含 17 键），只取其中的复合站点键。
+     */
+    internal fun generate99490(
+        release: String,
+        kern: ByteArray,
+        syms: Map<String, Long>,
+        relativeBase: Long,
+        template: String?,
+    ): Pair<String?, String> {
+        val tmpl = parseKv(template.orEmpty())
+        val values = LinkedHashMap<String, String>()
+        values["release"] = release
+        val problems = mutableListOf<String>()
+        for (key in KEYS) {
+            if (key == "release") continue
+            when {
+                key in SYM_KEYS -> {
+                    val sym = SYM_KEYS.getValue(key)
+                    val v = syms[sym]
+                    if (v == null) problems += sym else values[key] = hex(v)
+                }
+                key == "cred_site_low21" -> {
+                    val v = credSiteLow21(kern, relativeBase, syms)
+                    if (v == null) problems += "cred_site_low21(BL)" else values[key] = hex(v)
+                }
+                key == "avc_node_site_low21" -> {
+                    val v = avcNodeSiteLow21(kern, relativeBase, syms)
+                    if (v == null) problems += "avc_node_site_low21(BL)" else values[key] = hex(v)
+                }
+                else -> {
+                    val v = tmpl[key]
+                    if (v.isNullOrBlank()) problems += key else values[key] = v
+                }
+            }
+        }
+        if (problems.isNotEmpty()) {
+            return null to "缺项 ${problems.size} 个：${problems.take(8).joinToString()}（需同 KMI 模板与完整 kallsyms/BL 锚点）"
+        }
+        val text = KEYS.joinToString("\n") { key -> "$key=${values.getValue(key)}" } + "\n"
+        return text to "17 键生成（${SYM_KEYS.size} 符号 + ${TEMPLATE_KEYS.size} 模板站点 + 2 BL 返址）"
+    }
+
+    internal fun parseKv(text: String): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (line in text.lineSequence()) {
+            val ln = line.trim()
+            if (ln.isEmpty() || ln.startsWith("#")) continue
+            val i = ln.indexOf('=')
+            if (i > 0) out[ln.substring(0, i).trim()] = ln.substring(i + 1).trim()
+        }
+        return out
+    }
+
+    private fun hex(v: Long): String = "0x" + java.lang.Long.toHexString(v)
+
+    private fun u32(kern: ByteArray, fileOff: Int): Int? {
+        if (fileOff < 0 || fileOff + 4 > kern.size) return null
+        return (kern[fileOff].toInt() and 0xFF) or
+            ((kern[fileOff + 1].toInt() and 0xFF) shl 8) or
+            ((kern[fileOff + 2].toInt() and 0xFF) shl 16) or
+            ((kern[fileOff + 3].toInt() and 0xFF) shl 24)
+    }
+
+    private fun u32va(kern: ByteArray, base: Long, head: Int, va: Long): Int? = u32(kern, (va - base + head).toInt())
+
+    /** 与 symtool.py:cred_site_low21 同款：prepare_creds/prepare_kernel_cred 内第一条到 kmem_cache_alloc 族的 BL 返址。 */
+    private fun credSiteLow21(kern: ByteArray, base: Long, syms: Map<String, Long>): Long? {
+        val targets = ALLOC_SYMS.mapNotNull { syms[it] }.toSet()
+        if (targets.isEmpty() || base == 0L) return null
+        for (fn in listOf("prepare_creds", "prepare_kernel_cred")) {
+            val va = syms[fn] ?: continue
+            for (head in HEADS) {
+                val r = firstBlRet(kern, base, head, va, targets) ?: continue
+                return r and 0x1FFFFFL
+            }
+        }
+        return null
+    }
+
+    /** avc_node 分配点的 BL 返址低 21 位；目标同样是 kmem_cache_alloc 族。 */
+    private fun avcNodeSiteLow21(kern: ByteArray, base: Long, syms: Map<String, Long>): Long? {
+        val targets = ALLOC_SYMS.mapNotNull { syms[it] }.toSet()
+        if (targets.isEmpty() || base == 0L) return null
+        for (fn in AVC_ALLOC_FNS) {
+            val va = syms[fn] ?: continue
+            for (head in HEADS) {
+                val r = firstBlRet(kern, base, head, va, targets) ?: continue
+                return r and 0x1FFFFFL
+            }
+        }
+        return null
+    }
+
+    /** 与 symtool.py:_try_blret 同款：函数内 0x4000 范围第一条 BL 目标落在 targets 的 pc+4。 */
+    private fun firstBlRet(
+        kern: ByteArray,
+        base: Long,
+        head: Int,
+        fnVa: Long,
+        targets: Set<Long>,
+        limit: Int = 0x4000,
+    ): Long? {
+        var pc = fnVa
+        val end = fnVa + limit
+        while (pc < end) {
+            val w = u32va(kern, base, head, pc) ?: break
+            if (w and BL_MASK == BL_OPCODE) {
+                var imm = w and 0x03FFFFFF
+                if (imm and 0x02000000 != 0) imm -= 0x04000000
+                val target = pc + (imm.toLong() shl 2)
+                if (target in targets) return pc + 4
+            }
+            pc += 4
+        }
+        return null
+    }
+}

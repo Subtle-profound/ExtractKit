@@ -68,12 +68,11 @@ echo "EK99235_STAGE=five_writes slide=$SLIDE"
 export EXTRACTKIT_SLIDE="$SLIDE"
 "$H" "$SLIDE" 400 > "$D/harness.log" 2>&1
 HRC=$?
-tail -n 80 "$D/harness.log" 2>/dev/null
-if grep -q "^EK_FINALIZE=OK" "$D/harness.log" 2>/dev/null && module_live; then
-  echo "EK99235_RESULT=OK module_live=1 via=proc_modules"
+if module_live; then
+  echo "EK99235_RESULT=OK module_live=1 via=proc_modules harness_rc=$HRC"
   echo "[+] ksu ready"
 else
-  MISS=$(grep -m1 -E "^EK_FINALIZE=FAIL|^KSU_MISSING" "$D/harness.log" 2>/dev/null)
-  echo "EK99235_RESULT=FAIL module_live=0 harness_rc=$HRC ${MISS:+why=$MISS}"
+  echo "EK99235_RESULT=FAIL module_live=0 harness_rc=$HRC"
+  tail -n 40 "$D/harness.log" 2>/dev/null
 fi
 echo "<<ek99235-eof>>"

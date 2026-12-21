@@ -107,7 +107,8 @@ step credload "credload + 加载主 KO"
 rc=$(sed 's/RC=//' "$WORK/credload.rc" 2>/dev/null); rc=${rc:-7}
 log "credload_rc=$rc"
 grep -E 'CREDLOAD|CREDPROBE|CREDLOAD2|PATCH|loaded|ko2_live' "$WORK/credload.txt" | tail -20 >>"$LOG" 2>/dev/null
-if [ "$rc" -ne 0 ]; then
+# 成功只看 /proc/modules 模块在位；credload rc 非 0 只做诊断。
+if ! mod_live kernelsu; then
   fail "credload_rc_$rc" "credload failed rc=$rc（rc=4=patch budget，需调大 CREDLOAD_MAX_PATCH/PROBE 并重启后再试）" 5
 fi
 log "ko2_live=$(mod_count ksuhook) kernelsu=$(mod_count kernelsu) enforce=$(getenforce 2>/dev/null)"
