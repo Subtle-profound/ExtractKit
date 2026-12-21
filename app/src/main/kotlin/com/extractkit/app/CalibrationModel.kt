@@ -473,6 +473,23 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>()
         m698260Label = M6Calib.supported98260(release)
         log("· " + m698260Label)
+        if (!m698260Label.startsWith("✗")) {
+            val (text98260, why98260) = M6Calib.generate98260(release, image, syms, relativeBase)
+            if (text98260 == null) {
+                m698260Label = why98260
+                log("! 98260(M6): " + why98260)
+            } else {
+                val saved98260 = M6ProfileStore.save(ctx, ChainKind.EK98260, release, text98260)
+                if (saved98260 == null) {
+                    m698260Label = "已算完（存不下）"
+                    log("! 98260(M6) profile built but could not be saved")
+                } else {
+                    m698260Ok = true
+                    m698260Label = "已解析（12 字段 / " + saved98260.length() + " B）"
+                    log("✓ 98260(M6) profile: " + why98260 + "，" + saved98260.length() + " B, saved")
+                }
+            }
+        }
         // 按 family 取模板：只要 6.1.157-android14-11-* 家族，就用随包通用 g84 模板（99490.profile）
         // 作为复合站点来源；release/符号键/BL 返址全部用本机现算，只有 hid_sites/wacom_sites/
         // data_sites/skb_site/wacom_hid_str/selinux_avc 这六个非 ELF 符号键继承模板。

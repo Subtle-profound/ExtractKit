@@ -53,12 +53,13 @@ class M6CalibTest {
         return kern to syms
     }
 
-    @Test fun supported98260AlwaysFlagUnsupported() {
-        assertTrue(M6Calib.supported98260(g84).contains("✗"))
-        assertTrue(M6Calib.supported98260(g84).contains("硬编码"))
-        assertTrue(M6Calib.supported98260("6.1.157-android14-11-g7db56fb8f741").contains("✗"))
+    @Test fun supported98260AllowsDynamicAdaptation() {
+        assertTrue(M6Calib.supported98260(g84).contains("△"))
+        assertTrue(M6Calib.supported98260(g84).contains("动态生成"))
+        assertTrue(M6Calib.supported98260("6.1.157-android14-11-g7db56fb8f741").contains("△"))
+        assertTrue(M6Calib.supported98260(geea).contains("✗"))
         assertTrue(M6Calib.supported98260(geea).contains("已修复"))
-        assertTrue(M6Calib.supported98260("6.6.118-android15").contains("不在随包"))
+        assertTrue(M6Calib.supported98260("6.6.118-android15").contains("△"))
     }
 
     @Test fun generate99490BuildsAllSeventeenKeys() {

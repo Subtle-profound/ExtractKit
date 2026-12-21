@@ -19,11 +19,13 @@ internal object M6Runner {
     private const val ASSET = "payload/m6"
     private const val DEADLINE_SEC = 1800L
 
-    private val BINS = listOf(
+    internal val BINS = listOf(
         "exploit-98260", "exploit-98260-g7db", "dynload", "su98260", "sucall",
+        "exploit-98260-dyn", "libmagicroot.so",
         "m6prep", "kopatch", "cve99490", "ksuhook.ko", "ksuselhide.ko", "ksufeature.ko", "hme_fix.ko",
     )
-    private val SCRIPTS = listOf("common.sh", "ensure_manager.sh", "route98260.sh", "route99490.sh")
+    internal val SCRIPTS = listOf("common.sh", "ensure_manager.sh", "route98260.sh", "route98260-dyn.sh", "route99490.sh")
+    internal val BUNDLED_NAMES: List<String> get() = BINS + SCRIPTS
     private val PROFILES = listOf(
         "98260.json", "98260-g7db56fb8f741.json", "99490.profile",
         "99490-g7db56fb8f741.profile", "99490-geea2a15bc40e.profile",
@@ -162,13 +164,21 @@ internal object M6Runner {
         // 2) 跑 route。
         val syms = "$BUNDLE/syms/$kernel.txt"
         val profile = "$BUNDLE/profiles/$profName"
-        val script = if (kind == ChainKind.EK98260) "$BUNDLE/scripts/route98260.sh" else "$BUNDLE/scripts/route99490.sh"
+        val dyn98260 = kind == ChainKind.EK98260 && generatedProfile != null
+        val script = when {
+            dyn98260 -> "$BUNDLE/scripts/route98260-dyn.sh"
+            kind == ChainKind.EK98260 -> "$BUNDLE/scripts/route98260.sh"
+            else -> "$BUNDLE/scripts/route99490.sh"
+        }
         val env = "WORK=$WORK BUNDLE=$BUNDLE MGR=$MGR RELEASE=" + shellWord(kernel) +
             " PKG=" + shellWord(managerPkg) + " FLAVOR=" + shellWord(spec.flavor) +
             " PROFILE=$profile SYMS=$syms EXTRACTKIT_LOADER=$mode" +
             " EXTRACTKIT_STAGE=/data/local/tmp/extract-kit/ksu_stage.sh COMMON_SH=$BUNDLE/scripts/common.sh "
+        val dynEnv = if (dyn98260)
+            "CVE98260_PROFILE=$profile CVE_ROOT_SCRIPT=/data/local/tmp/extract-kit/ksu_stage.sh "
+        else ""
         onPhase?.invoke(RunPhase.EXEC)
-        val session = Shell.stream(env + "sh $script", tracked = true)
+        val session = Shell.stream(env + dynEnv + "sh $script", tracked = true)
             ?: return Outcome(false, "EK_M6_NO_SHELL", Shell.error() ?: "UserService 未连接")
         val queue = LinkedBlockingQueue<Any>()
         val reader = Thread {
