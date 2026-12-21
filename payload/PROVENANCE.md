@@ -11,7 +11,7 @@
 | `payload/ek99235/ek99235` | 395,096 | `9e23e02842b951479272b1ca52633e9967d4c2e42c1b81fcc86ce0e37c4ea621` | 第三方 99235 引擎 | 否 |
 | `payload/ek99491tracefs/ek99491tracefs-6.6` | 129,176 | `ddffc12abfeeb2de858a9d2b8f9607cafb8647461ad94952dd80c5b9222850f4` | 本仓 `payload/src/ek99491`（`exp.c` 加 `EK_FINALIZE_SH` 交接后）NDK r30 重编 strip | 是（见下） |
 | `payload/ek143204/uar` | 350,104 | `b0b7d24fcd8422d1e72241e769f7d2e5f20746686181b6d0c6da6b17c23db300` | `payload/src/ek143204`（上游 `uar.c` + `lateload.inc` `UAR_POST_SH` 集成）NDK clang `-O2 -s -static` | 是（同 NDK 逐字节） |
-| `payload/ek-loader/ek-loader` | 899,696 | `a35cb5392d06cbef374593e043024be769516ffb3b5156f51c34e0b4576ba3a4` | 本仓自写 `payload/src/ek-loader/ek-loader.c`，NDK clang `-O2 -s -static`；子命令 `patch/load/probe/anchor/extractko` | 是 |
+| `payload/ek-loader/ek-loader` | 899,888 | `b6a9bd4a12fa69bc068662c64bf123710806108c2758e301a7b8c5a2af31be7a` | 本仓自写 `payload/src/ek-loader/ek-loader.c`，NDK clang `-O2 -s -static`；子命令 `patch/load/probe/anchor/extractko` | 是 |
 
 ## 2. M6+Forge 链资产（`app/src/main/assets/payload/m6/`）
 

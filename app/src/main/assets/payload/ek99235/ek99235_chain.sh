@@ -64,6 +64,8 @@ if [ -z "$SLIDE" ]; then
   exit 1
 fi
 echo "EK99235_STAGE=five_writes slide=$SLIDE"
+# ek_finalize.sh 的 kopatch 需要同一份 slide 做 ko 重定位；EXTRACTKIT_SYMS 由 App 随命令带入。
+export EXTRACTKIT_SLIDE="$SLIDE"
 "$H" "$SLIDE" 400 > "$D/harness.log" 2>&1
 HRC=$?
 tail -n 80 "$D/harness.log" 2>/dev/null

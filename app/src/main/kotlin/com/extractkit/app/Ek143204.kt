@@ -82,6 +82,9 @@ internal object Ek143204 {
             ?: return Outcome(false, "EK143204_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET") else null
         val ekLoader: ByteArray? = if (mode == "kopatch") asset(ctx, LOADER_ASSET)
             ?: return Outcome(false, "EK143204_NO_LOADER", "apk 里缺少 $LOADER_ASSET") else null
+        // kopatch 与 99235 共用 payload/ksyms 里的表；本机标定过就优先用本机那份。
+        val ksToken = Ek143204Table.tokenOf(kernel) ?: "local"
+        val ksyms: ByteArray? = if (mode == "kopatch") EkKsyms.resolve(ctx, kernel, ksToken) else null
         if (managerPkg.isBlank()) {
             return Outcome(false, "EK143204_NO_MANAGER", "没有根管理器包名，装不了 ksud")
         }
@@ -122,12 +125,14 @@ internal object Ek143204 {
         log("· ek143204: 内核 $kernel → profile $profLabel")
         log("· ek143204: uar ${uar.size} B / profile ${prof.size} B / run ${run.size} B / post ${post.size} B / stage ${stage.size} B")
         log("· ek143204: 管理器 $managerPkg（late-load 走 stage/ksu_stage.sh，与 99491 同一份）")
+        if (mode == "kopatch" && ksyms == null)
+            log("! ek143204: 没有 " + ksToken + " 的共用符号表，kopatch 会因缺符号失败；先标定本机或切 lateload")
 
         // 与 53361 同样的理由：$DIR 必须 0777（uid0 子进程无 CAP_DAC_OVERRIDE），
         // 于是靠 run.sh 里那四个字面量 sha 钉住被 exec 的字节。
         onPhase?.invoke(RunPhase.PREPARE)
         val (mk, mkOut) = Shell.exec(
-            "echo id-probe; id; mkdir -p $DIR && chmod 777 $DIR; " +
+            "echo id-probe; id; mkdir -p $DIR $DIR/ksyms && chmod 777 $DIR $DIR/ksyms; " +
                 "ls -ldn $DIR 2>&1; df -h /data 2>/dev/null | tail -n 1; " +
                 "grep -c ^processor /proc/cpuinfo 2>/dev/null",
         )
@@ -144,13 +149,21 @@ internal object Ek143204 {
         )
         if (engineKo != null) pushes.add(Triple(ENGINE, engineKo, true))
         if (ekLoader != null) pushes.add(Triple(LOADER, ekLoader, true))
+        var symsPath: String? = null
+        if (ksyms != null) {
+            val kp = "$DIR/ksyms/" + EkKsyms.fileName(ksToken)
+            pushes.add(Triple(kp, ksyms, false))
+            symsPath = kp
+            log("· ek143204: 符号表 " + ksyms.size + " B -> " + kp + "（kopatch 绑定 ko）")
+        }
         val ens = Shell.ensureFiles(pushes)
         if (ens.rc != 0) return Outcome(false, "EK143204_PUSH_FAILED", ens.why)
         if (ens.pushed == 0) log("· ek143204: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")
         log("✓ 就位：" + pushes.size + " 个文件（" + DIR + "，本轮新推 " + ens.pushed + "）")
 
         onPhase?.invoke(RunPhase.EXEC)
-        val cmd = "EK143204_MGR=" + shellWord(managerPkg) + " EK143204_DIR=" + DIR +
+        val symsEnv = if (symsPath != null) "EXTRACTKIT_SYMS=" + shellWord(symsPath) + " " else ""
+        val cmd = symsEnv + "EK143204_MGR=" + shellWord(managerPkg) + " EK143204_DIR=" + DIR +
             " EK143204_LOADER=" + mode + " EK143204_TIMEOUT=" + (DEADLINE_SEC - 60) + " sh $RUN"
         val session = Shell.stream(cmd, tracked = true)
             ?: return Outcome(false, "EK143204_NO_SHELL", Shell.error() ?: "UserService 未连接")

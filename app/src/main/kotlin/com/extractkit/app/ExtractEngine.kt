@@ -958,11 +958,28 @@ class ExtractEngine(
         if (engineBytes == null || loaderBytes == null) {
             return@withContext Outcome(false, "WACOM_DEPS", "apk 里缺少 99491 收尾依赖（EK-53361 / ek-loader）", env)
         }
-        one("mkdir -p " + finDir + " 2>/dev/null; chmod 0777 " + finDir + " 2>/dev/null")
-        val ens = Shell.ensureFiles(listOf(
+        // kopatch 的 ek-loader 需要共用符号表；与 53361/99235/143204 同一份资产。
+        val ksToken = Ek53361Table.tokenOf(env.kernel)
+        val ksyms = if (modeNorm == "kopatch") EkKsyms.resolve(ctx, env.kernel, ksToken) else null
+        if (modeNorm == "kopatch" && ksyms == null) {
+            return@withContext Outcome(
+                false,
+                "WACOM_SYMS",
+                "kopatch 需要符号表，apk/标定里没有 " + (EkKsyms.assetPath(ksToken) ?: EkKsyms.ASSET_DIR),
+                env,
+            )
+        }
+        val ksymsPath = if (ksyms == null) null else finDir + "/ksyms/" + EkKsyms.fileName(ksToken ?: "local")
+        one("mkdir -p " + finDir + " " + finDir + "/ksyms 2>/dev/null; chmod 0777 " + finDir + " " + finDir + "/ksyms 2>/dev/null")
+        val deps = mutableListOf(
             Triple(finDir + "/EK-53361", engineBytes, true),
             Triple(finDir + "/ek-loader", loaderBytes, true),
-        ))
+        )
+        if (ksyms != null && ksymsPath != null) {
+            deps.add(Triple(ksymsPath, ksyms, false))
+            log("\u00b7 99491 fin: ksyms " + ksyms.size + " B -> " + ksymsPath + "（kopatch 绑定 ko）")
+        }
+        val ens = Shell.ensureFiles(deps)
         if (ens.rc != 0) return@withContext Outcome(false, "WACOM_DEPS", "收尾依赖推送失败: " + ens.why, env)
         val finEnv = "EXTRACTKIT_LOADER=" + modeNorm +
             " EK_LOADER_MODE=" + modeNorm +
@@ -970,6 +987,8 @@ class ExtractEngine(
             " EK_FINALIZE_SH=/data/local/tmp/extract-kit/ek_finalize.sh" +
             " EXTRACTKIT_STAGE=/data/local/tmp/extract-kit/ksu_stage.sh" +
             " EXTRACTKIT_MGR=" + Ek53361.shSingleQuote(mgr) +
+            (if (ksymsPath == null) "" else " EXTRACTKIT_SYMS=" + Ek53361.shSingleQuote(ksymsPath)) +
+            " EXTRACTKIT_SLIDE_LOG=" + Ek53361.shSingleQuote(runLog) +
             (if (cliPath.isNullOrBlank()) "" else " EXTRACTKIT_KSUD_PATH=" + Ek53361.shSingleQuote(cliPath))
         val chainCmd = "cd /data/local/tmp && exec env " + finEnv + " ./" + binName + " --mode=" + branch + " --ksu" +
 

@@ -46,6 +46,7 @@ app/src/main/assets/
 
 命名规则：
 - profile：`<链>-g<12 位小写 build token>.profile`，例如 `ek53361-g554929766a0d.profile`；release 里没有 build token 的自编内核，token 用该 profile 自己 `release=` 行的 12 位哈希，**不允许**再出现 `gg` 双前缀。
+- ksyms：`payload/ksyms/ek-g<token>.ksyms`（共用，不按链分目录）；本机标定生成的表优先生效，随包表是回落。
 - ksyms：`<链>-g<token>.ksyms`，与 profile 同名不同扩展。
 - 脚本：`<链>_chain.sh`（Kotlin 启动、超时/日志）、`<链>_post.sh`（uid=0 后）两级；跨链共用脚本只放 `stage/`。
 - 二进制：保留上游可执行名（`EK-53361`、`ek-loader`），不加版本号后缀；版本由 APK versionCode 承载。
@@ -53,7 +54,7 @@ app/src/main/assets/
 ## 3. 新增一颗内核（标准流程）
 
 1. `analysis/symtool.py <raw Image 或 boot.img> -o analysis/boot-adapt-<date>/out/sym/<name>/`，产出 `profile`、`ksyms`、`report.txt`。
-2. 把 `ek53361-g<token>.profile`、`ek99235-g<token>.profile`（同 token）与 `ksyms` 拷进对应资产目录。
+2. 把 `ek53361-g<token>.profile`、`ek99235-g<token>.profile`（同 token）拷进对应资产目录，`ksyms` 放共用目录 `payload/ksyms/ek-g<token>.ksyms`。
 3. 在 `Ek53361Table.ENTRIES` 与 `Ek99235Table.ENTRIES` 各追加一条（release 必须与 profile 内 `release=` 逐字一致；`tested=false`、`bindMiss=null`）。
 4. `python tools/gen-sums.py --write` 重写 `assets/SHA256SUMS.txt`。
 5. 跑 `:app:testDebugUnitTest`：`Ek53361TableTest`（条数与唯一性）、`Ek53361SymTableCoverageTest`（精简表 vs 全量表）、`Ek99235ReadinessTest`（每条都要有 53361 KASLR profile）。

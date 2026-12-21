@@ -7,24 +7,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 9.7xx: 符号表对账 —— 精简表必须与它自己的全量表逐条对得上。
+ * 符号表对账 —— 精简表必须与它自己的全量表逐条对得上。
  *
- * 由来：v3.3.2 系管理器 ko 多导入了 fsnotify_destroy_group / anon_inode_getfd /
- * mutex_trylock / __warn_printk 等符号，而 16 张精简表都是老 ko 时代 dump 的，一条都没有。
- * 精简表缺条目不报错、只在 KoBind 里变成 unbound，真机表现是 loadko 一句
+ * 由来：新版管理器 ko 多导入了 fsnotify_destroy_group / anon_inode_getfd /
+ * mutex_trylock / __warn_printk 等符号，而随包的 28 张精简表都来自更早的 ko，一条都没有。
+ * 精简表缺条目不报错、只在 ek-loader 里变成 MISSING_SYM，真机表现是 finit_module 回 ENOENT 一句
  * Unknown symbol 就结束 —— 所以这里把「表里有、地址对」钉在编译期：
- *   1) 每张精简表的每个名字都能在同内核的全量表里找到同一个地址（全量表 = 公共 symlib/kallsyms/<token>.ksg）；
+ *   1) 每张有全量表的精简表，每个名字都能在同一内核的全量表里找到同一个地址（全量表 = 公共 symlib/kallsyms/<token>.ksg）；
  *   2) 有全量表的构建必须带上 6 个新导入；
  *   3) g142 全量表随包（那条链原先一个符号资产都没有，只能回退 /proc/kallsyms）；
  *   4) 头注里的 names=N/N 不能和真实条目数漂移。
  *
- * 没有全量表的 8 个构建（g08de1e2b38ba / g12ec16899c1d / g1717db422626 / g17aaa32c57d4 /
- * g2646292297b1 / g3306a328b7be / g3cb4124251e1 / gaaa383620ebf）补不了：地址是 build 相关
- * 的，凭空合成只会在真机上绑到错位置，那比缺一条更糟。
+ * 没有全量表的 18 个构建补不了：地址是 build 相关的，凭空合成只会在真机上绑到错位置，那比缺一条更糟。
  */
 class Ek53361SymTableCoverageTest {
 
-    /** v3.3.2 管理器 ko 相对老 ko 新增的导入（ksys_unshare/init_cred 是引擎自己追加的）。 */
+    /** 新版管理器 ko 相对旧 ko 新增的导入（ksys_unshare/init_cred 是引擎自己追加的）。 */
     private val lateImports = listOf(
         "__warn_printk",
         "ksys_unshare",
@@ -40,7 +38,8 @@ class Ek53361SymTableCoverageTest {
             .firstOrNull { it.isDirectory }
             ?: error("找不到 assets 目录（cwd=${File(".").absolutePath}）")
 
-    private val ksyms: File get() = File(assetsRoot(), "payload/ek53361/ksyms")
+    /** 精简表是共用资产：payload/ksyms/ek-<token>.ksyms，任何链都能推。 */
+    private val ksyms: File get() = File(assetsRoot(), EkKsyms.ASSET_DIR)
 
     private data class Row(val name: String, val addr: String)
 
@@ -90,7 +89,7 @@ class Ek53361SymTableCoverageTest {
     private fun tokensWithFullDump(): List<String> =
         (ksyms.listFiles() ?: emptyArray())
             .filter { it.name.endsWith(".ksyms") }
-            .map { it.name.removePrefix("ek53361-").removeSuffix(".ksyms") }
+            .map { it.name.removePrefix("ek-").removeSuffix(".ksyms") }
             .filter { fullDump(it).isFile }
             .sorted()
 
@@ -100,7 +99,7 @@ class Ek53361SymTableCoverageTest {
         assertTrue("一张带全量表的精简表都没有？找错目录了", toks.size >= 8)
         val failures = mutableListOf<String>()
         for (tok in toks) {
-            val rows = tableRows(File(ksyms, "ek53361-$tok.ksyms"))
+            val rows = tableRows(File(ksyms, EkKsyms.fileName(tok)))
             assertTrue("$tok 精简表是空的", rows.isNotEmpty())
             val dup = rows.groupBy { it.name }.filterValues { it.size > 1 }
             if (dup.isNotEmpty()) failures += "$tok: 重复条目 ${dup.keys.take(4)}"
@@ -121,7 +120,7 @@ class Ek53361SymTableCoverageTest {
     fun everyTableWithAFullDumpCarriesTheLateManagerImports() {
         val failures = mutableListOf<String>()
         for (tok in tokensWithFullDump()) {
-            val names = tableRows(File(ksyms, "ek53361-$tok.ksyms")).map { it.name }.toSet()
+            val names = tableRows(File(ksyms, EkKsyms.fileName(tok))).map { it.name }.toSet()
             for (n in lateImports) {
                 if (n !in names) failures += "$tok: 缺 $n"
             }

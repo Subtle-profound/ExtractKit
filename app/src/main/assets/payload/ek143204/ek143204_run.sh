@@ -66,7 +66,9 @@ EK143204_DIR="$D"
 # resolve_manager() 在启动时就会跑，缺 UAR_MANAGER 时它按 me.yuki.fina 解析失败并打一行
 # manager resolve failed —— 补上真包名，日志才不会被这行误导。
 UAR_MANAGER="$MGR"
-export EXTRACTKIT_MGR EXTRACTKIT_KO_NAME EXTRACTKIT_APP_ROOT EXTRACTKIT_LOADER EXTRACTKIT_STAGE EXTRACTKIT_FIN_DIR EK143204_DIR UAR_MANAGER
+# 共用符号表由 App 随命令带入；uar fork 的 post.sh 继承同一环境，kopatch 才有表可绑。
+EXTRACTKIT_SYMS="${EXTRACTKIT_SYMS:-}"
+export EXTRACTKIT_MGR EXTRACTKIT_KO_NAME EXTRACTKIT_APP_ROOT EXTRACTKIT_LOADER EXTRACTKIT_STAGE EXTRACTKIT_FIN_DIR EXTRACTKIT_SYMS EK143204_DIR UAR_MANAGER
 
 "$D/uar" --profile "$D/profile.json" >>"$D/uar.log" 2>&1 &
 UP=$!

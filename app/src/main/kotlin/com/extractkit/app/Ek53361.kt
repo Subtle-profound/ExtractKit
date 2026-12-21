@@ -30,10 +30,9 @@ internal object Ek53361 {
     /** 9.694：随包静态链接的 ek-loader（patch / load / anchor），替代引擎里的 bindko/patchko/loadko。 */
     private const val LOADER_ASSET = "payload/ek-loader/ek-loader"
 
-    /** 9.481: ko 的未定义符号 -> 本 boot 绝对地址，需要 per-release 的 kallsyms 精简表。
-     *  精简表是 53361 专用的一份 curation（post.sh 靠 `ek*.ksyms` 前缀合并，与全量表撞名会覆盖），
-     *  所以留在链目录；全量表是通用资产，见 SYMLIB_KALLSYMS。 */
-    private const val KSYMS_ASSET_DIR = "payload/ek53361/ksyms"
+    /** ko 的未定义符号 -> 本 boot 绝对地址。精简表统一放 [EkKsyms.ASSET_DIR]，
+     *  文件名 ek-<token>.ksyms；设备侧仍进本链目录（post.sh 只合并自己的 ek*.ksyms）。 */
+
 
     /** 公共符号库：按内核 token 命名的全量 kallsyms（`NAME 0xADDR`，gzip）。任何链都可以直接引用。 */
     private const val SYMLIB_KALLSYMS = "symlib/kallsyms"
@@ -169,16 +168,16 @@ internal object Ek53361 {
                 log("! ek53361: apk 里缺 $SIG_ASSET，签名为 force 的机器只能停在 uid0")
             }
         }
-        val ksFile = "ek53361-" + tok + ".ksyms"
+        val ksFile = EkKsyms.fileName(tok)
         // 否则回落到 apk 内置的 per-build 表。
-        val ksyms = localKs ?: asset(ctx, "$KSYMS_ASSET_DIR/$ksFile")
+        val ksyms = EkKsyms.resolve(ctx, kernel, tok, localKs)
         val ksSrc = if (localKs != null) "本机标定" else "apk 内置"
         if (ksyms != null) {
             Shell.exec("mkdir -p $KSYMS_DIR")
             pushes.add(Triple("$KSYMS_DIR/$ksFile", ksyms, false))
             log("· ek53361: ksyms " + ksyms.size + " B（" + ksSrc + "）-> $KSYMS_DIR/$ksFile（bindko 绑未定义符号）")
         } else {
-            log("! ek53361: 没有可用符号表（本机未标定，apk 也没有 $KSYMS_ASSET_DIR/$ksFile）。先在「标定」里导入本机 boot.img 生成符号表，否则 bindko 跳过、模块符号多半 ENOENT")
+            log("! ek53361: 没有可用符号表（本机未标定，apk 也没有 " + (EkKsyms.assetPath(tok) ?: EkKsyms.ASSET_DIR) + "）。先在「标定」里导入本机 boot.img 生成符号表，否则 ek-loader 绑不上符号、模块多半 ENOENT")
         }
         // ko 的全部未定义符号（如 kmalloc_large），漏掉的会被 bindko 留成 UND → loadko ENOENT。
         // post.sh 会 gzip -dc 解压，并把 `ek*.ksyms`（精简、先到先得）与 `full*.ksyms` 合并。

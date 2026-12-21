@@ -1,6 +1,8 @@
 #!/system/bin/sh
 # 统一收尾：载荷只负责提权到 uid 0 + permissive；装载器、管理器注册与 enforce 恢复都在这里。
 # env: EXTRACTKIT_LOADER=kopatch|lateload  EXTRACTKIT_FIN_DIR  EXTRACTKIT_STAGE  EXTRACTKIT_KSUD_PATH  EXTRACTKIT_MGR_UID
+#      EXTRACTKIT_SYMS=<共用 ksyms 文件>  EXTRACTKIT_SLIDE=0x<slide>
+#      EXTRACTKIT_SLIDE_LOG=<载荷 stdout 日志>（kopatch 缺省时从日志抓 slide；兼容 uar.log）
 D=${EXTRACTKIT_FIN_DIR:-/data/local/tmp/ekfin}
 STAGE=${EXTRACTKIT_STAGE:-/data/local/tmp/extract-kit/ksu_stage.sh}
 MGR=${EXTRACTKIT_MGR:-com.sukisu.ultra}
@@ -52,11 +54,23 @@ if [ "$MODE" = "kopatch" ]; then
   wait "$EPID"; EXRC=$?
   if [ ! -s "$D/mgr.ko" ]; then tail -n 10 "$D/extractko.log"; fail "extractko_failed_rc_$EXRC" 8; fi
   say "extractko ok rc=$EXRC ko=$(wc -c < "$D/mgr.ko")"
-  if [ -n "${EXTRACTKIT_SYMS:-}" ] && [ -s "${EXTRACTKIT_SYMS:-}" ] && [ -n "${EXTRACTKIT_SLIDE:-}" ]; then
-    POUT=$("$ELOAD" patch "$D/mgr.ko" "$D/mgr.patched.ko" --syms "$EXTRACTKIT_SYMS" --slide "$EXTRACTKIT_SLIDE" --release "$REL" --no-enforce 2>&1)
-  else
-    POUT=$("$ELOAD" patch "$D/mgr.ko" "$D/mgr.patched.ko" --release "$REL" --no-enforce 2>&1)
+  SYMS=${EXTRACTKIT_SYMS:-}
+  if [ -z "$SYMS" ] || [ ! -s "$SYMS" ]; then
+    SYMS=
+    for f in "$D"/ksyms/*.ksyms; do
+      [ -s "$f" ] && { SYMS=$f; break; }
+    done
   fi
+  [ -n "$SYMS" ] || fail no_syms 12
+  SLIDE=${EXTRACTKIT_SLIDE:-}
+  for lg in "${EXTRACTKIT_SLIDE_LOG:-}" "$D/uar.log"; do
+    [ -n "$SLIDE" ] && break
+    [ -n "$lg" ] && [ -f "$lg" ] || continue
+    SLIDE=$(grep -o "slide *= *0x[0-9a-f]*" "$lg" 2>/dev/null | tail -n 1 | tr -d " " | cut -d= -f2)
+  done
+  [ -n "$SLIDE" ] || fail no_slide 13
+  say "syms=$SYMS slide=$SLIDE"
+  POUT=$("$ELOAD" patch "$D/mgr.ko" "$D/mgr.patched.ko" --syms "$SYMS" --slide "$SLIDE" --release "$REL" --no-enforce 2>&1)
   printf "%s\n" "$POUT" | sed "s/^/[kpatch] /"
   case "$POUT" in *PATCH_RC=0*) ;; *) fail kpatch_failed 9 ;; esac
   LOUT=$("$ELOAD" load "$D/mgr.patched.ko" "allow_shell=1" 2>&1)

@@ -159,6 +159,20 @@ internal object Ek99235 {
         if (kaslrEngine != null) pushes.add(Triple(KASLR_ENGINE, kaslrEngine, true))
         if (kaslrProf != null) pushes.add(Triple(KASLR_PROF, kaslrProf, false))
         if (ekLoader != null) pushes.add(Triple(LOADER, ekLoader, true))
+        // kopatch 必须在 uid0 前把符号表送到设备：ek-loader 读不到被 kptr_restrict 掩掉的 /proc/kallsyms。
+        // 表来自共用目录 EkKsyms.ASSET_DIR，本机标定过就优先用本机那份。
+        var symsPath: String? = null
+        if (mode == "kopatch") {
+            val ks = EkKsyms.resolve(ctx, kernel, tok, localKs)
+            if (ks != null) {
+                val kp = "$DIR/ksyms/" + EkKsyms.fileName(tok)
+                pushes.add(Triple(kp, ks, false))
+                symsPath = kp
+                log("· ek99235: 符号表 " + ks.size + " B -> " + kp + "（kopatch 绑定 ko）")
+            } else {
+                log("! ek99235: 没有 " + tok + " 的共用符号表，kopatch 会因缺符号失败；先标定本机或切 lateload")
+            }
+        }
         val ens = Shell.ensureFiles(pushes)
         if (ens.rc != 0) return Outcome(false, "EK99235_PUSH_FAILED", ens.why)
         if (ens.pushed == 0) log("· ek99235: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")
@@ -171,8 +185,9 @@ internal object Ek99235 {
         val releaseEnv = "CVE99235_RELEASE=" + shellWord(kernel) +
             " EK99235_RELEASE=" + shellWord(kernel) + " "
         val slideEnv = if (manualSlide) releaseEnv + "EK99235_SLIDE=" + shellWord(slideHex) + " " else releaseEnv
+        val symsEnv = if (symsPath != null) "EXTRACTKIT_SYMS=" + shellWord(symsPath) + " " else ""
         onPhase?.invoke(RunPhase.EXEC)
-        val session = Shell.stream(slideEnv + "EK99235_MGR=" + shellWord(managerPkg) + " EK99235_LOADER=" + mode + " sh $SCRIPT", tracked = true)
+        val session = Shell.stream(slideEnv + symsEnv + "EK99235_MGR=" + shellWord(managerPkg) + " EK99235_LOADER=" + mode + " sh $SCRIPT", tracked = true)
             ?: return Outcome(false, "EK99235_NO_SHELL", Shell.error() ?: "UserService 未连接")
         val queue = LinkedBlockingQueue<Any>()
         val reader = Thread {

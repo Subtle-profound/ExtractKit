@@ -1,7 +1,7 @@
 # symlib —— 所有链路共用的内核符号库
 
 这里只放**与具体漏洞链无关**的资产：一颗内核的全量符号表、内核索引。链私有、格式私有的东西
-（53361 的精简表 `payload/ek53361/ksyms/*.ksyms`、99491 的 `ko-syms-<release>.txt`）留在各自链目录，
+（精简表 `payload/ksyms/*.ksyms` 是共用资产，任何链都能推；99491 的 `ko-syms-<release>.txt` 留在它自己的目录，
 因为它们的表头/排序/合并约定只服务于那一条链。
 
 ## kallsyms/<token>.ksg

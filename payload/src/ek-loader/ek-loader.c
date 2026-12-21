@@ -164,23 +164,29 @@ static void print_name_list(const char *key, char **names, int n)
     for (int i = 0; i < n; i++) printf("%s=%s\n", key, names[i]);
 }
 
-/* /proc/kallsyms 一次性扫描，填充 want[] 里仍然为 0 的项 */
-static void kallsyms_fill(struct table *want)
+/* /proc/kallsyms 一次性扫描，填充 want[] 里仍然为 0 的项。
+ * 返回 1 表示文件读到了但所有地址都是 0 —— kptr_restrict 掩码，不是符号不存在。 */
+static int kallsyms_fill(struct table *want)
 {
     FILE *f = fopen("/proc/kallsyms", "r");
-    if (!f) return;
+    if (!f) return 0;
+    int lines = 0, nonzero = 0;
     char line[512];
     while (fgets(line, sizeof(line), f)) {
         char addr[32], type[8], name[256];
         if (sscanf(line, "%31s %7s %255s", addr, type, name) != 3) continue;
+        lines++;
+        uint64_t a = strtoull(addr, NULL, 16);
+        if (a) nonzero++;
         for (int i = 0; i < want->n; i++) {
             if (want->v[i].addr == 0 && strcmp(want->v[i].name, name) == 0) {
-                want->v[i].addr = strtoull(addr, NULL, 16);
+                want->v[i].addr = a;
                 break;
             }
         }
     }
     fclose(f);
+    return lines > 0 && nonzero == 0;
 }
 
 static int patch_cmd(int argc, char **argv)
@@ -265,7 +271,7 @@ static int patch_cmd(int argc, char **argv)
         for (int k = 0; k < want.n; k++) if (!strcmp(want.v[k].name, name)) { skip = 1; break; }
         if (!skip) table_add(&want, name, 0);
     }
-    if (want.n) kallsyms_fill(&want);
+    int masked = want.n ? kallsyms_fill(&want) : 0;
 
     int patched = 0, fallback = 0, missing = 0;
     char **miss = (char **)calloc((size_t)(nsym + 1), sizeof(char *));
@@ -376,6 +382,8 @@ static int patch_cmd(int argc, char **argv)
     }
 
     if (missing) {
+        if (masked) printf("KALLSYMS_MASKED=1\nWHY=kallsyms_masked\n");
+        else printf("WHY=missing_syms\n");
         printf("PATCH_RC=1\nPATCHED=%d\nFALLBACK=%d\nMISSING=%d\n", patched, fallback, missing);
         print_name_list("MISSING_SYM", miss, missing);
         free(miss);
@@ -533,7 +541,7 @@ static int anchor_cmd(int argc, char **argv)
     /* 用 kallsyms 再取一份实时值做对照 */
     struct table live = {0};
     for (int i = 0; i < want.n; i++) table_add(&live, want.v[i].name, 0);
-    kallsyms_fill(&live);
+    (void)kallsyms_fill(&live);
     int ok = 0, miss = 0;
     for (int i = 0; i < want.n; i++) {
         uint64_t l = live.v[i].addr;
