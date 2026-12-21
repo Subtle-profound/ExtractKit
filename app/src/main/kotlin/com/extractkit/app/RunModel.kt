@@ -173,9 +173,13 @@ internal fun backendOf(
     ek: Boolean = false,
     ek99235: Boolean = false,
     ek143204: Boolean = false,
+    ek98260: Boolean = false,
+    ek99490: Boolean = false,
 ): String =
     when {
-        // 与 selectedChain() 的路由顺序保持一致：143204 > 53361 > 99235 > 99491(wacom) > 默认。
+        // 与 selectedChain() 的路由顺序保持一致。
+        ek99490 -> "CVE-2026-99490 · Wacom worktouch"
+        ek98260 -> "CVE-2026-98260 · POSIX timer UAF"
         ek143204 -> "CVE-2026-143204 · TCP OOO-queue UAF"
         ek -> "CVE-2026-53361 · 内核提权链"
         ek99235 -> "CVE-2026-99235 · tracefs hist UAF"
@@ -311,7 +315,10 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // 判失败，真机上 99491 明明 late_load=true 却显示「无法读取 /proc/modules」。
         // 口径：模块列表读得到就以它为准（ABSENT 仍然算没注册）；读不到而链自己说 ready 才按链判成功。
         val chainReady = sawKsuReady(chain)
-        val success = loaded || (state == ModuleObservation.UNKNOWN && chainReady)
+        // M6 链：注册/交接是硬闸，链失败时即使模块碰巧已在也不算成功。
+        val m6 = chain?.stage?.startsWith("EK_M6") == true
+        val success = if (m6) chain!!.ok && (loaded || state == ModuleObservation.UNKNOWN)
+        else loaded || (state == ModuleObservation.UNKNOWN && chainReady)
         rooted = success
         // 三层口径（用户口径 ③④⑤）：状态栏只放最短的词（m02414），长句只进日志。
         //   链没跑完 / 链自己失败 → 报链原因（R0..R13、payload_tampered、ENOEXEC…）；
@@ -358,6 +365,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      */
     private fun sawKsuReady(chain: Outcome?): Boolean {
         if (chain == null || !chain.ok) return false
+        if (chain.stage.startsWith("EK_M6")) return true
         if (chain.detail?.contains(KSU_READY_MARKER) == true) return true
         return seenThisRun.any { it.contains(KSU_READY_MARKER) }
     }
@@ -649,6 +657,8 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     private fun selectedChain(app: Application): ChainKind {
         val b = app.getSharedPreferences("backend", Context.MODE_PRIVATE)
         return when {
+            b.getBoolean("useEk99490", false) -> ChainKind.EK99490
+            b.getBoolean("useEk98260", false) -> ChainKind.EK98260
             b.getBoolean("useEk143204", false) -> ChainKind.EK143204
             b.getBoolean("useEk53361", false) -> ChainKind.EK53361
             b.getBoolean("useEk99235", false) -> ChainKind.EK99235
@@ -686,6 +696,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             when (plan.kind) {
+                ChainKind.EK98260, ChainKind.EK99490 -> runEkM6(plan.kind, managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK143204 -> runEk143204(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK53361 -> runEk53361(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK99235 -> runEk99235(managerPkg.orEmpty(), plan.kernel)
@@ -774,6 +785,19 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      * 第五条链（CVE-2026-143204）。与 53361 的差异全在载荷侧：uar 拿到 uid0 后不退出，
      * 由它 fork 出的 post.sh（uid 0）跑 ksu_stage.sh 并把 uar 杀掉，这里只等 verdict 行。
      */
+    private suspend fun runEkM6(kind: ChainKind, managerPkg: String, kernel: String) {
+        val app = getApplication<Application>()
+        val label = if (kind == ChainKind.EK98260) "EK-98260（POSIX timer k_itimer UAF）" else "EK-99490（Wacom worktouch 写原语）"
+        val mode = app.getSharedPreferences("backend", Context.MODE_PRIVATE).getString("loaderMode", "kopatch") ?: "kopatch"
+        log("==== start: " + label + " mode=" + mode + " · kernel=" + kernel + " · mgr=" + managerPkg + " ====")
+        val outcome = withContext(Dispatchers.IO) {
+            M6Runner.run(app, kind, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase, loaderMode = mode)
+        }
+        log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
+        logDetail(outcome.detail)
+        settleOnModule(managerPkg, outcome)
+    }
+
     private suspend fun runEk143204(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
         log("==== start: EK-143204（uar → uid0 → ksu_stage）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")

@@ -34,6 +34,10 @@ internal enum class ChainKind {
      * 表里没有就没有 profile，现场也生成不出来（要镜像的 kallsyms + BTF）。
      */
     EK143204,
+    /** CVE-2026-98260：M6+Forge 原生 POSIX timer / k_itimer 链。 */
+    EK98260,
+    /** CVE-2026-99490：M6+Forge 原生 Wacom worktouch 链。 */
+    EK99490,
 }
 
 /** 门口拒绝的两串字：title 上状态栏（最短词），detail 只进日志（用户 m02414）。 */
@@ -65,6 +69,13 @@ internal object ChainGate {
                 "EK-143204：" + Ek143204Table.summary() + "；" + rel +
                     " 不在表内，本机也还没标定出它的 profile；上游用 strcmp 整串比对 uname -r，差一个字符就拒跑，" +
                     "不做前缀/KMI 放宽。去「标定」页导入这颗内核的 boot.img 再生成一份",
+            )
+
+            ChainKind.EK98260, ChainKind.EK99490 -> if (M6Runner.profileFor(kind, kernel) != null) null
+            else GateBlock(
+                "无内核匹配",
+                kind.name + "：随包 M6 表只支持 6.1.157-android14-11-g84ffa64b710b / g7db56fb8f741" +
+                    (if (kind == ChainKind.EK99490) " / geea2a15bc40e" else "（geea 已修复）") + "；当前 " + rel,
             )
         }
     }

@@ -166,6 +166,8 @@ internal fun BackendSheet(onClose: () -> Unit) {
     var useEk53361 by remember { mutableStateOf(prefs.getBoolean("useEk53361", false)) }
     var useEk99235 by remember { mutableStateOf(prefs.getBoolean("useEk99235", false)) }
     var useEk143204 by remember { mutableStateOf(prefs.getBoolean("useEk143204", false)) }
+    var useEk98260 by remember { mutableStateOf(prefs.getBoolean("useEk98260", false)) }
+    var useEk99490 by remember { mutableStateOf(prefs.getBoolean("useEk99490", false)) }
     var wacomMode by remember { mutableStateOf(prefs.getString("wacomMode", "tracefs") ?: "tracefs") }
 
     // 99491 tracefs 是默认（未选其它链时）。9.527（m21649）：99491 只保留 tracefs 一支。
@@ -175,25 +177,31 @@ internal fun BackendSheet(onClose: () -> Unit) {
         ek: Boolean = false,
         ek99235: Boolean = false,
         ek143204: Boolean = false,
+        ek98260: Boolean = false,
+        ek99490: Boolean = false,
     ) {
         useEk99491tracefs = wacom
         wacomMode = mode
         useEk53361 = ek
         useEk99235 = ek99235
         useEk143204 = ek143204
+        useEk98260 = ek98260
+        useEk99490 = ek99490
         prefs.edit()
             .putBoolean("useEk99491tracefs", wacom)
             .putString("wacomMode", mode)
             .putBoolean("useEk53361", ek)
             .putBoolean("useEk99235", ek99235)
             .putBoolean("useEk143204", ek143204)
+            .putBoolean("useEk98260", ek98260)
+            .putBoolean("useEk99490", ek99490)
             .apply()
         // instead of leaving the sheet open on top of the card it just changed.
         onClose()
     }
 
     Sheet("执行链路", onClose) {
-        val plain = !useEk53361 && !useEk99235 && !useEk143204
+        val plain = !useEk53361 && !useEk99235 && !useEk143204 && !useEk98260 && !useEk99490
         RowItem(
             "CVE-2026-53361 · 内核提权链",
             "环境闸门 → 泄漏 cred → 写权限 → uid0 → 装模块",
@@ -221,6 +229,20 @@ internal fun BackendSheet(onClose: () -> Unit) {
             "purge 释放父仍持指针的 skb · 32 位减法写 cred",
             if (useEk143204) SheetOk else SheetSub,
             { pick(ek143204 = true) },
+            null,
+        )
+        RowItem(
+            "CVE-2026-98260 · POSIX timer UAF",
+            "M6+Forge 原生链 · k_itimer 假 cred · kopatch / lateload（6.1.157）",
+            if (useEk98260) SheetOk else SheetSub,
+            { pick(ek98260 = true) },
+            null,
+        )
+        RowItem(
+            "CVE-2026-99490 · Wacom worktouch",
+            "M6+Forge 原生链 · cred caps 写原语 · kopatch（6.1.157）",
+            if (useEk99490) SheetOk else SheetSub,
+            { pick(ek99490 = true) },
             null,
         )
     }
@@ -654,11 +676,15 @@ internal fun KernelSheet(
     ek: Boolean = false,
     ek99235: Boolean = false,
     ek143204: Boolean = false,
+    ek98260: Boolean = false,
+    ek99490: Boolean = false,
     onClose: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val cur = remember { System.getProperty("os.version").orEmpty() }
     val title = when {
+        ek99490 -> "CVE-2026-99490 内置内核表"
+        ek98260 -> "CVE-2026-98260 内置内核表"
         ek143204 -> "CVE-2026-143204 内置内核表"
         ek99235 -> "CVE-2026-99235 内置内核表"
         ek -> "CVE-2026-53361 内置内核表"
@@ -749,6 +775,23 @@ internal fun KernelSheet(
                             SheetSub,
                         )
                     }
+                }
+            }
+            ek98260 || ek99490 -> {
+                val mk = if (ek99490) ChainKind.EK99490 else ChainKind.EK98260
+                val rels = listOf(
+                    "6.1.157-android14-11-g84ffa64b710b",
+                    "6.1.157-android14-11-g7db56fb8f741",
+                    "6.1.157-android14-11-geea2a15bc40e",
+                )
+                rels.forEach { rel ->
+                    val hit = cur == rel && M6Runner.profileFor(mk, rel) != null
+                    val cut = rel.indexOf("-android")
+                    RowItem(
+                        rel.substring(0, cut), rel.substring(cut + 1),
+                        if (hit) SheetOk else SheetSub,
+                        trailing = if (hit) "★ 本机" else if (rel.endsWith("geea2a15bc40e")) "98260 已修复" else "已内置",
+                    )
                 }
             }
             // EK-W1：wacom UAF 链，常量按 build 编死，名单外一律拒跑

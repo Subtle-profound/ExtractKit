@@ -40,13 +40,15 @@
     },
     {
       "path": "payload/ek99491tracefs/ek99491tracefs-6.6",
-      "size": 131776,
-      "sha256": "862425225847c065e9d399c50751195c12acf69ef5ae3d25e3d808839ca03d39",
-      "origin": "_upstream-live 99491 revision C（第三方 KSU 段无源码）",
-      "reproducible": "partial",
+      "size": 129176,
+      "sha256": "ddffc12abfeeb2de858a9d2b8f9607cafb8647461ad94952dd80c5b9222850f4",
+      "origin": "payload/src/ek99491 (exp.c + EK_FINALIZE_SH 交接) 由本仓 NDK r30 重编 strip",
+      "reproducible": "yes",
       "required": [
         "[+] ksu ready",
-        "sig_enforce"
+        "EK_FINALIZE_SH",
+        "finit_module",
+        "tracefs"
       ],
       "forbidden": []
     },

@@ -1,0 +1,17 @@
+release=6.1.157-android14-11-geea2a15bc40e
+hid_sites=0xffffffc009042208,0xffffffc009042208
+wacom_sites=0xffffffc008af97e4
+data_sites=0xffffffc008afb914,0xffffffc008afb914
+uhid_hid_driver=0xffffffc00a67c310
+uhid_hid_start=0xffffffc008ac6418
+skb_site=0xffffffc0080c9e58
+hid_open_report=0xffffffc0090407ac
+wacom_hid_str=0xffffffc009669bd8
+uhid_raw_request=0xffffffc008ac6864
+selinux_state=0xffffffc00a84b3a8
+wacom_udev_list_lock=0xffffffc00a682090
+cred_site_low21=0x4b708
+worker_link=0xffffffc008ac7c1c
+wacom_driver=0xffffffc00a681c98
+selinux_avc=0xffffffc00a849b88
+avc_node_site_low21=0x1778e4

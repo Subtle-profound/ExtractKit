@@ -172,10 +172,10 @@ class RunModelTest {
         // 一个定义 + 四个调用（三条链 + 门口那次「模块已在」早退）。
         // 98937、CALIB 两条链删除后各少一个调用点。
         // 9.682：第五条链（EK-143204）多一处调用点，5 → 6。
-        assertEquals(6, Regex("settleOnModule\\(").findAll(src).count())
+        assertEquals(7, Regex("settleOnModule\\(").findAll(src).count())
         // 每条链把自己的 Outcome 交给同一个裁决点：失败原因以链路自身为准。
-        assertEquals(5, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
-        assertEquals(4, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
+        assertEquals(6, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
+        assertEquals(5, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
         assertTrue(src.contains("failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)"))
         assertTrue(src.contains("managerNotRegisteredText()"))
         assertTrue(src.contains("moduleUnknownText()"))
@@ -186,7 +186,8 @@ class RunModelTest {
         assertFalse(src.contains("settleOnModule(managerPkg = null)"))
         // 9.693（用户 m13945）：模块列表读得到就以它为准；只有读不到（UNKNOWN）时才允许链自己的
         // ksu ready 顶上 —— 真机上 Shizuku 中途掉线，99491 明明 late_load=true 却被判失败。
-        assertTrue(src.contains("val success = loaded || (state == ModuleObservation.UNKNOWN && chainReady)"))
+        assertTrue(src.contains("val success = if (m6) chain!!.ok && (loaded || state == ModuleObservation.UNKNOWN)"))
+        assertTrue(src.contains("else loaded || (state == ModuleObservation.UNKNOWN && chainReady)"))
         assertTrue(src.contains("rooted = success"))
         assertTrue(src.contains("val state = moduleObservation(waitMs)"))
         assertFalse(src.contains("rooted = outcome.ok"))
