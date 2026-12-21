@@ -45,9 +45,11 @@ internal object M6Runner {
     }
 
     /**
-     * 随包 route 只带三套 release 的资产；98260 在 geea2a15bc40e 上已修复。
-     * ctx 非空时放宽白名单：只要本机 boot.img 标定过该 release，就用随包通用模板名承载生成版 profile
-     * （生成版的符号地址来自本机 kallsyms，复合站点继承同 KMI 模板），不要求命中三组硬编码。
+     * 随包只带三套 release 的 profile 资产，但两条 M6 链的 profile 都是「地址 + 几何 + 少量模板站点」，
+     * 可由本机 boot.img 的 kallsyms/BL 现场生成（M6Calib.generate98260 / generate99490）。
+     * 因此内置表不再只认三组硬编码：只要 release 落在可适配内核家族（见 M6Calib.adaptableKernel），
+     * 即使尚未标定也先返回通用模板名，标定页/运行期据此放行；逐 boot 逆向证据见 docs/m6-boot-adaptation.md。
+     * 98260 在 geea2a15bc40e 上漏洞已修复，任何模式都返回 null。
      */
     internal fun profileFor(kind: ChainKind, kernel: String, ctx: Context? = null): String? {
         val g84 = "6.1.157-android14-11-g84ffa64b710b"
@@ -68,7 +70,14 @@ internal object M6Runner {
             else -> null
         }
         if (bundled != null) return bundled
-        if (ctx != null && M6ProfileStore.bytesFor(ctx, kind, kernel) != null)
+        // 本函数只服务两条 M6 链；53361/99235/143204 等链不在此表内。
+        if (kind != ChainKind.EK98260 && kind != ChainKind.EK99490) return null
+        if (kind == ChainKind.EK98260 && M6Calib.is98260Fixed(kernel)) return null
+        // 仅放行具备完整 kallsyms 的内核家族；其余（压缩/无 kallsyms / 5.4 之类）等真机标定出 profile 再说。
+        if (!M6Calib.adaptableKernel(kernel)) return null
+        // 99490 需 KernelLayout 提供 hid_req/data_req/wacomReq，5.15 布局未验证，暂不放行。
+        if (kind == ChainKind.EK99490 && !M6Calib.adaptable99490(kernel)) return null
+        if (ctx == null || M6ProfileStore.bytesFor(ctx, kind, kernel) != null)
             return if (kind == ChainKind.EK99490) "99490.profile" else "98260.json"
         return null
     }
@@ -95,7 +104,7 @@ internal object M6Runner {
         val label = if (kind == ChainKind.EK98260) "EK-98260" else "EK-99490"
         if (managerPkg.isBlank()) return Outcome(false, "EK_M6_NO_MANAGER", "没有根管理器包名")
         val profName = profileFor(kind, kernel, ctx)
-            ?: return Outcome(false, "EK_M6_NO_KERNEL", "$label：内核 $kernel 既不在随包 M6 表，也没有本机 boot.img 标定档（随包仅 6.1.157 g84ffa/g7db" + (if (kind == ChainKind.EK99490) "/geea" else "") + "）")
+            ?: return Outcome(false, "EK_M6_NO_KERNEL", "$label：内核 $kernel 不在可适配 M6 家族（6.1/6.6/6.12 GKI，需完整 kallsyms），或 98260 在该内核已修复；请先标定 boot.img")
         val mode = if (loaderMode == "lateload") "lateload" else "kopatch"
         if (kind == ChainKind.EK99490 && mode == "lateload")
             return Outcome(false, "EK_M6_LATELOAD_COUPLED", "EK-99490 的 credload 内建 finit_module 装载主 KO，无法分离为 ksud late-load；未开火、未写 armed")
@@ -111,7 +120,33 @@ internal object M6Runner {
             pushes.add(Triple("$BUNDLE/scripts/$n", b, n.endsWith(".sh")))
         }
         // 本机标定过的内核优先用生成版 profile 覆盖同名的随包模板（只换字节，路径/env 不变）。
-        val generatedProfile = M6ProfileStore.bytesFor(ctx, kind, kernel)
+        var generatedProfile = M6ProfileStore.bytesFor(ctx, kind, kernel)
+        if (generatedProfile == null && M6Calib.adaptableKernel(kernel) &&
+            (kind == ChainKind.EK98260 || M6Calib.adaptable99490(kernel))) {
+            // 标定流程在 CalibrationModel 里同时落了 EkSymsStore（NAME 0xADDR）和 M6ProfileStore。
+            // 若 profile 被清理但符号表还在，这里用同一份生成器补回来（复合站点继承模板）。
+            val symText = EkSymsStore.textFor(ctx, kernel)?.toString(Charsets.UTF_8)
+            if (!symText.isNullOrBlank()) {
+                val sm = linkedMapOf<String, Long>()
+                for (ln in symText.lineSequence()) {
+                    val t = ln.trim()
+                    if (t.isEmpty() || t.startsWith("#")) continue
+                    val p = t.split(Regex("\\s+"), limit = 2)
+                    if (p.size == 2) p[1].toLongOrNull()?.let { sm[p[0]] = it }
+                }
+                val gen = if (kind == ChainKind.EK98260)
+                    M6Calib.generate98260(kernel, ByteArray(0), sm, 0L)
+                else {
+                    val tpl = asset(ctx, "$ASSET/profiles/99490.profile")?.toString(Charsets.UTF_8)
+                    M6Calib.generate99490(kernel, ByteArray(0), sm, 0L, tpl)
+                }
+                if (gen.first != null) {
+                    generatedProfile = gen.first!!.toByteArray(Charsets.UTF_8)
+                    M6ProfileStore.save(ctx, kind, kernel, gen.first!!)
+                    log("· $label: 本机符号表现生成 $kernel profile（复合站点继承模板）")
+                }
+            }
+        }
         for (n in PROFILES) {
             var b = asset(ctx, "$ASSET/profiles/$n") ?: return Outcome(false, "EK_M6_NO_ASSET", "apk 缺少 payload/m6/profiles/$n")
             if (n == profName && generatedProfile != null) {

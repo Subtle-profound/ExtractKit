@@ -6,9 +6,16 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib", "staticlib"]
 
+[features]
+default = []
+gui = ["dep:egui", "dep:egui_glow", "dep:glow"]
+
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+egui = { version = "0.31", optional = true }
+egui_glow = { version = "0.31", optional = true }
+glow = { version = "0.16", optional = true }
 
 [profile.release]
 opt-level = 3

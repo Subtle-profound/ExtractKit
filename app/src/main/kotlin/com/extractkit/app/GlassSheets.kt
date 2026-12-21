@@ -699,6 +699,45 @@ private fun saveQrToGallery(ctx: android.content.Context) {
 
 /* ---------------- 已适配内核 ---------------- */
 
+/** D:/boot 全部 boot 逐镜像逆向清单（证据见 docs/m6-boot-adaptation.md）；98260/99490 内置表按此渲染，不再只列三台 6.1.157。 */
+private val M6_BOOT_KERNELS = listOf(
+    // 5.15（98260 可现算；99490 布局未放行）
+    "5.15.194-android13-8-gd1cdcc28f0f7",
+    "5.15.197-g6cd3806ca286-dirty",
+    // 6.1.128
+    "6.1.128-android14-11-g52c266270871",
+    "6.1.128-android14-11-gdb3dc12cc397",
+    // 6.1.157（geea 漏洞已修，98260 禁火；g84/g7db 为随包 profile）
+    "6.1.157-android14-11-g08de1e2b38ba",
+    "6.1.157-android14-11-g17aaa32c57d4",
+    "6.1.157-android14-11-g2646292297b1",
+    "6.1.157-android14-11-g3306a328b7be",
+    "6.1.157-android14-11-g84ffa64b710b",
+    "6.1.157-android14-11-g7db56fb8f741",
+    "6.1.157-android14-11-g8ad5c88ab453",
+    "6.1.157-android14-11-gaaa383620ebf",
+    "6.1.157-android14-11-gce4c681b9fb2",
+    "6.1.157-android14-11-gce4e205aeafb",
+    "6.1.157-android14-11-maybe-dirty",
+    "6.1.157-android14-11-geea2a15bc40e",
+    // 6.6
+    "6.6.30-android15-8-g1717db422626-abogki388572729-4k",
+    "6.6.30-android15-8-ge59d9bc7b81b-4k",
+    "6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k",
+    "6.6.118-android15-8-g0908354dac1b-ab16143355-4k",
+    "6.6.118-android15-8-ga812a1946391-abogki576098434-4k",
+    "6.6.118-android15-8-gf17133276a57-abogki518694926-4k",
+    "6.6.118-android15-8-g554929766a0d-abogki544555896-4k",
+    "6.6.118-android15-8-g893e848657cc-4k",
+    "6.6.139-android15-8-g160d27909d27-abogki586174352-4k",
+    // 6.12
+    "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k",
+    "6.12.58-android16-6-g42fcf008ff5c-abogki504518581-4k",
+    "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k",
+    "6.12.69-android16-6-g5fd39602326e-ab16372235-4k",
+    "6.12.81-android16-6-g890797cbdad4-abogki586174351-4k",
+)
+
 @Composable
 internal fun KernelSheet(
     wacom: Boolean = false,
@@ -806,20 +845,34 @@ internal fun KernelSheet(
                     }
                 }
             }
+            // EK-M6（98260/99490）：逐镜像名单来自 D:/boot 逆向（docs/m6-boot-adaptation.md），
+            // 不再只列三台 6.1.157；可适配/可现算状态见 M6Calib，命中本机才亮「★ 本机」。
             ek98260 || ek99490 -> {
                 val mk = if (ek99490) ChainKind.EK99490 else ChainKind.EK98260
-                val rels = listOf(
-                    "6.1.157-android14-11-g84ffa64b710b",
-                    "6.1.157-android14-11-g7db56fb8f741",
-                    "6.1.157-android14-11-geea2a15bc40e",
-                )
-                rels.forEach { rel ->
+                M6_BOOT_KERNELS.forEach { rel ->
                     val hit = cur == rel && M6Runner.profileFor(mk, rel) != null
                     val cut = rel.indexOf("-android")
+                    val ver = if (cut > 0) rel.substring(0, cut) else rel
+                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
+                    val fixed = ek98260 && M6Calib.is98260Fixed(rel)
+                    val canRun = if (ek99490) M6Calib.adaptable99490(rel) else M6Calib.adaptableKernel(rel)
+                    val trailing = when {
+                        hit -> "★ 本机"
+                        fixed -> "漏洞已修复"
+                        canRun -> "可动态生成"
+                        else -> "需 kallsyms 完备"
+                    }
                     RowItem(
-                        rel.substring(0, cut), rel.substring(cut + 1),
+                        ver, rest,
                         if (hit) SheetOk else SheetSub,
-                        trailing = if (hit) "★ 本机" else if (rel.endsWith("geea2a15bc40e")) "98260 已修复" else "已内置",
+                        trailing = trailing,
+                    )
+                }
+                if (M6_BOOT_KERNELS.none { it == cur }) {
+                    RowItem(
+                        "当前内核不在内置表",
+                        "有完整 kallsyms 时可现场生成 profile",
+                        SheetSub,
                     )
                 }
             }

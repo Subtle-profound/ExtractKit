@@ -119,14 +119,6 @@ class CalibrationModelTest {
         assertEquals("53361 AF_UNIX GC,99235 tracefs,99491 Wacom,143204 OOO-queue,98260 POSIX-timer,99490 Wacom-write", CHAIN_NAMES.joinToString(","))
     }
 
-    @Test
-    fun chainHintReflectsDynamic98260And99490Layouts() {
-        assertTrue(CHAIN_HINT.contains("98260"))
-        assertTrue(CHAIN_HINT.contains("动态生成"))
-        assertTrue(CHAIN_HINT.contains("99490"))
-        assertTrue(CHAIN_HINT.contains("6.1/6.6/6.12"))
-    }
-
     // N/6 汇总结论文案必须点出两条 M6 链动态生成；钉在源码结构上，防文案回归。
     @Test
     fun verdictTextReflectsDynamic98260And99490() {

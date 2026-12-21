@@ -1,6 +1,9 @@
 package com.extractkit.app
 
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.Dp
@@ -52,6 +55,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -812,29 +816,32 @@ private fun GlassHomeContent(
     val density = LocalDensity.current
     val cornerPx = with(density) { 30.dp.toPx() }
     val shape = remember(cornerPx) { RoundedRectShape(cornerPx) }
+    val homeScroll = rememberScrollState()
 
     Box(Modifier.fillMaxSize()) {
         // 长内核名 / 多设置项会把面板顶出屏幕：必须能滚，且要避让底部手势栏。
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(homeScroll)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                Modifier.fillMaxWidth().cardEnter(0, entered),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "ExtractKit",
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = pal.ink,
-                    modifier = Modifier.weight(1f),
-                )
-                ThemeSwitch(backdrop = backdrop, onTheme = onTheme)
+            FadingTitle(scroll = homeScroll, maskColor = pal.card, height = 72.dp) {
+                Row(
+                    Modifier.fillMaxWidth().cardEnter(0, entered),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "ExtractKit",
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pal.ink,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ThemeSwitch(backdrop = backdrop, onTheme = onTheme)
+                }
             }
 
             GlassRow(
@@ -1910,45 +1917,94 @@ private fun watermarkArt(width: Int): WatermarkArt? {
  */
 @Composable
 private fun ThemeSwitch(backdrop: com.kyant.backdrop.Backdrop, onTheme: () -> Unit) {
-    // dark 只在这里读：开关自己重组，不牵动整页
+    // 需求6：DawnUI Day Night —— 太阳滑到另一侧被蚀成月亮、八射线自转、星星浮现。
     val dark = EkTheme.dark
-    val pal = paletteFor(EkTheme.mixCoarse)
     val reduce = LocalGlassReducedMotion.current
     val t by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (dark) 1f else 0f,
         animationSpec = if (reduce) androidx.compose.animation.core.snap<Float>()
-            else androidx.compose.animation.core.tween(GlassMotion.STATE_MS, easing = GlassMotion.EASE_OUT),
-        label = "themeTab",
+            else androidx.compose.animation.core.tween(600, easing = GlassMotion.EASE_OUT),
+        label = "dawnDayNight",
     )
-    val w = 78.dp
-    val h = 38.dp
-    val pad = 3.dp
-    val segW = (w - pad * 2) / 2f
+    // 射线匀速自转：白天可见、夜里随蚀月淡出；减弱动态时冻结。
+    val spinAngle = if (reduce) 0f else {
+        val spin = rememberInfiniteTransition(label = "dawnSpin")
+        spin.animateFloat(0f, 360f,
+            androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(8000, easing = LinearEasing)
+            ), label = "dawnSpinAngle").value
+    }
     val capsule = remember { com.kyant.shapes.CapsuleShape() }
-    // 外层 48dp 触控区（视觉仍 78x38），按压走统一玻璃反馈。
     Box(
-        Modifier.size(w, 48.dp).glassClickable(onClick = onTheme),
+        Modifier.size(100.dp, 46.dp).glassClickable(onClick = onTheme),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(w, h)
-                .glassSwitch(backdrop, capsule),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(x = pad + segW * t)
-                    .size(segW, h - pad * 2)
-                    .glassTab(backdrop, capsule)
+        Canvas(Modifier.size(100.dp, 46.dp)) {
+            val dayTrack = Color(0xFFBDBDBD)
+            val nightTrack = Color(0xFF1A1A1A)
+            val track = androidx.compose.ui.graphics.lerp(dayTrack, nightTrack, t)
+            // 轨道：胶囊圆角 + 内阴影（inset 顶光用一圈深色描边近似）。
+            drawRoundRect(
+                color = track,
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
+                size = size,
             )
-            Row(Modifier.fillMaxSize().padding(horizontal = pad)) {
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    SunMark(active = !dark, lit = Color(0xFFF0A020), dim = pal.chevron)
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.25f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
+                size = size,
+                style = Stroke(width = 2f),
+            )
+
+            val knobR = 18.dp.toPx()      // 直径 36px
+            val knobX = 5.dp.toPx() + 54.dp.toPx() * t  // 左侧 5px → 平移 54px
+            val knobY = size.height / 2f
+            val knobC = Offset(knobX, knobY)
+
+            // 星星（夜里浮现、1.6s 呼吸）：先画在轨道上、再画旋钮覆盖其上。
+            val starAlpha = (t * t).coerceIn(0f, 1f)
+            if (starAlpha > 0.01f) {
+                val twinkle = 0.625f + 0.375f * kotlin.math.cos(spinAngle * (8000f / 1600f) * Math.PI.toFloat() / 180f)
+                val starColor = Color.White.copy(alpha = starAlpha * twinkle)
+                listOf(
+                    Offset(size.width * 0.16f, size.height * 0.26f),
+                    Offset(size.width * 0.30f, size.height * 0.62f),
+                    Offset(size.width * 0.20f, size.height * 0.78f),
+                ).forEach { p -> drawCircle(starColor, radius = 1.5.dp.toPx(), center = p) }
+            }
+
+            // 八条射线：白天亮、夜里随蚀月淡出，绕旋钮中心按 spinAngle 旋转。
+            val rayAlpha = (1f - t).coerceIn(0f, 1f)
+            if (rayAlpha > 0.01f) {
+                val rayColor = Color.White.copy(alpha = rayAlpha)
+                val r0 = knobR * 0.72f
+                val r1 = knobR * 1.05f
+                for (i in 0 until 8) {
+                    val a = (spinAngle + i * 45f) * Math.PI.toFloat() / 180f
+                    val cs = kotlin.math.cos(a); val sn = kotlin.math.sin(a)
+                    drawLine(
+                        color = rayColor,
+                        start = Offset(knobC.x + cs * r0, knobC.y + sn * r0),
+                        end = Offset(knobC.x + cs * r1, knobC.y + sn * r1),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
                 }
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    MoonMark(active = dark, lit = Color(0xFF6E7BFF), dim = pal.chevron)
+            }
+
+            // 旋钮本体：白日轮，夜里整体转 -30° 并被遮罩蚀成月牙。
+            withTransform({
+                rotate(degrees = -30f * t, pivot = knobC)
+            }) {
+                drawCircle(Color.White, radius = knobR, center = knobC)
+                // 遮罩圆：scale 0→1，盖住日轮右上一块 → 剩下左下月牙。
+                val maskScale = t
+                if (maskScale > 0.01f) {
+                    drawCircle(
+                        color = nightTrack,
+                        radius = knobR * 0.92f * maskScale,
+                        center = Offset(knobC.x + knobR * 0.55f, knobC.y - knobR * 0.45f),
+                    )
                 }
             }
         }

@@ -78,16 +78,16 @@ class FindSurfaceMorphTest {
         assertTrue("only forward animation completion opens the gate", find.contains("finishedListener = { if (matched) morphLanded.value = true }"))
         assertTrue("reverse or cancellation resets the landing flag", find.contains("LaunchedEffect(matched) { if (!matched) morphLanded.value = false }"))
         assertFalse("overshoot may cross 0.995 long before it lands", find.contains("morph >= 0.995f"))
-        assertTrue("slot height is gated too", find.contains("targetValue = if (d.visible && revealDownload) 50.dp else 0.dp"))
+        assertTrue("slot height is gated too", find.contains("targetValue = if (d.visible && revealDownload && anyDownloadVisible) 50.dp else 0.dp"))
         assertFalse("old ungated slot target must be gone", find.contains("targetValue = if (d.visible) 50.dp else 0.dp"))
         val dl = tabs.substringAfter("private fun DlGoCapsule(").substringBefore("internal fun TabFind(")
         assertTrue(dl.contains("reveal: Boolean"))
-        assertTrue("pre-reveal alpha is zero, not absent", dl.contains("targetValue = if (reveal && visible && !exiting) 1f else 0f"))
+        assertTrue("pre-reveal alpha is zero, not absent", dl.contains("targetValue = if (reveal && visible && !exiting && !collapse) 1f else 0f"))
                 // 9.688（m11905）：双胶囊同一行 —— 左「下载全量包」、右「下载 boot.img」，共用一道 reveal。
         assertTrue(
             "capsules are composed while gated so their enter springs from zero",
             compact(find).contains("if(d.visible){") &&
-                compact(find).contains("Row(horizontalArrangement=Arrangement.spacedBy(8.dp)"),
+                compact(find).contains("Row(horizontalArrangement=Arrangement.Center,"),
         )
         assertEquals("门内两个 DlCapsule 调用（左全量包 / 右 boot.img）", 2, count(find, "DlCapsule("))
         assertEquals("两个下载胶囊都在同一道 reveal 门后面", 2, Regex("reveal = revealDownload,").findAll(find).count())

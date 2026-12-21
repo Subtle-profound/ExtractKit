@@ -66,10 +66,6 @@ internal val CHAIN_NAMES = listOf(
     "143204 OOO-queue", "98260 POSIX-timer", "99490 Wacom-write",
 )
 
-/** M6 两条链的适配范围说明，标定页常驻展示（9.702 动态 profile 联动）。 */
-internal const val CHAIN_HINT =
-    "98260 可按本机 boot 动态生成 profile（geea 等已修复内核除外）；99490 按 6.1/6.6/6.12 布局动态生成 profile"
-
 /**
  * 标定页的全部逻辑：解析 boot.img → 出 offsets / 符号表 / call site → 组 profile → 存/分享/下发。
  *

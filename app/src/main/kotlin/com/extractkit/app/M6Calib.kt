@@ -85,9 +85,28 @@ internal object M6Calib {
         Triple("cred_low21", "prepare_creds", "kmem_cache_alloc_noprof"),
     )
 
-    internal fun supported98260(release: String): String = when (release) {
-        GEEA -> "✗ 98260 POSIX-timer：$release 上该漏洞已修复"
-        else -> "△ 98260 POSIX-timer：可按本机 boot 动态生成 profile（需完整 kallsyms + BL 锚点）"
+    internal fun is98260Fixed(release: String): Boolean =
+        release == GEEA || release.contains("geea2a15bc40e")
+
+    /**
+     * 内置表可适配内核家族（无需硬编码 build id）。
+     * 99490：6.1/6.6/6.12 GKI 家族，生成器依赖 KernelLayout 定 hid_req/data_req/wacomReq。
+     * 98260：算法只用 5 符号 + 3 个 BL 锚点，与版本布局无关；D:/boot/ 里 5.15 的两个 build
+     * 符号齐全，探针实测 miss98260=0，因此也纳入可适配家族（6.1.157-geea 漏洞已修复另行锁死）。
+     * 逐 boot 逆向证据（符号、BL 锚点、装载器约束）见 docs/m6-boot-adaptation.md。
+     * 5.4 等无 kallsyms 的内核不在此列；5.15 的 99490 因布局常数不同暂不放行。
+     */
+    internal fun adaptableKernel(release: String): Boolean =
+        KernelLayout.of(release) != null || release.startsWith("5.15.")
+
+    /** 99490 的布局常数只覆盖了 6.1/6.6/6.12，5.15 需真机验证后再谈。 */
+    internal fun adaptable99490(release: String): Boolean =
+        KernelLayout.of(release) != null
+
+    internal fun supported98260(release: String): String = when {
+        is98260Fixed(release) -> "✗ 98260 POSIX-timer：$release 上该漏洞已修复"
+        adaptableKernel(release) -> "△ 98260 POSIX-timer：可按本机 boot 动态生成 profile（需完整 kallsyms + BL 锚点）"
+        else -> "○ 98260 POSIX-timer：需先用本机 boot.img 标定出 profile"
     }
 
     /** 上游 woshigenm/CVE-2026-98260 adapt.py 算法的 Kotlin 移植：从本机 kallsyms + boot 镜像现算 kernel_profile.h 的 12 个字段。 */

@@ -19,8 +19,14 @@ class M6RunnerTest {
         assertEquals("99490.profile", M6Runner.profileFor(ChainKind.EK99490, g84))
         assertEquals("99490-g7db56fb8f741.profile", M6Runner.profileFor(ChainKind.EK99490, g7db))
         assertEquals("99490-geea2a15bc40e.profile", M6Runner.profileFor(ChainKind.EK99490, geea))
-        assertNull(M6Runner.profileFor(ChainKind.EK99490, "6.6.118-android15"))
+        // 99490 已放宽到 6.1/6.6/6.12 GKI 家族（动态生成 profile 承载在通用模板名下）
+        assertEquals("99490.profile", M6Runner.profileFor(ChainKind.EK99490, "6.6.118-android15-8-g0908354dac1b"))
+        assertEquals("99490.profile", M6Runner.profileFor(ChainKind.EK99490, "6.12.58-android16-6-g142ddad31e60"))
         assertNull(M6Runner.profileFor(ChainKind.EK53361, g84))
+        // 98260 算法与布局无关，5.15 探针符号齐全，已纳入可适配家族；99490 仍限 6.x。
+        assertEquals("98260.json", M6Runner.profileFor(ChainKind.EK98260, "5.15.194-android13-8-gd1cdcc28f0f7"))
+        assertNull(M6Runner.profileFor(ChainKind.EK99490, "5.15.194-android13-8-gd1cdcc28f0f7"))
+        assertNull(M6Runner.profileFor(ChainKind.EK99490, "5.4.295-qgki-g0fb2656b2b50"))
     }
 
     @Test fun bundledRoutesCarryLoaderSwitch() {

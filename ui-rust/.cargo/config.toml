@@ -1,6 +1,12 @@
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+
 [target.aarch64-linux-android]
-linker = "aarch64-linux-android31-clang.cmd"
+linker = "D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android31-clang.cmd"
 
 [env]
-AR_aarch64_linux_android = "llvm-ar.exe"
-CC_aarch64_linux_android = "aarch64-linux-android31-clang.cmd"
+AR_aarch64_linux_android = "D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+CC_aarch64_linux_android = "D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android31-clang.cmd"
