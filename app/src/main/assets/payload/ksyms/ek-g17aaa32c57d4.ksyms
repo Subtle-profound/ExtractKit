@@ -1,5 +1,5 @@
 # release=6.1.157-android14-11-g17aaa32c57d4
-# names=261/261
+# names=269/269
 ___ratelimit 0xffffffc00811d0f0
 __alloc_pages 0xffffffc00815b5d8
 __arch_copy_from_user 0xffffffc00816a9c0
@@ -29,9 +29,12 @@ __rcu_read_lock 0xffffffc00806ce18
 __rcu_read_unlock 0xffffffc00806ce30
 __set_fixmap 0xffffffc0082c5c48
 __stack_chk_fail 0xffffffc00906dc74
+__sw_hweight64 0xffffffc00803aab4
 __task_pid_nr_ns 0xffffffc008232f68
 __tracepoint_sys_enter 0xffffffc00a572338
+__tracepoint_sys_exit 0xffffffc00a572380
 __wake_up 0xffffffc00802f3c0
+__warn_printk 0xffffffc00863c530
 _copy_to_iter 0xffffffc0080cbb20
 _ctype 0xffffffc0092be998
 _find_first_bit 0xffffffc0080a25ac
@@ -52,6 +55,7 @@ _raw_write_unlock_irq 0xffffffc00908580c
 abort_creds 0xffffffc00819a8d8
 alloc_uid 0xffffffc00845bd84
 alt_cb_patch_nops 0xffffffc00906d668
+anon_inode_getfd 0xffffffc0082bf29c
 anon_inode_getfile 0xffffffc0082bf050
 anon_inode_getfile_secure 0xffffffc0089f8a94
 arm64_use_ng_mappings 0xffffffc00a5c7a58
@@ -115,6 +119,7 @@ free_pages 0xffffffc00801da20
 free_uid 0xffffffc00808e424
 fsnotify_add_mark 0xffffffc008633da4
 fsnotify_alloc_group 0xffffffc00879e6bc
+fsnotify_destroy_group 0xffffffc00879e5a8
 fsnotify_destroy_mark 0xffffffc00821f3e4
 fsnotify_init_mark 0xffffffc00821fdd8
 fsnotify_put_group 0xffffffc0082201a8
@@ -128,6 +133,7 @@ groups_alloc 0xffffffc0089320ac
 groups_free 0xffffffc008284ff8
 groups_sort 0xffffffc008932108
 ihold 0xffffffc0080b2cb0
+init_cred 0xffffffc00a0d1d00
 init_mm 0xffffffc00a484018
 init_pid_ns 0xffffffc00a0d19c8
 init_task 0xffffffc00a0bf6c0
@@ -157,6 +163,7 @@ krealloc 0xffffffc0082a3bac
 kstrdup 0xffffffc00826fd20
 kstrtouint 0xffffffc008259b84
 kstrtoull 0xffffffc0082599d8
+ksys_unshare 0xffffffc008199a0c
 ktime_get 0xffffffc00805d070
 kvfree 0xffffffc008066554
 kvfree_call_rcu 0xffffffc00806bf58
@@ -173,6 +180,7 @@ mntns_operations 0xffffffc0090f3bb0
 module_put 0xffffffc0080ab51c
 mutex_lock 0xffffffc009073494
 mutex_lock_interruptible 0xffffffc009073b08
+mutex_trylock 0xffffffc0090739f4
 mutex_unlock 0xffffffc0090735a4
 noop_llseek 0xffffffc00820c50c
 nr_cpu_ids 0xffffffc00a0ab038

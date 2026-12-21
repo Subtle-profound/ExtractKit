@@ -51,7 +51,7 @@ class G17KernelAdaptionTest {
         assertNotNull("Ek53361Table 不认 g17", e53361)
         assertEquals("g17aaa32c57d4", e53361!!.token)
         assertAsset(Ek53361Table.assetPath(e53361), 693, "5bdddb9bf0eee1f5c196e94721a3807adeb0b55abe4376d7dea2a0bb9329f3aa")
-        assertAsset("payload/ksyms/ek-g17aaa32c57d4.ksyms", 9047, "94f82d1ac2c9313872b293f65127041ebe9ad4d7b7cb3d03759990520b887e7d")
+        assertAsset("payload/ksyms/ek-g17aaa32c57d4.ksyms", 9327, "d2ad64796cf55841a87246fdfa884dfb6b7b3d3ece678c4a7deaae3f5b09c653")
 
 
         // 99491 tracefs 非 raw 符号表

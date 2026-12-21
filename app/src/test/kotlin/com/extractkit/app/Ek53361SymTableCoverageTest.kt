@@ -18,7 +18,8 @@ import org.junit.Test
  *   3) g142 全量表随包（那条链原先一个符号资产都没有，只能回退 /proc/kallsyms）；
  *   4) 头注里的 names=N/N 不能和真实条目数漂移。
  *
- * 没有全量表的 18 个构建补不了：地址是 build 相关的，凭空合成只会在真机上绑到错位置，那比缺一条更糟。
+ * 逐条对账只覆盖随包 symlib/kallsyms 的 10 个构建；其余表由生成时的内核全量表产出。
+ * g12ec 没有全量表，保留原有 261 条，并按 tracepoint 结构步长补 1 条 exit（表头已注明推断）。
  */
 class Ek53361SymTableCoverageTest {
 

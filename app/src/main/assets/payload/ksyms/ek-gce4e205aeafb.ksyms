@@ -1,5 +1,5 @@
 # release=6.1.157-android14-11-gce4e205aeafb
-# names=267/267
+# names=269/269
 ___ratelimit 0xffffffc00824c208
 __alloc_pages 0xffffffc0080f764c
 __arch_copy_from_user 0xffffffc008147b80
@@ -29,8 +29,10 @@ __rcu_read_lock 0xffffffc0080213c8
 __rcu_read_unlock 0xffffffc0080213e0
 __set_fixmap 0xffffffc0081a13dc
 __stack_chk_fail 0xffffffc0090f1f04
+__sw_hweight64 0xffffffc0080371f0
 __task_pid_nr_ns 0xffffffc0080e9e00
 __tracepoint_sys_enter 0xffffffc00a6be4d8
+__tracepoint_sys_exit 0xffffffc00a6be520
 __wake_up 0xffffffc008031dac
 __warn_printk 0xffffffc008c7834c
 _copy_to_iter 0xffffffc008056720

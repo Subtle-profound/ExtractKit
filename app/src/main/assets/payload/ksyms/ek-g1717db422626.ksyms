@@ -1,5 +1,5 @@
 # release=6.6.30-android15-8-g1717db422626
-# names=259/259
+# names=269/269
 ___ratelimit 0xffffffc0802943fc
 __alloc_pages 0xffffffc0800d6d78
 __arch_copy_from_user 0xffffffc0801b0b40
@@ -7,6 +7,7 @@ __arch_copy_to_user 0xffffffc0801df200
 __arm64_sys_close 0xffffffc08012c8f4
 __arm64_sys_setns 0xffffffc080803408
 __arm64_sys_unshare 0xffffffc0802c46b8
+__bitmap_weight 0xffffffc080294508
 __check_object_size 0xffffffc080050014
 __copy_overflow 0xffffffc0809b81d0
 __cpu_online_mask 0xffffffc0820e9e18
@@ -31,7 +32,9 @@ __stack_chk_fail 0xffffffc081049954
 __sw_hweight64 0xffffffc08005beb8
 __task_pid_nr_ns 0xffffffc08013f690
 __tracepoint_sys_enter 0xffffffc08228fcd0
+__tracepoint_sys_exit 0xffffffc08228fd20
 __wake_up 0xffffffc080024910
+__warn_printk 0xffffffc0805af1f8
 _copy_to_iter 0xffffffc08008a900
 _ctype 0xffffffc08131a574
 _find_first_bit 0xffffffc0800aa6dc
@@ -52,6 +55,7 @@ _raw_write_unlock_irq 0xffffffc08105f124
 abort_creds 0xffffffc080342358
 alloc_uid 0xffffffc08028dcc4
 alt_cb_patch_nops 0xffffffc08104920c
+anon_inode_getfd 0xffffffc0802b2cd4
 anon_inode_getfile 0xffffffc0802b2a88
 anon_inode_getfile_secure 0xffffffc0809e6e94
 arm64_use_ng_mappings 0xffffffc0822e8670
@@ -114,6 +118,7 @@ free_pages 0xffffffc0800e5558
 free_uid 0xffffffc08028db8c
 fsnotify_add_mark 0xffffffc080558770
 fsnotify_alloc_group 0xffffffc08072b2f0
+fsnotify_destroy_group 0xffffffc08072b1dc
 fsnotify_destroy_mark 0xffffffc08026ef84
 fsnotify_init_mark 0xffffffc08026f9e8
 fsnotify_put_group 0xffffffc0802701f8
@@ -122,10 +127,12 @@ generic_file_llseek 0xffffffc0802553c8
 get_pid_task 0xffffffc08013f554
 get_task_cred 0xffffffc0803422d0
 get_unused_fd_flags 0xffffffc0801281c8
+gic_nonsecure_priorities 0xffffffc0823422b0
 groups_alloc 0xffffffc08090c96c
 groups_free 0xffffffc0801dec14
 groups_sort 0xffffffc08090c9dc
 ihold 0xffffffc08010aa1c
+init_cred 0xffffffc08210ef38
 init_mm 0xffffffc0821b0100
 init_pid_ns 0xffffffc08210e9e0
 init_task 0xffffffc0820fcb80
@@ -155,6 +162,7 @@ krealloc 0xffffffc0802a90c0
 kstrdup 0xffffffc0801ff138
 kstrtouint 0xffffffc0801efe14
 kstrtoull 0xffffffc0801efc68
+ksys_unshare 0xffffffc0802c4418
 ktime_get 0xffffffc08003f228
 kvfree 0xffffffc0800cc3b4
 kvfree_call_rcu 0xffffffc08001dd68
@@ -171,8 +179,10 @@ mntns_operations 0xffffffc08114fde8
 module_put 0xffffffc080129a40
 mutex_lock 0xffffffc0810558b0
 mutex_lock_interruptible 0xffffffc081055f48
+mutex_trylock 0xffffffc081055e3c
 mutex_unlock 0xffffffc0810559ac
 noop_llseek 0xffffffc080255554
+nr_cpu_ids 0xffffffc0820ea038
 ns_get_path 0xffffffc080774708
 override_creds 0xffffffc080342b80
 param_ops_bool 0xffffffc0810af430

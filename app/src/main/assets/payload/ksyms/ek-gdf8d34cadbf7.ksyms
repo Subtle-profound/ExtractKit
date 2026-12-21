@@ -1,6 +1,5 @@
-# release=6.12.58-android16-6-gdf8d34cadbf7 ko=6.12.76-4k.ko
-# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-gdf8d34cadbf7.ksg）
-# names=264/264
+# release=6.12.58-android16-6-gdf8d34cadbf7
+# names=268/268
 ___ratelimit 0xffffffc08026d3a8
 __alloc_pages_noprof 0xffffffc0800fc83c
 __arch_copy_from_user 0xffffffc08027e9c0
@@ -8,6 +7,7 @@ __arch_copy_to_user 0xffffffc08024b480
 __arm64_sys_close 0xffffffc080227090
 __arm64_sys_setns 0xffffffc080485b60
 __arm64_sys_unshare 0xffffffc08045ada4
+__bitmap_weight 0xffffffc08096aa64
 __check_object_size 0xffffffc08014c7d8
 __copy_overflow 0xffffffc0802c9478
 __cpu_online_mask 0xffffffc08253aff0
@@ -34,6 +34,7 @@ __stack_chk_fail 0xffffffc08125c050
 __sw_hweight64 0xffffffc08011fb44
 __task_pid_nr_ns 0xffffffc0800d3128
 __tracepoint_sys_enter 0xffffffc0826e9390
+__tracepoint_sys_exit 0xffffffc0826e93e0
 __wake_up 0xffffffc080111bf4
 __warn_printk 0xffffffc0800d3558
 _copy_to_iter 0xffffffc0800c0cac
@@ -181,6 +182,7 @@ mutex_lock_interruptible 0xffffffc081265514
 mutex_trylock 0xffffffc081265420
 mutex_unlock 0xffffffc081264efc
 noop_llseek 0xffffffc0806bc198
+nr_cpu_ids 0xffffffc08253b1e8
 ns_get_path 0xffffffc0802f0820
 override_creds 0xffffffc08029e908
 param_ops_bool 0xffffffc0812d12e0
@@ -250,6 +252,7 @@ symtab_insert 0xffffffc0808a1244
 symtab_search 0xffffffc0800ec5c8
 synchronize_rcu 0xffffffc08035a86c
 synchronize_srcu 0xffffffc08035c4e4
+system_cpucaps 0xffffffc0827832c8
 system_wq 0xffffffc08193f238
 task_work_add 0xffffffc08027efc4
 tasklist_lock 0xffffffc082536040

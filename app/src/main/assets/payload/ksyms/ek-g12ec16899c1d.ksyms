@@ -1,5 +1,7 @@
-# release=6.1.157-android14-11-g12ec16899c1d ko=6.1.166-dirty.ko
-# names=261/261
+# release=6.1.157-android14-11-g12ec16899c1d
+# names=262/262
+# note=__tracepoint_sys_exit = __tracepoint_sys_enter + 0x48 (tracepoint struct stride); this build has no full kallsyms dump
+# note=missing 6 manager late imports (__warn_printk, ksys_unshare, init_cred, fsnotify_destroy_group, anon_inode_getfd, mutex_trylock); no boot image on host, runtime falls back to /proc/kallsyms
 ___ratelimit 0xffffffc00811d0f0
 __alloc_pages 0xffffffc00815b5d8
 __arch_copy_from_user 0xffffffc00816a9c0
@@ -31,6 +33,7 @@ __set_fixmap 0xffffffc0082c5c48
 __stack_chk_fail 0xffffffc00906d9e4
 __task_pid_nr_ns 0xffffffc008232f68
 __tracepoint_sys_enter 0xffffffc00a5722b8
+__tracepoint_sys_exit 0xffffffc00a572300
 __wake_up 0xffffffc00802f3c0
 _copy_to_iter 0xffffffc0080cbb20
 _ctype 0xffffffc0092be998

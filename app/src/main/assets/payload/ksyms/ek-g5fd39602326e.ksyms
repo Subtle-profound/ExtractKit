@@ -1,6 +1,7 @@
 # release=6.12.69-android16-6-g5fd39602326e-ab16372235-4k
-# names=249/249
+# names=268/268
 ___ratelimit 0xffffffc0800d8328
+__alloc_pages_noprof 0xffffffc08012b9a8
 __arch_copy_from_user 0xffffffc0802a9e40
 __arch_copy_to_user 0xffffffc080270b80
 __arm64_sys_close 0xffffffc08024a0d0
@@ -11,10 +12,16 @@ __check_object_size 0xffffffc080185c70
 __copy_overflow 0xffffffc0802c7a90
 __cpu_online_mask 0xffffffc0825dadf0
 __cpu_possible_mask 0xffffffc08199f228
+__fortify_panic 0xffffffc0800ee5e8
 __free_pages 0xffffffc08012efa8
 __get_task_comm 0xffffffc0801731d4
 __hashtab_insert 0xffffffc08091a6e8
 __init_waitqueue_head 0xffffffc08019e6bc
+__kmalloc_cache_noprof 0xffffffc0801420d4
+__kmalloc_noprof 0xffffffc080142d54
+__kvmalloc_node_noprof 0xffffffc080143f28
+__list_add_valid_or_report 0xffffffc0800b15e4
+__list_del_entry_valid_or_report 0xffffffc0800a4db8
 __mutex_init 0xffffffc080145000
 __num_online_cpus 0xffffffc0825dae18
 __per_cpu_offset 0xffffffc0825db610
@@ -24,8 +31,10 @@ __rcu_read_lock 0xffffffc08009ffe4
 __rcu_read_unlock 0xffffffc0800baa2c
 __set_fixmap 0xffffffc08028862c
 __stack_chk_fail 0xffffffc08129b404
+__sw_hweight64 0xffffffc080127974
 __task_pid_nr_ns 0xffffffc0800ba2fc
 __tracepoint_sys_enter 0xffffffc082799370
+__tracepoint_sys_exit 0xffffffc0827993c0
 __wake_up 0xffffffc08017e318
 __warn_printk 0xffffffc0800eaea0
 _copy_to_iter 0xffffffc08017d31c
@@ -48,6 +57,7 @@ _raw_write_unlock_irq 0xffffffc0812aced0
 abort_creds 0xffffffc0803430c4
 alloc_uid 0xffffffc08051d6d8
 alt_cb_patch_nops 0xffffffc08129e0ac
+anon_inode_create_getfile 0xffffffc0807946e4
 anon_inode_getfd 0xffffffc0803c6fac
 anon_inode_getfile 0xffffffc080144898
 arm64_use_ng_mappings 0xffffffc0825dad8c
@@ -115,6 +125,7 @@ fsnotify_init_mark 0xffffffc08032fb54
 fsnotify_put_group 0xffffffc080791e78
 fsnotify_put_mark 0xffffffc08032fd48
 generic_file_llseek 0xffffffc080393618
+get_free_pages_noprof 0xffffffc08012b308
 get_pid_task 0xffffffc0800c0830
 get_task_cred 0xffffffc08019a1f0
 get_unused_fd_flags 0xffffffc080161b24
@@ -144,8 +155,10 @@ kernel_write 0xffffffc08075a678
 kfree 0xffffffc0800a9fe0
 kick_all_cpus_sync 0xffffffc0802cec9c
 kmalloc_caches 0xffffffc08199f4c0
+kmemdup_noprof 0xffffffc0803272e0
 kmemdup_nul 0xffffffc0802ac670
 kobject_del 0xffffffc0802ab0ec
+krealloc_noprof 0xffffffc080140c74
 kstrdup 0xffffffc08018d30c
 kstrtouint 0xffffffc0802b442c
 kstrtoull 0xffffffc0802b4614
@@ -153,6 +166,8 @@ ksys_unshare 0xffffffc08050eb3c
 ktime_get 0xffffffc080127c38
 kvfree 0xffffffc080185c08
 kvfree_call_rcu 0xffffffc080184898
+kvrealloc_noprof 0xffffffc08033a434
+mem_alloc_profiling_key 0xffffffc08288fd80
 memchr 0xffffffc08027b3a4
 memcpy 0xffffffc0812896c0
 memset 0xffffffc081289900
@@ -211,6 +226,7 @@ sidtab_destroy 0xffffffc08091b444
 sidtab_search_entry 0xffffffc0800c1aac
 sidtab_sid2str_get 0xffffffc0801ff608
 sidtab_sid2str_put 0xffffffc0801ff708
+sized_strscpy 0xffffffc080173ca8
 snprintf 0xffffffc0800e9438
 sort 0xffffffc080147cd8
 sprintf 0xffffffc0800e9920
@@ -236,6 +252,7 @@ symtab_insert 0xffffffc08091ab34
 symtab_search 0xffffffc0801709e8
 synchronize_rcu 0xffffffc0802990cc
 synchronize_srcu 0xffffffc0802cbf50
+system_cpucaps 0xffffffc0828356d8
 system_wq 0xffffffc08199f238
 task_work_add 0xffffffc080277524
 tasklist_lock 0xffffffc0825d6040
@@ -249,3 +266,5 @@ up_read 0xffffffc0800af9c0
 up_write 0xffffffc0800f6878
 uts_sem 0xffffffc0826026e8
 vfree 0xffffffc08012fe5c
+vmalloc_noprof 0xffffffc0801ce10c
+vzalloc_noprof 0xffffffc0802dcd8c

@@ -1,5 +1,5 @@
-# release=6.1.157-android14-11-maybe-dirty ko=6.1.166-dirty.ko
-# names=261/261
+# release=6.1.157-android14-11-maybe-dirty
+# names=269/269
 ___ratelimit 0xffffffc00900d0a8
 __alloc_pages 0xffffffc008339c50
 __arch_copy_from_user 0xffffffc008fee340
@@ -29,9 +29,12 @@ __rcu_read_lock 0xffffffc008165324
 __rcu_read_unlock 0xffffffc00816533c
 __set_fixmap 0xffffffc00803df24
 __stack_chk_fail 0xffffffc009025764
+__sw_hweight64 0xffffffc008700814
 __task_pid_nr_ns 0xffffffc0080dd060
 __tracepoint_sys_enter 0xffffffc00a1e71d8
+__tracepoint_sys_exit 0xffffffc00a1e7220
 __wake_up 0xffffffc00811abdc
+__warn_printk 0xffffffc0080ae2f8
 _copy_to_iter 0xffffffc0086dfd78
 _ctype 0xffffffc0092ec3c0
 _find_first_bit 0xffffffc0086e5a70
@@ -52,6 +55,7 @@ _raw_write_unlock_irq 0xffffffc009037890
 abort_creds 0xffffffc0080e4e50
 alloc_uid 0xffffffc0080c1a60
 alt_cb_patch_nops 0xffffffc009025120
+anon_inode_getfd 0xffffffc0084106f4
 anon_inode_getfile 0xffffffc008410484
 anon_inode_getfile_secure 0xffffffc0084106d0
 arm64_use_ng_mappings 0xffffffc00a23a658
@@ -115,6 +119,7 @@ free_pages 0xffffffc00833cb20
 free_uid 0xffffffc0080c1930
 fsnotify_add_mark 0xffffffc00840aef0
 fsnotify_alloc_group 0xffffffc008409b20
+fsnotify_destroy_group 0xffffffc008409820
 fsnotify_destroy_mark 0xffffffc00840a82c
 fsnotify_init_mark 0xffffffc00840b5d4
 fsnotify_put_group 0xffffffc008409930
@@ -128,6 +133,7 @@ groups_alloc 0xffffffc0080ea8dc
 groups_free 0xffffffc0080ea938
 groups_sort 0xffffffc0080ea958
 ihold 0xffffffc0083cf638
+init_cred 0xffffffc00a061ae8
 init_mm 0xffffffc00a1039a0
 init_pid_ns 0xffffffc00a0617b0
 init_task 0xffffffc00a04f640
@@ -157,6 +163,7 @@ krealloc 0xffffffc0082ffff0
 kstrdup 0xffffffc0082ee6c4
 kstrtouint 0xffffffc0086ed8b4
 kstrtoull 0xffffffc0086ed628
+ksys_unshare 0xffffffc0080ab890
 ktime_get 0xffffffc008189408
 kvfree 0xffffffc0082eed18
 kvfree_call_rcu 0xffffffc00815f370
@@ -173,6 +180,7 @@ mntns_operations 0xffffffc009129f30
 module_put 0xffffffc0081752c8
 mutex_lock 0xffffffc00902cc88
 mutex_lock_interruptible 0xffffffc00902d1f4
+mutex_trylock 0xffffffc00902d0e0
 mutex_unlock 0xffffffc00902cd98
 noop_llseek 0xffffffc0083a4e04
 nr_cpu_ids 0xffffffc00a03b038

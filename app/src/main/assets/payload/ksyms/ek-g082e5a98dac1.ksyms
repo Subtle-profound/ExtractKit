@@ -1,6 +1,5 @@
 # release=6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k
-# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-g082e5a98dac1.ksg）
-# names=265/265
+# names=269/269
 ___ratelimit 0xffffffc080272780
 __alloc_pages 0xffffffc0801cff84
 __arch_copy_from_user 0xffffffc0801bab80
@@ -8,6 +7,7 @@ __arch_copy_to_user 0xffffffc080217200
 __arm64_sys_close 0xffffffc0800b61fc
 __arm64_sys_setns 0xffffffc0808f03c0
 __arm64_sys_unshare 0xffffffc080262e5c
+__bitmap_weight 0xffffffc08008dbec
 __check_object_size 0xffffffc080082220
 __copy_overflow 0xffffffc0809a83ec
 __cpu_online_mask 0xffffffc08214ae18
@@ -32,6 +32,7 @@ __stack_chk_fail 0xffffffc081065c94
 __sw_hweight64 0xffffffc08008de3c
 __task_pid_nr_ns 0xffffffc080111dfc
 __tracepoint_sys_enter 0xffffffc0822f3ed0
+__tracepoint_sys_exit 0xffffffc0822f3f20
 __wake_up 0xffffffc08001838c
 __warn_printk 0xffffffc08050fc2c
 _copy_to_iter 0xffffffc0800f5e70
@@ -126,6 +127,7 @@ generic_file_llseek 0xffffffc08035b9f4
 get_pid_task 0xffffffc080111cc0
 get_task_cred 0xffffffc080264db0
 get_unused_fd_flags 0xffffffc08010352c
+gic_nonsecure_priorities 0xffffffc0823ae638
 groups_alloc 0xffffffc0808f30b0
 groups_free 0xffffffc0801ba4e8
 groups_sort 0xffffffc0808f3120
@@ -180,6 +182,7 @@ mutex_lock_interruptible 0xffffffc081072c94
 mutex_trylock 0xffffffc081072b88
 mutex_unlock 0xffffffc0810726f8
 noop_llseek 0xffffffc08035bb80
+nr_cpu_ids 0xffffffc08214b038
 ns_get_path 0xffffffc08077b7c8
 override_creds 0xffffffc08026565c
 param_ops_bool 0xffffffc0810cf448

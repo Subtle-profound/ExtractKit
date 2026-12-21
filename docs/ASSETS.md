@@ -37,7 +37,8 @@ app/src/main/assets/
 ├─ symlib/kallsyms/<token>.ksg   全量符号表（按需，体积大，只有测试用）
 └─ payload/
    ├─ ek-loader/ek-loader        静态 aarch64 ELF：patch / load / probe / anchor
-   ├─ ek53361/{EK-53361, ek53361_chain.sh, ek53361_post.sh, profiles/, ksyms/}
+   ├─ ksyms/ek-g<token>.ksyms     共用内核符号表（28 颗，所有链同源）
+   ├─ ek53361/{EK-53361, ek53361_chain.sh, ek53361_post.sh, profiles/}
    ├─ ek99235/{ek99235_harness, ek99235_chain.sh, profiles/}
    ├─ ek99491tracefs/ek99491tracefs-6.6
    ├─ ek143204/{...}
@@ -47,7 +48,7 @@ app/src/main/assets/
 命名规则：
 - profile：`<链>-g<12 位小写 build token>.profile`，例如 `ek53361-g554929766a0d.profile`；release 里没有 build token 的自编内核，token 用该 profile 自己 `release=` 行的 12 位哈希，**不允许**再出现 `gg` 双前缀。
 - ksyms：`payload/ksyms/ek-g<token>.ksyms`（共用，不按链分目录）；本机标定生成的表优先生效，随包表是回落。
-- ksyms：`<链>-g<token>.ksyms`，与 profile 同名不同扩展。
+- 全量表：`symlib/kallsyms/<token>.ksg` 只供测试对账，运行期不用；g12ec 无 boot 镜像/全量表，`__tracepoint_sys_exit` 为 enter+0x48 推断，6 个管理器 late import 暂缺（`__warn_printk`/`ksys_unshare`/`init_cred`/`fsnotify_destroy_group`/`anon_inode_getfd`/`mutex_trylock`），运行期回退 `/proc/kallsyms`，取不到时该内核建议 lateload。
 - 脚本：`<链>_chain.sh`（Kotlin 启动、超时/日志）、`<链>_post.sh`（uid=0 后）两级；跨链共用脚本只放 `stage/`。
 - 二进制：保留上游可执行名（`EK-53361`、`ek-loader`），不加版本号后缀；版本由 APK versionCode 承载。
 

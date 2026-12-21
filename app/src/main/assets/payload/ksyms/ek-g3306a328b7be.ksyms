@@ -1,5 +1,5 @@
-# release=6.1.157-android14-11-g3306a328b7be ko=6.1.166-dirty.ko
-# names=261/261
+# release=6.1.157-android14-11-g3306a328b7be
+# names=269/269
 ___ratelimit 0xffffffc00811d53c
 __alloc_pages 0xffffffc00815bf70
 __arch_copy_from_user 0xffffffc00816b380
@@ -29,9 +29,12 @@ __rcu_read_lock 0xffffffc00806ca30
 __rcu_read_unlock 0xffffffc00806ca48
 __set_fixmap 0xffffffc0082c5fc8
 __stack_chk_fail 0xffffffc00906cd4c
+__sw_hweight64 0xffffffc00803aab4
 __task_pid_nr_ns 0xffffffc008225bb4
 __tracepoint_sys_enter 0xffffffc00a5722b8
+__tracepoint_sys_exit 0xffffffc00a572300
 __wake_up 0xffffffc00802f3c0
+__warn_printk 0xffffffc008633694
 _copy_to_iter 0xffffffc0080ba038
 _ctype 0xffffffc0092be658
 _find_first_bit 0xffffffc008090a48
@@ -52,6 +55,7 @@ _raw_write_unlock_irq 0xffffffc0090848ac
 abort_creds 0xffffffc00819ad34
 alloc_uid 0xffffffc00845bc64
 alt_cb_patch_nops 0xffffffc00906c740
+anon_inode_getfd 0xffffffc0082bf61c
 anon_inode_getfile 0xffffffc0082bf3d0
 anon_inode_getfile_secure 0xffffffc0089f7144
 arm64_use_ng_mappings 0xffffffc00a5c7a58
@@ -115,6 +119,7 @@ free_pages 0xffffffc00801da20
 free_uid 0xffffffc0080f69ac
 fsnotify_add_mark 0xffffffc00862af08
 fsnotify_alloc_group 0xffffffc00879c4f0
+fsnotify_destroy_group 0xffffffc00879c3dc
 fsnotify_destroy_mark 0xffffffc008212030
 fsnotify_init_mark 0xffffffc008212a24
 fsnotify_put_group 0xffffffc008212df4
@@ -128,6 +133,7 @@ groups_alloc 0xffffffc008930764
 groups_free 0xffffffc008284bec
 groups_sort 0xffffffc0089307c0
 ihold 0xffffffc0080a114c
+init_cred 0xffffffc00a0d1d00
 init_mm 0xffffffc00a484018
 init_pid_ns 0xffffffc00a0d19c8
 init_task 0xffffffc00a0bf6c0
@@ -157,6 +163,7 @@ krealloc 0xffffffc0082a379c
 kstrdup 0xffffffc008262950
 kstrtouint 0xffffffc00824c7b0
 kstrtoull 0xffffffc00824c604
+ksys_unshare 0xffffffc008199e68
 ktime_get 0xffffffc00805c730
 kvfree 0xffffffc00806616c
 kvfree_call_rcu 0xffffffc00806bb70
@@ -173,6 +180,7 @@ mntns_operations 0xffffffc0090f3b70
 module_put 0xffffffc0080999b8
 mutex_lock 0xffffffc00907256c
 mutex_lock_interruptible 0xffffffc009072be0
+mutex_trylock 0xffffffc009072acc
 mutex_unlock 0xffffffc00907267c
 noop_llseek 0xffffffc0081ff164
 nr_cpu_ids 0xffffffc00a0ab038

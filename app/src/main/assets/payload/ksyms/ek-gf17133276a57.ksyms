@@ -1,5 +1,5 @@
 # release=6.6.118-android15-8-gf17133276a57-abogki518694926-4k
-# names=264/264
+# names=269/269
 ___ratelimit 0xffffffc0802bfb10
 __alloc_pages 0xffffffc0801c0380
 __arch_copy_from_user 0xffffffc080195fc0
@@ -18,6 +18,8 @@ __get_task_comm 0xffffffc08008413c
 __hashtab_insert 0xffffffc080a9b5d4
 __init_waitqueue_head 0xffffffc080018798
 __kmalloc 0xffffffc08005a200
+__list_add_valid_or_report 0xffffffc080557000
+__list_del_entry_valid_or_report 0xffffffc0805570dc
 __mutex_init 0xffffffc0800bc4a8
 __num_online_cpus 0xffffffc08216ae40
 __per_cpu_offset 0xffffffc08216b658
@@ -27,8 +29,10 @@ __rcu_read_lock 0xffffffc080028764
 __rcu_read_unlock 0xffffffc08002877c
 __set_fixmap 0xffffffc08030eac4
 __stack_chk_fail 0xffffffc081071d44
+__sw_hweight64 0xffffffc08004ad78
 __task_pid_nr_ns 0xffffffc0801dd920
 __tracepoint_sys_enter 0xffffffc082315250
+__tracepoint_sys_exit 0xffffffc0823152a0
 __wake_up 0xffffffc080018458
 __warn_printk 0xffffffc0805d7c90
 _copy_to_iter 0xffffffc0800b270c
@@ -249,6 +253,7 @@ symtab_insert 0xffffffc080a9b950
 symtab_search 0xffffffc08008dc7c
 synchronize_rcu 0xffffffc080170294
 synchronize_srcu 0xffffffc0803dd7b4
+system_cpucaps 0xffffffc082374a60
 system_wq 0xffffffc08216ae48
 task_work_add 0xffffffc0800bc8c0
 tasklist_lock 0xffffffc082166040

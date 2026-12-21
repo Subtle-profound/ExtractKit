@@ -1,6 +1,5 @@
-# release=6.1.157-android14-11-g19a495a97bff ko=6.1.166-dirty.ko
-# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-g19a495a97bff.ksg）
-# names=267/267
+# release=6.1.157-android14-11-g19a495a97bff
+# names=269/269
 ___ratelimit 0xffffffc008120078
 __alloc_pages 0xffffffc00815d0dc
 __arch_copy_from_user 0xffffffc008172c80
@@ -30,8 +29,10 @@ __rcu_read_lock 0xffffffc008023a48
 __rcu_read_unlock 0xffffffc008023a60
 __set_fixmap 0xffffffc0082c3608
 __stack_chk_fail 0xffffffc00906cb8c
+__sw_hweight64 0xffffffc00804cac8
 __task_pid_nr_ns 0xffffffc008200e00
 __tracepoint_sys_enter 0xffffffc00a5721f8
+__tracepoint_sys_exit 0xffffffc00a572240
 __wake_up 0xffffffc0080413d4
 __warn_printk 0xffffffc0086141e0
 _copy_to_iter 0xffffffc0080ab4e4
