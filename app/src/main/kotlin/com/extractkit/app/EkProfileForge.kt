@@ -345,7 +345,9 @@ internal object EkProfileForge {
         sb.append("  \"arch\": \"").append(jsonEsc(arch)).append("\",\n")
         sb.append("  \"label\": \"本地标定·").append(jsonEsc(kernel.substringBefore('-'))).append("\",\n")
         for (name in SYMS_143204) {
-            val v = table[name] ?: return null
+            val v = table[name]
+                ?: table["__tracepoint_sys_exit"]
+                ?: return null
             if (v == 0L) return null
             sb.append("  \"sym_").append(name).append("\": ").append(v).append(",\n")
         }

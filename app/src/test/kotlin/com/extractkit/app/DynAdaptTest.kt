@@ -44,11 +44,11 @@ class DynAdaptTest {
         val text = java.io.File(System.getProperty("user.dir")!! + "/src/main/assets/payload/m6/scripts/route98260-dyn.sh").readText()
         assertTrue((""+text).contains("mod_live kernelsu"))
         assertTrue((""+text).contains("fail no_kernelsu_module"))
-        assertTrue((""+text).contains("CVE98260_PROFILE"))
+        assertTrue(text.contains("CVE98260_PROFILE"))
     }
 
     @Test fun `runtime profile loader prefers env JSON`() {
-        val text = java.io.File(System.getProperty("user.dir") + "/../../analysis/dynadapt-20261222/build-test/src/kernel_profile.h").readText()
+        val text = java.io.File(System.getProperty("user.dir")!! + "/../tools/upstream-98260/kernel_profile.h").readText()
         assertTrue((""+text).contains("CVE98260_PROFILE"))
         assertTrue((""+text).contains("ek_profile_load_file"))
     }

@@ -562,7 +562,7 @@ class GlassMainActivity : ComponentActivity() {
         // 执行链路一换，这里跟着换：内核适配只报当前链路真正能跑的内核
         if (ek99490 || ek98260) {
             val kind = if (ek99490) ChainKind.EK99490 else ChainKind.EK98260
-            return if (M6Runner.profileFor(kind, kernel) != null) "已适配" else "无此内核 profile"
+            return if (M6Runner.profileFor(kind, kernel, this@GlassMainActivity) != null) "已适配" else "无此内核 profile"
         }
         if (ek143204) {
             // 143204 是五条链里判据最死的：上游 uar 用 strcmp 整串比对 uname -r，

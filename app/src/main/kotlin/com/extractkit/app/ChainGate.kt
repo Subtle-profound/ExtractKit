@@ -71,7 +71,7 @@ internal object ChainGate {
                     "不做前缀/KMI 放宽。去「标定」页导入这颗内核的 boot.img 再生成一份",
             )
 
-            ChainKind.EK98260, ChainKind.EK99490 -> if (M6Runner.profileFor(kind, kernel) != null) null
+            ChainKind.EK98260, ChainKind.EK99490 -> if (M6Runner.profileFor(kind, kernel, ctx) != null) null
             else GateBlock(
                 "无内核匹配",
                 kind.name + "：随包 M6 表只支持 6.1.157-android14-11-g84ffa64b710b / g7db56fb8f741" +

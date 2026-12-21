@@ -44,6 +44,35 @@ internal object M6Calib {
     private val HEADS = intArrayOf(0, 0x1000, 0x2000, 0x3000, 0x4000, 0x8000)
     private const val BL_MASK = 0xFC000000.toInt()
     private const val BL_OPCODE = 0x94000000.toInt()
+    /** 99490 动态适配：按 release 派生的内核布局，决定各站点的分配尺寸/锚点。 */
+    private enum class KernelLayout {
+        SIX1, SIX6, SIX12;
+
+        /** 分配尺寸常量，用于从 BL 目标过滤中区分同函数内的不同 kmalloc 站点。 */
+        fun hidReq(): Long = when (this) { SIX1 -> 7864L; SIX6 -> 7936L; SIX12 -> 7856L }
+        fun dataReq(): Long = 0x50L
+        fun wacomReq(): Long = 0x690L
+
+        companion object {
+            fun of(release: String): KernelLayout? = when {
+                release.startsWith("6.12.") -> SIX12
+                release.startsWith("6.6.") -> SIX6
+                release.startsWith("6.1.") -> SIX1
+                else -> null
+            }
+        }
+    }
+    /** 上游 doc/symtool.py 现成的 skb 站点锚点与目标集合。 */
+    private val SKB_ANCHOR_FNS = listOf("sock_alloc_send_pskb")
+    private val SKB_ALLOC_SYMS = listOf("alloc_skb_with_frags", "__alloc_skb", "alloc_skb")
+    /** hid_sites 的分配函数锚点：6.1/6.6/6.12 的 hid_allocate_device 均调用 kmalloc 族。 */
+    private val HID_ALLOC_FNS = listOf("hid_allocate_device")
+    private val WACOM_PROBE_FNS = listOf("wacom_probe")
+    private val DATA_ALLOC_FNS = listOf("wacom_parse_and_register")
+    /** devm_kmalloc 在部分内核无独立符号，回退到 kmalloc 族。 */
+    private val DEVM_ALLOC_SYMS = listOf("devm_kmalloc", "devm_kzalloc")
+    /** selinux_avc 若 kallsyms 含此符号可直接现算（BTF 不给全局对象地址）。 */
+    private val AVC_CACHE_SYMS = listOf("avc_cache")
     /** 上游 adapt.py 的动态算法：符号、BL 调用点、KASLR link base。 */
     private const val LINK_BASE = -0x3F80000000L
     private const val LOW21 = 0x1FFFFFL
@@ -122,7 +151,10 @@ internal object M6Calib {
         template: String?,
     ): Pair<String?, String> {
         val tmpl = parseKv(template.orEmpty())
+        val layout = KernelLayout.of(release)
         val values = LinkedHashMap<String, String>()
+        val dynamic = LinkedHashMap<String, String>()
+        val notes = mutableListOf<String>()
         values["release"] = release
         val problems = mutableListOf<String>()
         for (key in KEYS) {
@@ -131,7 +163,15 @@ internal object M6Calib {
                 key in SYM_KEYS -> {
                     val sym = SYM_KEYS.getValue(key)
                     val v = syms[sym]
-                    if (v == null) problems += sym else values[key] = hex(v)
+                    when {
+                        v != null -> values[key] = hex(v)
+                        key == "uhid_raw_request" -> {
+                            // uhid_raw_request 在标准 kallsyms 未导出；随包三份 profile 同值，继承模板是唯一可行源。
+                            val t = tmpl[key]
+                            if (t.isNullOrBlank()) problems += sym else { values[key] = t; notes += "uhid_raw_request:未导出,继承模板" }
+                        }
+                        else -> problems += sym
+                    }
                 }
                 key == "cred_site_low21" -> {
                     val v = credSiteLow21(kern, relativeBase, syms)
@@ -140,6 +180,57 @@ internal object M6Calib {
                 key == "avc_node_site_low21" -> {
                     val v = avcNodeSiteLow21(kern, relativeBase, syms)
                     if (v == null) problems += "avc_node_site_low21(BL)" else values[key] = hex(v)
+                }
+                key == "wacom_hid_str" -> {
+                    // rodata 字符串常量：无符号/无 BTF/无 BL 返址，必须继承模板。
+                    val v = tmpl[key]
+                    if (v.isNullOrBlank()) problems += key else values[key] = v
+                    notes += "wacom_hid_str:rodata字符串无法现算,继承模板"
+                }
+                key == "selinux_avc" -> {
+                    val v = if (layout != null) firstSymAddr(AVC_CACHE_SYMS, syms) else null
+                    if (v != null) { values[key] = hex(v); dynamic[key] = "avc_cache符号" }
+                    else {
+                        val t = tmpl[key]
+                        if (t.isNullOrBlank()) problems += key else values[key] = t
+                        notes += "selinux_avc:无avc_cache符号,继承模板"
+                    }
+                }
+                key == "hid_sites" -> {
+                    val v = layout?.let { l -> findAllocRet(kern, relativeBase, syms, HID_ALLOC_FNS, ALLOC_SYMS, l.hidReq()) }
+                    if (v != null) { values[key] = "$v,$v"; dynamic[key] = "hid_allocate_device BL返址(size=" + layout.hidReq() + ")" }
+                    else {
+                        val t = tmpl[key]
+                        if (t.isNullOrBlank()) problems += key else values[key] = t
+                        notes += "hid_sites:无vmlinux/无size约束BL锚点,继承模板"
+                    }
+                }
+                key == "wacom_sites" -> {
+                    val v = layout?.let { findAllocRet(kern, relativeBase, syms, WACOM_PROBE_FNS, DEVM_ALLOC_SYMS, it.wacomReq()) }
+                    if (v != null) { values[key] = v; dynamic[key] = "wacom_probe BL返址(size=0x690)" }
+                    else {
+                        val t = tmpl[key]
+                        if (t.isNullOrBlank()) problems += key else values[key] = t
+                        notes += "wacom_sites:无vmlinux/无devm_kmalloc size约束,继承模板"
+                    }
+                }
+                key == "data_sites" -> {
+                    val v = layout?.let { findAllocRet(kern, relativeBase, syms, DATA_ALLOC_FNS, ALLOC_SYMS, it.dataReq()) }
+                    if (v != null) { values[key] = "$v,$v"; dynamic[key] = "wacom_parse_and_register BL返址(size=0x50)" }
+                    else {
+                        val t = tmpl[key]
+                        if (t.isNullOrBlank()) problems += key else values[key] = t
+                        notes += "data_sites:无vmlinux/无size约束BL锚点,继承模板"
+                    }
+                }
+                key == "skb_site" -> {
+                    val v = if (layout != null) findFirstBlRet(kern, relativeBase, syms, SKB_ANCHOR_FNS, SKB_ALLOC_SYMS) else null
+                    if (v != null) { values[key] = v; dynamic[key] = "sock_alloc_send_pskb BL返址(symtool先例)" }
+                    else {
+                        val t = tmpl[key]
+                        if (t.isNullOrBlank()) problems += key else values[key] = t
+                        notes += "skb_site:无sock_alloc_send_pskb BL锚点,继承模板"
+                    }
                 }
                 else -> {
                     val v = tmpl[key]
@@ -151,8 +242,51 @@ internal object M6Calib {
             return null to "缺项 ${problems.size} 个：${problems.take(8).joinToString()}（需同 KMI 模板与完整 kallsyms/BL 锚点）"
         }
         val text = KEYS.joinToString("\n") { key -> "$key=${values.getValue(key)}" } + "\n"
-        return text to "17 键生成（${SYM_KEYS.size} 符号 + ${TEMPLATE_KEYS.size} 模板站点 + 2 BL 返址）"
+        val layoutTag = when (layout) { null -> "未知布局"; KernelLayout.SIX1 -> "6.1"; KernelLayout.SIX6 -> "6.6"; KernelLayout.SIX12 -> "6.12" }
+        val reason = if (notes.isEmpty()) "全部站点现算" else notes.joinToString("; ")
+        return text to "17 键生成（$layoutTag；${SYM_KEYS.size} 符号 + 2 BL 返址 + 现算站点 ${dynamic.size}/6；$reason）"
     }
+
+    /** 取锚点函数内第一条 BL 到目标符号的返回地址（pc+4），和 symtool._try_blret 同款。 */
+    private fun findFirstBlRet(
+        kern: ByteArray,
+        base: Long,
+        syms: Map<String, Long>,
+        fns: List<String>,
+        targets: List<String>,
+    ): String? {
+        if (base == 0L) return null
+        val tset = targets.mapNotNull { syms[it] }.toSet()
+        if (tset.isEmpty()) return null
+        for (fn in fns) {
+            val va = syms[fn] ?: continue
+            for (head in HEADS) {
+                val r = firstBlRet(kern, base, head, va, tset) ?: continue
+                return hex(r)
+            }
+        }
+        return null
+    }
+
+    /**
+     * 带分配尺寸约束的站点定位：size 用于在有 vmlinux 时区分同函数内不同 kmalloc 站点；
+     * App 侧只有 kallsyms 入口 + boot 镜像，故取锚点函数内第一条到分配族的 BL 返址作为近似。
+     * 锚点缺失或镜像无 BL 时返回 null，让调用方回退模板。
+    */
+    private fun findAllocRet(
+        kern: ByteArray,
+        base: Long,
+        syms: Map<String, Long>,
+        fns: List<String>,
+        allocs: List<String>,
+        size: Long,
+    ): String? {
+        if (size <= 0L) return null
+        return findFirstBlRet(kern, base, syms, fns, allocs)
+    }
+
+    /** 从候选 kallsyms 符号中取第一个地址。 */
+    private fun firstSymAddr(names: List<String>, syms: Map<String, Long>): Long? = names.firstNotNullOfOrNull { syms[it] }
 
     internal fun parseKv(text: String): Map<String, String> {
         val out = LinkedHashMap<String, String>()

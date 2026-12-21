@@ -32,6 +32,7 @@
 | `bin/ksufeature.ko` | 11,290 | `0b1816d5cd7e0f16d5c875dff70e0b4d7f71e7f153a011816045dfa7a6f125b8` |
 | `bin/hme_fix.ko` | 11,069 | `e5cb355d25c0c24e164335b400643ec0c26a1ec8078a87c547a7f37692097f36` |
 
+- 动态 98260 三件套（9.703）：`bin/exploit-98260-dyn`（8,240 B，`ff3dfd60c495f0b18486796eac35f93e944bd4acbdfe0b0b7699675953ec520f`）、`bin/libmagicroot.so`（84,080 B，`ab1400cf5ee207389b6ee384f08b3d96502ccc4eef7d4606f827e6b835bc0ea3`）由 `tools/rebuild-98260.sh` + `tools/upstream-98260/`（NDK r30 clang 21）逐字节重建；`scripts/route98260-dyn.sh`（4,364 B，`6d7ca37d3bceccfc13a439b3fbf6ed923b191fcf74b9dc051998bdb5331dadc5`）为纯文本脚本，随包唯一源。
 - `scripts/common.sh`、`scripts/ensure_manager.sh`：原样；`scripts/route98260.sh` 增补 `EXTRACTKIT_LOADER` 分支（lateload 经 `su98260` 调 `ek_finalize.sh`）；`scripts/route99490.sh` latch 守卫仅接受 kopatch。
 - `profiles/` 5 份、`syms/` 3 份：原样。
 - `ek_finalize.sh`、`ksu_stage.sh` 为纯文本，随包唯一源；改后跑 `python tools/gen-ksu-stage.py --write`。

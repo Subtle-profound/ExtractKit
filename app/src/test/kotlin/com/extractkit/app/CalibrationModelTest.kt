@@ -2,6 +2,7 @@ package com.extractkit.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -106,5 +107,36 @@ class CalibrationModelTest {
             measured = ConfigGen.Measured(), timerAbs = null, credAbs = null, timerFallback = 0x94,
         )
         assertEquals(0, p.symbols.size)
+    }
+
+    // 9.702：六条链展示与动态适配联动的纯契约（不依赖 Android 运行时）。
+    @Test
+    fun chainNamesCoverAllSixChainsInStableOrder() {
+        assertEquals(6, CHAIN_NAMES.size)
+        assertEquals("53361 AF_UNIX GC", CHAIN_NAMES[0])
+        assertEquals("98260 POSIX-timer", CHAIN_NAMES[4])
+        assertEquals("99490 Wacom-write", CHAIN_NAMES[5])
+        assertEquals("53361 AF_UNIX GC,99235 tracefs,99491 Wacom,143204 OOO-queue,98260 POSIX-timer,99490 Wacom-write", CHAIN_NAMES.joinToString(","))
+    }
+
+    @Test
+    fun chainHintReflectsDynamic98260And99490Layouts() {
+        assertTrue(CHAIN_HINT.contains("98260"))
+        assertTrue(CHAIN_HINT.contains("动态生成"))
+        assertTrue(CHAIN_HINT.contains("99490"))
+        assertTrue(CHAIN_HINT.contains("6.1/6.6/6.12"))
+    }
+
+    // N/6 汇总结论文案必须点出两条 M6 链动态生成；钉在源码结构上，防文案回归。
+    @Test
+    fun verdictTextReflectsDynamic98260And99490() {
+        val model = java.io.File("src/main/kotlin/com/extractkit/app/CalibrationModel.kt").readText()
+        val tab = java.io.File("src/main/kotlin/com/extractkit/app/KitTabs.kt").readText()
+        val verdictLine = model.lineSequence().first { it.contains("verdict = \"✓ 本机有 \" + chainOk") }
+        assertTrue(verdictLine.contains("/6 条链拿到了可用参数"))
+        assertTrue(verdictLine.contains("98260/99490 可按本机 boot 动态生成"))
+        assertTrue(verdictLine.contains("旧 device.cfg 不再是门槛"))
+        // 汇总必须真的展示给用户，不能只算不显。
+        assertTrue(tab.contains("Text(model.verdict!!") && tab.contains("model.verdictOk"))
     }
 }

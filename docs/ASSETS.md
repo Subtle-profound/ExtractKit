@@ -70,6 +70,7 @@ app/src/main/assets/
 | `python tools/check-comments.py` | 禁止源码里出现旧版本号/历史注释 |
 | `python tools/check-kotlin.py` | Kotlin 结构与命名粗检 |
 | `python tools/check-artifacts.py` | 载荷产物与 PROVENANCE 对账 |
+| `sh tools/rebuild-98260.sh` | NDK r30 逐字节重建 98260 动态二进制（libmagicroot.so / exploit-98260-dyn） |
 
 构建（Windows，离线）：
 

@@ -233,13 +233,13 @@ internal fun TabCalibration(
         FullBtn(R.drawable.ic_download, "导入 profile", pickProfile, backdrop)
         Spacer(Modifier.height(12.dp))
         // 六条链的可用性：标定页直接回答「这台哪条链有参数」。
-        // 未解析时也显示六行（含 M6 的 98260 / 99490），用户知道会算哪六条。
+        // 未解析时也显示六行（含 M6 的 98260 / 99490），名单与标定结果共用 CHAIN_NAMES，避免漂移。
         RoundedBox(backdrop) {
             CardCap("链路可用性")
             Box(Modifier.fillMaxWidth().height(1.dp).background(TabPal.divider))
             Spacer(Modifier.height(10.dp))
             if (model.chainRows.isEmpty()) {
-                listOf("53361 AF_UNIX GC", "99235 tracefs", "99491 Wacom", "143204 OOO-queue", "98260 POSIX-timer", "99490 Wacom-write").forEach { name ->
+                CHAIN_NAMES.forEach { name ->
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -264,7 +264,13 @@ internal fun TabCalibration(
                     }
                 }
             }
+            // N/6 汇总结论（9.702：文案里点明 98260 动态可用 / 99490 家族范围），有结论才显示。
+            if (model.verdict != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(model.verdict!!, fontSize = 12.sp, color = if (model.verdictOk) TabOk else TabSub, lineHeight = 16.sp)
+            }
             Spacer(Modifier.height(4.dp))
+            Text(CHAIN_HINT, fontSize = 11.sp, color = TabFaint, lineHeight = 15.sp)
         }
         Spacer(Modifier.height(12.dp))
         RoundedBox(backdrop) {

@@ -4,8 +4,8 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 
 | 项 | 值 |
 | --- | --- |
-| 当前版本 | 9.702 (versionCode 891) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.702.apk` |
+| 当前版本 | 9.703 (versionCode 892) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.703.apk` |
 | 源码 | `D:/deepseek work/extract-kit` |
 | 状态台账 | `D:/deepseek work/EXTRACTKIT-STATE.md` |
 | 维护手册 | `docs/ASSETS.md`（目录/命名/加内核流程/校验闸门） |
@@ -21,7 +21,7 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 | CVE-2026-99491 | `ExtractEngine.kt` + `ek99491tracefs-6.6`（源码 `payload/src/ek99491`） | `WacomBuiltin` + 标定 | 载荷到 uid0 + permissive 后调用 `ek_finalize.sh`，两种模式均可 |
 | CVE-2026-143204 | `Ek143204.kt` + `ek143204_run.sh` / `ek143204_post.sh` | `Ek143204Table` + 自定义标定 | 同上 |
 | CVE-2026-98260 | `M6Runner.kt` + `payload/m6`（上游 M6+Forge 原生链） | 随包 6.1.157 `g84ffa64b710b` / `g7db56fb8f741`；标定的其他内核由 `M6Calib.generate98260` 现算 profile + `exploit-98260-dyn` 装载（`geea2a15bc40e` 已修复） | `kopatch → finit_module` 或 `ksud late-load` |
-| CVE-2026-99490 | `M6Runner.kt` + `payload/m6` | 6.1.157 `g84ffa` / `g7db56fb8f741` / `geea2a15bc40e` | 仅 `kopatch`（credload 内建 `finit_module`，无法拆成 ksud late-load） |
+| CVE-2026-99490 | `M6Runner.kt` + `payload/m6` | 随包 6.1.157 `g84ffa` / `g7db56fb8f741` / `geea2a15bc40e`；标定的 6.1/6.6/6.12 内核由 `M6Calib.generate99490` 按布局现算 profile（`wacom_hid_str` 继承模板） | 仅 `kopatch`（credload 内建 `finit_module`，无法拆成 ksud late-load） |
 
 成功判据：`/proc/modules` 出现 kernelsu 系模块；M6 链还要求注册证据（kopatch `@@OK|crown|`，lateload `EK_FINALIZE=OK`）。
 
@@ -53,6 +53,11 @@ cmd /c "D:\deepseek work\analysis\build-ek694.bat"
 # 资产汇总与指纹校验
 python tools/gen-sums.py --write
 python tools/check-artifacts.py
+python tools/check-comments.py
+python tools/check-kotlin.py
+python tools/gen-ksu-stage.py --check
+# 98260 动态二进制（NDK r30，逐字节可复现）
+sh tools/rebuild-98260.sh
 ```
 
 构建条件：JDK 21、Gradle wrapper 离线缓存；`ek-loader`/`ek99491` 源码可用 NDK r30 重编。

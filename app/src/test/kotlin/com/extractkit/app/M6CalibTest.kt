@@ -92,4 +92,80 @@ class M6CalibTest {
         assertEquals(geea, M6ProfileStore.releaseIn(("release=" + geea + "\nfoo=bar").toByteArray()))
         assertNull(M6ProfileStore.releaseIn("no release here".toByteArray()))
     }
+
+    /** 完整锚点镜像：在基础镜像上追加 hid/wacom/data/skb 分配锚点 + avc_cache 符号。 */
+    private fun kernelAndSymsFull(base: Long): Pair<ByteArray, Map<String, Long>> {
+        val (small, baseSyms) = kernelAndSyms(base)
+        val kern = ByteArray(0x20000)
+        System.arraycopy(small, 0, kern, 0, small.size)
+        fun bl(off: Int, targetOff: Int) {
+            val imm = ((targetOff - off) / 4) and 0x03FFFFFF
+            val w = 0x94000000.toInt() or imm
+            kern[off] = (w and 0xFF).toByte()
+            kern[off + 1] = ((w shr 8) and 0xFF).toByte()
+            kern[off + 2] = ((w shr 16) and 0xFF).toByte()
+            kern[off + 3] = ((w shr 24) and 0xFF).toByte()
+        }
+        bl(0x5000, 0x2000) // hid_allocate_device -> kmem_cache_alloc
+        bl(0x6000, 0x2000) // wacom_probe -> devm_kmalloc
+        bl(0x7000, 0x2000) // wacom_parse_and_register -> kmem_cache_alloc
+        bl(0x8000, 0x9000) // sock_alloc_send_pskb -> alloc_skb
+        val syms = LinkedHashMap(baseSyms)
+        syms["hid_allocate_device"] = base + 0x5000
+        syms["wacom_probe"] = base + 0x6000
+        syms["wacom_parse_and_register"] = base + 0x7000
+        syms["sock_alloc_send_pskb"] = base + 0x8000
+        syms["devm_kmalloc"] = base + 0x2000
+        syms["alloc_skb"] = base + 0x9000
+        syms["avc_cache"] = base + 0xa000
+        return kern to syms
+    }
+
+    @Test fun generate99490AdaptsSixTwelveLayoutDynamically() {
+        val base = u("ffffffc008000000")
+        val (kern, syms) = kernelAndSymsFull(base)
+        val (text, why) = M6Calib.generate99490("6.12.20-android15-gabcdef1234", kern, syms, base, template())
+        assertNotNull("generate99490 返回 null: " + why, text)
+        assertTrue("摘要不含 6.12: " + why, why.contains("6.12"))
+        assertTrue("摘要不含 17 键: " + why, why.contains("17 键"))
+        assertTrue("摘要不含 5/6 现算: " + why, why.contains("现算站点 5/6"))
+        val kv = M6Calib.parseKv(text!!)
+        assertEquals(17, kv.size)
+        assertEquals("0xffffffc008005004,0xffffffc008005004", kv["hid_sites"])
+        assertEquals("0xffffffc008006004", kv["wacom_sites"])
+        assertEquals("0xffffffc008007004,0xffffffc008007004", kv["data_sites"])
+        assertEquals("0xffffffc008008004", kv["skb_site"])
+        assertEquals("0xffffffc00800a000", kv["selinux_avc"])
+        assertEquals("0xffffffc009669b61", kv["wacom_hid_str"])
+    }
+
+    @Test fun generate99490AdaptsSixSixLayoutDynamically() {
+        val base = u("ffffffc008000000")
+        val (kern, syms) = kernelAndSymsFull(base)
+        val (text, why) = M6Calib.generate99490("6.6.118-android15-gabcdef1234", kern, syms, base, template())
+        assertNotNull("generate99490 返回 null: " + why, text)
+        assertTrue("摘要不含 6.6: " + why, why.contains("6.6"))
+        assertTrue("摘要不含 17 键: " + why, why.contains("17 键"))
+        val kv = M6Calib.parseKv(text!!)
+        assertEquals(17, kv.size)
+        assertEquals("0xffffffc008005004,0xffffffc008005004", kv["hid_sites"])
+        assertEquals("0xffffffc00800a000", kv["selinux_avc"])
+    }
+
+    @Test fun generate99490FallsBackToTemplateWhenAnchorsMissing() {
+        val base = u("ffffffc008000000")
+        val (kern, syms) = kernelAndSyms(base)
+        val (text, why) = M6Calib.generate99490("6.12.20-android15-gabcdef1234", kern, syms, base, template())
+        assertNotNull("generate99490 返回 null: " + why, text)
+        assertTrue("摘要不含 0/6: " + why, why.contains("现算站点 0/6"))
+        assertTrue("摘要不含继承模板: " + why, why.contains("继承模板"))
+        val kv = M6Calib.parseKv(text!!)
+        assertEquals(17, kv.size)
+        assertEquals("0xffffffc0090421c8,0xffffffc0090421c8", kv["hid_sites"])
+        assertEquals("0xffffffc008af97e4", kv["wacom_sites"])
+        assertEquals("0xffffffc008afb914,0xffffffc008afb914", kv["data_sites"])
+        assertEquals("0xffffffc0080c9ee0", kv["skb_site"])
+        assertEquals("0xffffffc00a849b88", kv["selinux_avc"])
+        assertEquals("0xffffffc009669b61", kv["wacom_hid_str"])
+    }
 }

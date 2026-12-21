@@ -60,6 +60,16 @@ internal fun parseHex(raw: String?, fallback: Int): Int {
     return text.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: fallback
 }
 
+/** 六条可用链的固定展示名：标定结果 chainRows 与空态 UI 共用，避免两处名单漂移。 */
+internal val CHAIN_NAMES = listOf(
+    "53361 AF_UNIX GC", "99235 tracefs", "99491 Wacom",
+    "143204 OOO-queue", "98260 POSIX-timer", "99490 Wacom-write",
+)
+
+/** M6 两条链的适配范围说明，标定页常驻展示（9.702 动态 profile 联动）。 */
+internal const val CHAIN_HINT =
+    "98260 可按本机 boot 动态生成 profile（geea 等已修复内核除外）；99490 按 6.1/6.6/6.12 布局动态生成 profile"
+
 /**
  * 标定页的全部逻辑：解析 boot.img → 出 offsets / 符号表 / call site → 组 profile → 存/分享/下发。
  *
@@ -76,11 +86,11 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
     var wacomOk by mutableStateOf(false); private set
     /**
      * 9.688（用户 m11905「标定解析器也要更新 适配新的4个链路」）：143204 那份上游扁平 profile。
-     * 98260 下架后这条是「现场造 profile 才能跑」的第二条链（第一条是 99491）。
+     * 这条是「现场造 profile 才能跑」的第二条链（第一条是 99491）；98260 自 9.702 起也改为现场动态生成。
      */
     var ek143204Label by mutableStateOf("未标定"); private set
     var ek143204Ok by mutableStateOf(false); private set
-    /** M6 两条链的本机 profile 状态（98260 硬编码 links 判 ✗；99490 从 boot.img 现场生成 17 键）。 */
+    /** M6 两条链的本机 profile 状态（98260 按本机 boot 动态生成 12 字段；99490 从 boot.img 现场生成 17 键）。 */
     var m698260Label by mutableStateOf("未标定"); private set
     var m698260Ok by mutableStateOf(false); private set
     var m699490Label by mutableStateOf("未标定"); private set
@@ -331,11 +341,11 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                             cs.detail.forEach { log("   $it") }
                         }
                         ?: run {
-                            // 以前这里直接 fail() 把整页判成「漏洞已修复」，结果四条新链一条都跑不到；
+                            // 以前这里直接 fail() 把整页判成「漏洞已修复」，结果新链一条都跑不到；
                             // 现在只降级成日志 + 置 legacyCallOk=false，真正缺锚点时 evaluate() 仍会拦。
                             showAdvanced = true
                             legacyCallOk = false
-                            log("! 找不到 kmem_cache_alloc 调用点：只影响旧 device.cfg 那三个锚点，不影响下面四条链")
+                            log("! 找不到 kmem_cache_alloc 调用点：只影响旧 device.cfg 那三个锚点，不影响下面六条链")
                         }
 
                     if (missing.isEmpty()) {
@@ -356,7 +366,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 build143204Profile()
                 if (ek143204Ok) c143204 = "✓ " + ek143204Label else c143204 = ek143204Label
 
-                // ---- M6 两链：98260 硬编码 links 判 ✗；99490 从本机 boot.img 生成 17 键 profile
+                // ---- M6 两链：98260 按本机 boot 动态生成 12 字段 profile；99490 从本机 boot.img 生成 17 键 profile
                 buildM6Profiles(kern, found?.relativeBase ?: 0L)
                 c98260 = if (m698260Ok) "✓ " + m698260Label else m698260Label
                 c99490m6 = if (m699490Ok) "✓ " + m699490Label else m699490Label
@@ -374,22 +384,22 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
 
-                // 98260 下架后，「这台能不能提权」不该再由 task_struct / k_itimer 那套锚点定生死：
-                // 四条链各自有结论，任一条拿到可用参数就算这台有得跑（9.688，用户 m11905）。
+                // 98260 改为动态 profile 后，「这台能不能提权」不再由 task_struct / k_itimer 那套旧锚点定生死：
+                // 六条链各自有结论，任一条拿到可用参数就算这台有得跑（9.688，用户 m11905）。
                 chainRows.clear()
-                chainRows.add("53361 AF_UNIX GC" to (c53361 ?: "未完成（缺符号表）"))
-                chainRows.add("99235 tracefs" to (c99235 ?: "未完成（缺 BTF）"))
-                chainRows.add("99491 Wacom" to c99491)
-                chainRows.add("143204 OOO-queue" to c143204)
-                chainRows.add("98260 POSIX-timer" to c98260)
-                chainRows.add("99490 Wacom-write" to c99490m6)
+                chainRows.add(CHAIN_NAMES[0] to (c53361 ?: "未完成（缺符号表）"))
+                chainRows.add(CHAIN_NAMES[1] to (c99235 ?: "未完成（缺 BTF）"))
+                chainRows.add(CHAIN_NAMES[2] to c99491)
+                chainRows.add(CHAIN_NAMES[3] to c143204)
+                chainRows.add(CHAIN_NAMES[4] to c98260)
+                chainRows.add(CHAIN_NAMES[5] to c99490m6)
                 val chainOk = listOf(c53361, c99235, c99491, c143204, c98260, c99490m6).count { it?.startsWith("✓") == true }
                 if (chainOk > 0) {
                     ready = true
                     canSave = true
                     if (!verdictOk) {
                         verdictOk = true
-                        verdict = "✓ 本机有 " + chainOk + "/6 条链拿到了可用参数（旧 device.cfg 已随 98260 下架，不再是门槛）"
+                        verdict = "✓ 本机有 " + chainOk + "/6 条链拿到了可用参数（98260/99490 可按本机 boot 动态生成；旧 device.cfg 不再是门槛）"
                     }
                 } else if (verdict == null) {
                     fail("标定失败：六条链都没拿到可用参数（缺 BTF、缺符号表，或 KMI 不适配）")
@@ -466,7 +476,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * M6 两链标定：98260 随包硬编码绝对地址、非符号自适应，单份 boot.img 无法重建，判 ✗；
+     * M6 两链标定：98260 自 9.702 起随 [M6Calib.generate98260] 从本机符号 + 镜像 BL 返址动态生成 12 字段 profile（已修复内核如 geea 跳过）；
      * 99490 复用 [M6Calib]（与 analysis/symtool.py 同契约）从本机符号 + 镜像 BL 返址 + 同 KMI 模板生成 17 键。
      */
     private fun buildM6Profiles(image: ByteArray, relativeBase: Long) {
@@ -490,21 +500,15 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        // 按 family 取模板：只要 6.1.157-android14-11-* 家族，就用随包通用 g84 模板（99490.profile）
-        // 作为复合站点来源；release/符号键/BL 返址全部用本机现算，只有 hid_sites/wacom_sites/
-        // data_sites/skb_site/wacom_hid_str/selinux_avc 这六个非 ELF 符号键继承模板。
-        if (!release.startsWith(M6_KMI)) {
-            m699490Label = "✗ 99490 仅适配 6.1.157-android14-11 家族"
-            log("✗ 99490(M6): $release 不在 6.1.157-android14-11 家族，99490 仅适配 6.1.157-android14-11 家族")
-            return
-        }
+        // 99490 复合站点模板只作为兜底：M6Calib.generate99490 会按 6.1/6.6/6.12
+        // 布局从本机符号 + 镜像 BL 返址现算大部分字段；只有无法现算的字段回退模板。
         val templateName = "99490.profile"
         val template = runCatching {
             ctx.assets.open(M6_ASSET + "/profiles/" + templateName).use { it.readBytes().toString(Charsets.UTF_8) }
         }.getOrNull()
         if (template == null) {
             m699490Label = "缺随包模板"
-            log("✗ 99490(M6) skipped: apk 缺 $templateName（复合站点必须继承同 KMI 模板）")
+            log("✗ 99490(M6) skipped: apk 缺 $templateName（复合站点兜底模板缺失）")
             return
         }
         val (text, why) = M6Calib.generate99490(release, image, syms, relativeBase, template)

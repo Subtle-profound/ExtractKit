@@ -15,8 +15,6 @@ KSUD=${KSUD:-$MGR/ksud}
 SYMS=${SYMS:-$BUNDLE/syms/$RELEASE.txt}
 FLAVOR=${FLAVOR:-kernelsu}
 EXP=${EXP:-$BIN/exploit-98260-dyn}
-KOPATCH=${KOPATCH:-$BIN/kopatch}
-SUCLIENT=${SUCLIENT:-$BIN/su98260}
 
 # ---- 0) preflight ----
 step preflight "环境检查"
@@ -26,33 +24,17 @@ rel=$(uname -r)
 case "$RELEASE" in
   *-geea2a15bc40e) fail kernel_fixed "CVE-2026-98260 在 MagicOS 11.0.0.125 已修复，禁止开火" 2 ;;
 esac
-for f in "$EXP" "$KOPATCH" "$SYMS" "$PROFILE"; do need_file "$f"; done
-chmodx "$EXP" "$KOPATCH"
+for f in "$EXP" "$SYMS" "$PROFILE"; do need_file "$f"; done
+chmodx "$EXP"
 mod_live kernelsu && fail ksu_already_live "need a clean boot" 2
 check_armed
 ok preflight "release=$rel uptime=$(uptime_s)s pkg=$PKG"
 
-# ---- 1) ko_patch manager LKM before firing ----
-KO_OUT="$WORK/ko.patched.ko"
-LMODE=${EXTRACTKIT_LOADER:-kopatch}
-SLIDE="${SLIDE:-0}"
-if [ "$LMODE" = "kopatch" ]; then
-  step kopatch "修补管理器 LKM"
-  # 上游用 CVE_KSU_KO/CVE_KSU_PATCHED/CVE_KSU_SYMS/CVE_KREL 四个 env 调 ko_patch_cli；
-  # C 内部从 timer site 现算 slide，route 不需要 --check，也不读 check.json。
-  rm -f "$KO_OUT"
-  "$KOPATCH" "$MGR/manager.ko" "$KO_OUT" "$SYMS" "$SLIDE" "$RELEASE" \
-    --no-verify --no-track --flavor "$FLAVOR" >"$WORK/kopatch.txt" 2>&1
-  kp=$?
-  log "kopatch_rc=$kp $(grep -E 'PATCHED=' "$WORK/kopatch.txt" | tail -1)"
-  grep -qE 'PATCHED=[0-9]+ MISSING=0' "$WORK/kopatch.txt" || {
-    cat "$WORK/kopatch.txt" >>"$LOG" 2>/dev/null; fail ko_patch_miss "rc=$kp" 4; }
-  ok kopatch "$(grep -E 'PATCHED=' "$WORK/kopatch.txt" | tail -1)"
-else
-  log "loader=lateload: skip kopatch (C 内 finit_module 承载)"
-fi
-
-# ---- 2) fire (detached, upstream C does the full chain) ----
+# ---- 1) fire (detached, upstream C does the full chain) ----
+# ko_patch_cli 由上游 C 在链内以现算 g_slide（%#llx）调用：读 CVE_KSU_KO /
+# CVE_KSU_PATCHED / CVE_KSU_SYMS / CVE_KREL 四个 env，自行产出 patched LKM。
+# route 不预先独立跑 kopatch（外部 kopatch argc!=6 会直接 usage，且 slide=0 错误），
+# 也不接受 PC98260_* 调参、不起 rootd sock、不产出/读取 --check JSON。
 step fire "开火（上游动态 profile）"
 attempt=0
 HIT=0
@@ -71,7 +53,8 @@ cd "$WORK" || exit 1
 export CVE_ROOT_SCRIPT=/data/local/tmp/extract-kit/ksu_stage.sh
 export CVE_KSU_MODE=1
 export CVE_KSU_KO="$MGR/manager.ko"
-export CVE_KSU_PATCHED="$KO_OUT"
+# C 内 ko_patch_cli 的 patched LKM 输出路径；由 C 现算 slide 后覆盖写入
+export CVE_KSU_PATCHED="$WORK/ko.patched.ko"
 export CVE_KSU_SYMS="$SYMS"
 export CVE_KREL="$RELEASE"
 "$EXP" >"$FL" 2>&1
@@ -119,12 +102,4 @@ done
 step verify "模块校验"
 if ! mod_live kernelsu; then fail no_kernelsu_module "after upstream chain" 6; fi
 ok crown "kernelsu live in /proc/modules"
-
-# ---- 4) restore enforce ----
-enf=$(getenforce 2>/dev/null)
-if [ "$enf" != "Enforcing" ]; then
-  "$SUCLIENT" -c "echo 1 > /sys/fs/selinux/enforce" >"$WORK/enforce.txt" 2>&1 || true
-  sleep 0.2
-  log "enforce_restore=$(getenforce 2>/dev/null)"
-fi
 final_report
