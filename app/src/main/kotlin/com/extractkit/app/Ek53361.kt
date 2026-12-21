@@ -27,6 +27,8 @@ internal object Ek53361 {
     private const val SIG_ASSET = "payload/ek53361/EK-53361-SIG"
     private const val SCRIPT_ASSET = "payload/ek53361/ek53361_chain.sh"
     private const val POST_ASSET = "payload/ek53361/ek53361_post.sh"
+    /** 9.694：随包静态链接的 ek-loader（patch / load / anchor），替代引擎里的 bindko/patchko/loadko。 */
+    private const val LOADER_ASSET = "payload/ek-loader/ek-loader"
 
     /** 9.481: ko 的未定义符号 -> 本 boot 绝对地址，需要 per-release 的 kallsyms 精简表。
      *  精简表是 53361 专用的一份 curation（post.sh 靠 `ek*.ksyms` 前缀合并，与全量表撞名会覆盖），
@@ -47,6 +49,7 @@ internal object Ek53361 {
     private const val ENGINE = "$DIR/EK-53361"
     private const val PROFILE = "$DIR/EK-53361.profile"
     private const val POST = "$DIR/post.sh"
+    private const val LOADER = "$DIR/ek-loader"
     // 9.680（m08908）：不随包任何 ko，也没有 $D/kernelsu.ko 这个落点 —— ko 是引擎现场抽出来的。
 
     /** 三段加起来最长约 8×200 + 3×300 次尝试，留足 30 分钟。 */
@@ -63,9 +66,13 @@ internal object Ek53361 {
         onStage: (String) -> Unit,
         /** ① 推送文件 / ② 执行提权 两段由调用方上屏。 */
         onPhase: ((RunPhase) -> Unit)? = null,
+        /** 9.694：装载器路线 —— "kopatch"（默认，ek-loader patch + finit_module）/ "lateload"（ksud late-load）。 */
+        loaderMode: String = "kopatch",
     ): Outcome {
         val engine = asset(ctx, ENGINE_ASSET)
             ?: return Outcome(false, "EK53361_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET")
+        val ekLoader = asset(ctx, LOADER_ASSET)
+            ?: return Outcome(false, "EK53361_NO_LOADER", "apk 里缺少 $LOADER_ASSET")
         // 9.503: 表内内核用随包 profile；表外的只要本机标定过，就按本机符号表现场生成
         val hit = Ek53361Table.forKernel(kernel)
         val kmi0 = Ek53361Table.kmiOf(kernel)
@@ -115,8 +122,10 @@ internal object Ek53361 {
         val sigSha = sigBytes?.let { sha256Hex(it) }.orEmpty()
         // 预拷的 $D/ksud 也会被 post.sh exec，同样钉字节（读的是管理器自家 lib/arm64 下的原始 .so）。
         val ksudSha = ksuSo?.let { sha256OfFile(it) }.orEmpty()
+        val loaderSha = sha256Hex(ekLoader)
         val post = renderPost(
-            String(postTpl, Charsets.UTF_8), managerPkg, ksuSo.orEmpty(), kernel, engineSha, sigSha, ksudSha,
+            String(postTpl, Charsets.UTF_8), managerPkg, ksuSo.orEmpty(), kernel, engineSha, sigSha, ksudSha, loaderSha,
+            loaderMode,
         )
             .toByteArray(Charsets.UTF_8)
         val script = renderChain(String(scriptTpl, Charsets.UTF_8), sha256Hex(post), sha256Hex(prof), engineSha)
@@ -156,6 +165,7 @@ internal object Ek53361 {
             Triple(PROFILE, prof, false),
             Triple(SCRIPT, script, true),
             Triple(POST, post, true),
+            Triple(LOADER, ekLoader, true),
         )
         // 9.509: 只有 profile 带 sig_enforce_link 才带签名原语引擎（省 621 KB，也避免没锚点还去试）。
         if (String(prof, Charsets.UTF_8).contains("sig_enforce_link=")) {
@@ -491,6 +501,8 @@ internal object Ek53361 {
         engineSha: String = "",
         sigSha: String = "",
         ksudSha: String = "",
+        loaderSha: String = "",
+        loaderMode: String = "kopatch",
     ): String =
         template
             .replace("__MGR__", shSingleQuote(safePkgName(managerPkg)))
@@ -501,6 +513,8 @@ internal object Ek53361 {
             .replace("__ENGINE_SHA__", hashWord(engineSha))
             .replace("__SIG_SHA__", hashWord(sigSha))
             .replace("__KSUD_SHA__", hashWord(ksudSha))
+            .replace("__LOADER_SHA__", hashWord(loaderSha))
+            .replace("__LOADER_MODE__", if (loaderMode == "lateload") "lateload" else "kopatch")
 
     /**
      * 链脚本同样带三个字节钉：post.sh / profile / 引擎。chain.sh 以 uid 2000 跑，

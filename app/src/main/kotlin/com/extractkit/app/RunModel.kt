@@ -774,7 +774,11 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // 9.477: run() 内部是阻塞式（push 资产 + 死等 shell 输出，最长 30 分钟）。
         // 之前直接跑在 viewModelScope(Main) 上 ⇒ 整条链期间主线程被占死 = ANR「app 未响应」。
         val outcome = withContext(Dispatchers.IO) {
-            Ek53361.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
+            Ek53361.run(
+                app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase,
+                loaderMode = app.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE)
+                    .getString("loaderMode", "kopatch") ?: "kopatch",
+            )
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         logDetail(outcome.detail)

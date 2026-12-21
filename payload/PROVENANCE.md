@@ -22,6 +22,7 @@ python tools/gen-upstream-sums.py        # upstream/ 169 个上游快照文件 v
 | ~~`payload/ek98260`~~ | ~~496,336~~ | ~~2e2f67efb508…~~ | 9.688（m11708）整链下架，随包字节与源码（`ek-core-uid0.c`、`ek98260-6.12/`）一并删除 | **已删** |
 | `payload/ek99235/ek99235` | 395,096 | 9e23e02842b9… | `_dl99235` 更晚修订（9.54x/9.64x 世代） | **否** |
 | `payload/ek99491tracefs/ek99491tracefs-6.6` | 131,776 | 862425225847… | `_upstream-live` 99491 **revision C**（第三方 KSU 段无源码） | 部分 |
+| `payload/ek-loader/ek-loader` | 899,696 | 见 `fingerprint.json` | 本仓库 `payload/src/ek-loader/ek-loader.c` 自写（21,368 B），NDK clang `-O2 -s -static` 编出 aarch64 静态 ELF；子命令 `patch/load/probe/anchor`：把 ko 的 UND 符号按 `/proc/kallsyms`+slide 重定位成 SHN_ABS、改 vermagic release 前缀、`--no-enforce` 时 NOP 掉 `setenforce` 调用点，`load` 走 `finit_module`。9.694 起取代 bindko/patchko/loadko | **是**（源码在盘上，NDK r30 重建） |
 | `payload/ek143204/uar` | 350,104 | b0b7d24fcd84… | AwesomeHyper `CVE-2026-143204`（GPL-2.0）**上游原字节**：`uar.c` 67,625 B 编出，仅保留本仓库 `lateload.inc` 的 `UAR_POST_SH` 集成改动。9.688（m11708）把 9.683–9.687 的十处保护性补丁（门禁取证、建连自检、自适应过滤器、成对探测）全部撤回 | **上游**：源码与字节都在盘上，本机 NDK 不在时可取上游发行字节 |
 
 ### 为什么大部分「不可重建」

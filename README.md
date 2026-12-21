@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.693 (versionCode 882) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.693.apk` |
+| 当前版本 | 9.694 (versionCode 883) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.694.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -25,6 +25,7 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 - 状态横幅：未就绪 / 进行中 / 已提权 / 失败四态，颜色区分；点横幅走 Shizuku 授权或重连；失败原因常驻，不被刷新覆盖。环境受限（未授权 / 没装 Shizuku）时横幅前多一个三角警示动画（9.688，`WarnGlyph`：三角 wobble 2.8s + 感叹号自上落入回弹，减弱动态时取静态相位）。
 - 设备信息卡：设备 / 内核 release / 当前漏洞后端 / 内核适配档（EXACT/FAMILY/UNKNOWN）；点「内核适配」列出全部内置档 + 本机/导入 profile，当前命中打 ★。
 - 后端选择（`GlassSheets.kt` `BackendSheet`）：53361 / 99235 / 99491 / 143204 四条链（98260 已于 9.688 下架），标签取 `RunModel.backendOf()`；每条卡片都经 `ChainGate` 判本机可用性，缺 profile 时直接说明去哪补。
+- 更换装载器（9.694）：首页「更换装载器」一行显示当前模式（`kopatch → finit_module` / `ksud late-load`），点开 `AlertDialog` 二选一，写入 SharedPreferences `backend.loaderMode`；53361 链在 `post.sh` 里读 `"__LOADER_MODE__"`：`kopatch` 先用 `ek-loader anchor/patch` 修补管理器抽出的 ko 再 `ek-loader load`（finit_module），`lateload` 跳过 ko 修补与直接装载、直接走管理器 `ksud late-load` 阶梯。其余三条链目前只有 late-load。
 - 根管理器选择（`ManagerSheet`）：自动识别 KernelSU / SukiSU / KernelSU Next / KowSU，识别不到时只列用户自己装的应用手动指定，结果存 `manager/pkg`。
 - 安全模式开关（`SafeToggle`）：开启态小字「加载前临时禁用已有模块并清空 /data/local/tmp」；仅当开启时提权结束才清空**整个** `/data/local/tmp`（含隐藏文件、不只本软件推送的文件；见 `RunModel.cleanupTmpAfterRoot`）。
 - 主按钮（`GlassMorphButton`，9.675 恢复 9.671 的按授权互换形态）：每次进入 App、以及从后台回前台都会重探一次 Shizuku —— **没授权时**「开始提权」缩成 56dp 圆钮（图标是小闪电），「日志」摊成图标 + 文字的长胶囊；**已授权时**反过来，左边是「开始提权」长胶囊、右边是日志圆钮。两颗钮互相转换，宽度走带回弹的弹簧（`GlassMotion.swap()`），不会突然换样。**没授权点圆钮不再只抖一下**（9.688，用户 m11905）：直接跳 Shizuku（`getLaunchIntentForPackage`）；没装 Shizuku 退 `market://details?id=`，商店也没有再退 `https://shizuku.rikka.app/`；不会推文件、不会起链。授权回来（`ON_RESUME` 重新 `model.refresh()`）自动换成长胶囊。成功后不再自动拉起管理器（9.673 起，等管理器自己弹或点状态栏）。日志钮打开日志面板（`LogSheet`），面板内「导出日志」给的是落盘全量日志（带时间戳），不是屏幕上过滤后的那几行。

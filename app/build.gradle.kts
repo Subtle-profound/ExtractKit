@@ -18,8 +18,8 @@ android {
         applicationId = "com.extractkit.app"
         minSdk = 31
         targetSdk = 35
-    versionCode = 882
-    versionName = "9.693"
+    versionCode = 883
+    versionName = "9.694"
         // 9.651：所有运行链路只认 /proc/modules 中是否存有 ksud/kernelsu 模块。
         // 9.668：修复第 23 行注释吞掉换行导致资源语言限定失效的问题。
 

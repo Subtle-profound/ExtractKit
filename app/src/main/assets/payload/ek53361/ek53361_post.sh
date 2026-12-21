@@ -306,6 +306,7 @@ pin() {
 pin "__ENGINE_SHA__" "$ENGINE" engine
 pin "__SIG_SHA__" "$D/EK-53361-SIG" sig
 pin "__KSUD_SHA__" "$D/ksud" ksud
+pin "__LOADER_SHA__" "$D/ek-loader" loader
 if [ "$PIN_FAIL" -ne 0 ]; then
   FAIL_WHY=payload_tampered
   say "EK53361_PIN_ABORT=1（$D 里将被 exec 的字节与本轮下发的资产不一致，拒绝继续）"
@@ -633,47 +634,64 @@ if [ -z "$KS" ] || [ ! -s "$KS" ]; then
   fi
 fi
 say "EK53361_BIND_IN slide=$SLIDE ksyms=$KS"
+ELOAD=${EK_LOADER_BIN:-$D/ek-loader}
+LMODE="__LOADER_MODE__"
+case "$LMODE" in kopatch|lateload) ;; *) LMODE=kopatch ;; esac
+say "EK53361_LOADER_MODE=$LMODE"
 BOUND=0
-if [ -n "$SLIDE" ] && [ -n "$KS" ] && [ -f "$KS" ] && [ -f "$KO" ]; then
-  BOUT=$("$ENGINE" bindko "$KO" "$D/manager-bound.ko" "$KS" "$SLIDE" 2>&1)
-  printf '%s\n' "$BOUT" | sed 's/^/[bindko] /' >> "$L" 2>/dev/null
-  say "$(printf '%s\n' "$BOUT" | grep -h '^EK53361_BINDKO=' 2>/dev/null | tail -n 1)"
-  case "$BOUT" in
-    *"EK53361_BINDKO=ok"*)      BOUND=2 ;;
-    *"EK53361_BINDKO=partial"*) BOUND=1 ;;
-    *)                          BOUND=0 ;;
+if [ "$LMODE" = "kopatch" ] && [ -n "$SLIDE" ] && [ -n "$KS" ] && [ -f "$KS" ] && [ -f "$KO" ] && [ -x "$ELOAD" ]; then
+  # 9.694：kopatch 路线（M6+Forge 同源思路，本仓自实现）。装载前两道门 + 符号固化 +
+  #   vermagic 前缀重写。原来这活是引擎的 bindko/patchko 两个子命令，它们是上游 Rust
+  #   黑盒、只服务这一条链、且本机无法重建（见 payload/PROVENANCE.md）。
+  ANCH_OUT=$("$ELOAD" anchor "$KS" --slide "$SLIDE" 2>&1)
+  printf '%s\n' "$ANCH_OUT" | sed 's/^/[anchor] /' >> "$L" 2>/dev/null
+  ANCH_N=$(printf '%s\n' "$ANCH_OUT" | sed -n 's/^ANCHOR_OK_N=//p' | tail -n 1)
+  case "${ANCH_N:-0}" in
+    0) say "EK53361_ANCHOR=miss slide=$SLIDE（锚点全不匹配，绑出来的地址不可信）" ;;
+    *) say "EK53361_ANCHOR=ok n=$ANCH_N slide=$SLIDE" ;;
   esac
-  # bindko 无论 ok 还是 partial 都先写 dst 再打印判据（bindko.rs:217 的 fs::write 在 229/232 的
-  # println! 之前），所以 partial 也能拿到「绑了 N 个、缺 M 个」的模块。
-  # 9.494 及以前 partial 分支只打一行日志，接着仍拿原始 mgr.ko 去 patchko/loadko，
-  # 内核报 Unknown symbol (err -2)，finit_module 回 ENOENT，整条链在最后一步崩。
-  if [ "$BOUND" -gt 0 ] && [ -s "$D/manager-bound.ko" ]; then
-    KO=$D/manager-bound.ko
-    if [ "$BOUND" = 2 ]; then BMODE=ok; else BMODE=partial; fi
-    say "EK53361_BIND_KO=$KO size=$(wc -c < "$KO" 2>/dev/null) mode=$BMODE"
-    [ "$BOUND" = 2 ] || say "EK53361_BIND_PARTIAL=1 仍用绑定后的模块；缺的名字由内核在 loadko 时点名"
-  else
-    say "EK53361_BIND_FAILED=1 bindko 没产出，回退原始模块；内核会报 Unknown symbol/ENOENT"
-  fi
+  # 模块 init 里的 setenforce(0) 默认不动（enforcing 由本脚本 3.x 自己回滚）；
+  #   只有 EK_LOADER_NO_ENFORCE=1 时才 NOP 掉，与 M6 的 NOENFORCE 行为对齐。
+  KL_EXTRA=""
+  [ "${EK_LOADER_NO_ENFORCE:-0}" = "1" ] && KL_EXTRA="--no-enforce"
+  [ "${EK_LOADER_STRIP_VERSIONS:-0}" = "1" ] && KL_EXTRA="$KL_EXTRA --strip-versions"
+  KOUT=$("$ELOAD" patch "$KO" "$D/manager-bound.ko" --syms "$KS" --slide "$SLIDE" --release "$REL" $KL_EXTRA 2>&1)
+  printf '%s\n' "$KOUT" | sed 's/^/[kpatch] /' >> "$L" 2>/dev/null
+  KL_PATCHED=$(printf '%s\n' "$KOUT" | sed -n 's/^PATCHED=//p' | tail -n 1)
+  KL_FALLBACK=$(printf '%s\n' "$KOUT" | sed -n 's/^FALLBACK=//p' | tail -n 1)
+  KL_MISSING=$(printf '%s\n' "$KOUT" | sed -n 's/^MISSING=//p' | tail -n 1)
+  KL_VMG=$(printf '%s\n' "$KOUT" | sed -n 's/^VERMAGIC_STATE=//p' | tail -n 1)
+  say "EK53361_KPATCH patched=${KL_PATCHED:-?} fallback=${KL_FALLBACK:-?} missing=${KL_MISSING:-?} vermagic=${KL_VMG:-?}"
+  case "$KOUT" in
+    *"PATCH_RC=0"*)
+      if [ -s "$D/manager-bound.ko" ]; then
+        BOUND=2
+        KO=$D/manager-bound.ko
+        BMODE=ok
+        say "EK53361_BIND_KO=$KO size=$(wc -c < "$KO" 2>/dev/null) mode=$BMODE"
+      else
+        say "EK53361_KPATCH_NOPRODUCT=1 patch 报成功但没写出产物"
+      fi
+      ;;
+    *MISSING_SYM=*)
+      # 部分成功等于失败：未绑定的 UND 让 finit_module 回 ENOENT，不如不换 ko。
+      BOUND=1
+      BIND_WHY=bindko_missing_syms
+      say "EK53361_KPATCH_MISSING_COUNT=$(printf '%s\n' "$KOUT" | grep -c '^MISSING_SYM=' 2>/dev/null)"
+      printf '%s\n' "$KOUT" | grep '^MISSING_SYM=' | head -n 12 | sed 's/^/[kpatch] /' >> "$L" 2>/dev/null
+      ;;
+    *) say "EK53361_KPATCH_FAILED=1 $(printf '%s' "$KOUT" | tr '\n' ' ')" ;;
+  esac
 else
-  # 9.74c: slide 缺 / ksyms 缺 是两条完全不同的故障，混成一句会让人回去改错地方。
   _bindwhy=slide_missing
   [ -n "${SLIDE}" ] && _bindwhy=ksyms_missing
-  # 9.74d: 这里必须留痕。bindko 被跳过（或只绑了一半）时 ko 里仍是 SHN_UNDEF，
-  #   内核 finit_module 会回 -ENOENT，最终 LOADKO_WHY 若只写 unknown 就白丢一条链路证据。
+  [ -x "$ELOAD" ] || _bindwhy=loader_missing
   BIND_WHY=bindko_${_bindwhy}
-  [ "${BIND_PARTIAL:-0}" = "1" ] && BIND_WHY=bindko_partial_missing_syms
-  say "EK53361_BIND_SKIPPED=1 no-slide-or-ksyms why=${_bindwhy} slide=${SLIDE:-none} syms=${KS:-none}"
+  say "EK53361_BIND_SKIPPED=1 why=${_bindwhy} slide=${SLIDE:-none} syms=${KS:-none}"
 fi
-
-# ---- 1.5) 上游 145-151：patchko 不 gating，失败就走旧的 permissive 兜底行为 ----
-PATCHKO_OUT=$("$ENGINE" patchko "$KO" 2>&1)
-printf '%s\n' "$PATCHKO_OUT" | sed 's/^/[patchko] /' >> "$L" 2>/dev/null
-case "$PATCHKO_OUT" in
-  *"HB53361_PATCHKO=ok"*|*"EK53361_PATCHKO=ok"*) PATCHKO_OK=1 ;;
-  *) PATCHKO_OK=0 ;;
-esac
-say "EK53361_PATCHKO_OK=$PATCHKO_OK"
+# 9.694：patchko 退役。它原来只改模块内 setenforce 调用点，现在由 ek-loader patch --no-enforce 承担，
+#   且默认不开——我们靠 3.x 自己回滚 enforcing，不把模块的自我回滚能力提前拆掉。
+say "EK53361_PATCHKO_OK=retired"
 
 # ---- 1.6) 管理器注册（9.66x，用户 m03695）：不再在 finit_module 之前写证书，也不再分三态 ----
 #   旧做法要先用 grep 猜这颗 ko 里有没有 dynamic_manager 符号，再决定是「引擎 mgrreg 把
@@ -5464,7 +5482,10 @@ else
       *) say "EK53361_SIG_PRIM=no_anchor (profile 没带 sig_enforce_link，不做原语)" ;;
     esac
   fi
-  if [ "$SIGN_STATE" = "force" ] || [ "$SIGN_STATE" = "lockdown" ]; then
+  if [ "$LMODE" = "lateload" ]; then
+    LOAD_RC="skipped_mode_lateload"
+    say "EK53361_LOADER_MODE=lateload 跳过 kopatch/finit_module，直接走管理器 ksud late-load"
+  elif [ "$SIGN_STATE" = "force" ] || [ "$SIGN_STATE" = "lockdown" ]; then
     case "$SIGN_STATE" in
       force) say "EK53361_SIGN_FORCE=1" ;;
       lockdown) say "EK53361_SIGN_LOCKDOWN=1" ;;
@@ -5482,15 +5503,20 @@ else
     fi
     say "EK53361_LOADKO=skipped_sig_$SIGN_STATE (前置判定：这颗内核不接受未签名 ko，不再空撞 129)"
   else
-    LOAD_OUT=$("$ENGINE" loadko "$KO" "$LOAD_PARAMS" 2>&1)
-    printf '%s\n' "$LOAD_OUT" | sed 's/^/[loadko] /' >> "$L" 2>/dev/null
-    say "EK53361_LOADKO_OUT=$(printf '%s' "$LOAD_OUT" | tr '\n' ' ')"
-    LOAD_RC=$(printf '%s\n' "$LOAD_OUT" | sed -n 's/.*EK53361_LOADKO=rc=\(-\{0,1\}[0-9]\{1,\}\).*/\1/p' | tail -n 1)
-    [ -n "$LOAD_RC" ] || LOAD_RC=unknown
-    case "$LOAD_OUT" in
-      *"EK53361_LOADKO=rc=0"*) MOD_OK=1 ;;
-      *) MOD_OK=0 ;;
+    LOAD_OUT=$("$ELOAD" load "$KO" "$LOAD_PARAMS" 2>&1)
+    printf '%s\n' "$LOAD_OUT" | sed 's/^/[eload] /' >> "$L" 2>/dev/null
+    LOAD_RC=$(printf '%s\n' "$LOAD_OUT" | sed -n 's/^LOAD_RC=//p' | tail -n 1)
+    LOAD_STATE=$(printf '%s\n' "$LOAD_OUT" | sed -n 's/^LOAD_STATE=//p' | tail -n 1)
+    _lerr=$(printf '%s\n' "$LOAD_OUT" | sed -n 's/^ERRNO=//p' | tail -n 1)
+    # 9.694：字段名从引擎的 EK53361_LOADKO=rc=N 换成 ek-loader 的 LOAD_RC/LOAD_STATE。
+    #   下面 129/ENOENT/ENOEXEC 三条老归因分支原样复用，所以这里把旧词法补回去。
+    case "$LOAD_STATE" in
+      finit_ok|already_live) MOD_OK=1; LOAD_RC=0 ;;
+      open_failed) MOD_OK=0; LOAD_OUT="$LOAD_OUT EK53361_LOADKO=open_fail os error $_lerr" ;;
+      *) MOD_OK=0; LOAD_OUT="$LOAD_OUT os error $_lerr" ;;
     esac
+    [ -n "$LOAD_RC" ] || LOAD_RC=unknown
+    say "EK53361_LOADKO_OUT=$(printf '%s' "$LOAD_OUT" | tr '\n' ' ')"
     case "$LOAD_OUT" in
       *"os error 129"*|*"Key was rejected"*)
         say "EK53361_LOADKO_EKEYREJECTED=1"

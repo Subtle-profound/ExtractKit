@@ -97,7 +97,7 @@ class Ek53361AdaptiveTest {
         val iAdapt = idx("EK53361_ADAPT=")
         val iBlack = idx("EK53361_MODULE_BLACKLIST=")
         val iState = idx("EK53361_LLPATCH_STATE=")
-        val iLoad = idx("LOAD_OUT=\$(\"\$ENGINE\" loadko \"\$KO\"")
+        val iLoad = idx("LOAD_OUT=\$(\"\$ELOAD\" load \"\$KO\"")
         assertTrue(post.substring(0, iAdapt).contains("patchko"))
         assertTrue(iBlack < iAdapt && iAdapt < iState && iState < iLoad)
         // the patcher only reads \$KO and writes the candidate; adoption replaces the KO variable only after verification
@@ -232,7 +232,7 @@ class Ek53361AdaptiveTest {
         val iReverify = idx("PEND_VER=\$(\"\$LLTOOL\" verify \"\$KO\" \"\$LLWORK\" 2>&1)", iAdopt)
         val iPendSha = idx("PEND_SHA=", iAdopt)
         val iKoSwap = idx("KO=\$LLWORK", iAdopt)
-        val iLoad2 = idx("LOAD_OUT=\$(\"\$ENGINE\" loadko \"\$KO\"", iAdopt)
+        val iLoad2 = idx("LOAD_OUT=\$(\"\$ELOAD\" load \"\$KO\"", iAdopt)
         assertTrue(iAdopt < iReverify && iReverify < iPendSha && iPendSha < iKoSwap && iKoSwap < iLoad2)
         val adoptGateStart = idx("if [ \"\$PEND_VRC\" -eq 0 ]", iReverify)
         val adoptGate = post.substring(adoptGateStart, iKoSwap)

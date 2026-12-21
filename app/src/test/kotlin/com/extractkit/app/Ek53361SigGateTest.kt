@@ -31,7 +31,7 @@ class Ek53361SigGateTest {
         assertTrue("没有读 lockdown", sh.contains("EK53361_LOCKDOWN="))
         // 判定必须在真正装载之前：SIG_STATE 的赋值行要早于 loadko 调用。
         val stateAt = sh.indexOf("EK53361_SIG_STATE=")
-        val loadAt = sh.indexOf("\"\$ENGINE\" loadko")
+        val loadAt = sh.indexOf("\"\$ELOAD\" load")
         assertTrue("找不到 loadko 调用点", loadAt > 0)
         assertTrue("签名判定没有排在 loadko 之前", stateAt in 1 until loadAt)
     }
@@ -44,7 +44,7 @@ class Ek53361SigGateTest {
         assertTrue("短路分支没有跳过装载的日志", sh.contains("skipped_sig_"))
         assertTrue("没有 sig_force_no_lkm 原因码", sh.contains("FAIL_WHY=sig_force_no_lkm"))
         val shortAt = sh.indexOf("FAIL_WHY=sig_force_no_lkm")
-        val loadAt = sh.indexOf("\"\$ENGINE\" loadko")
+        val loadAt = sh.indexOf("\"\$ELOAD\" load")
         assertTrue("sig_force 的短路写在 loadko 之后，等于没短路", shortAt in 1 until loadAt)
     }
 
@@ -54,7 +54,7 @@ class Ek53361SigGateTest {
         assertTrue("没有先关 sig_enforce 再装", sh.contains("> \"\$SIG_PARAM\" 2>/dev/null; then"))
         assertTrue("没有读回校验", sh.contains("EK53361_SIG_TOGGLE=off_ok"))
         val offAt = sh.indexOf("EK53361_SIG_ENF_OFF=")
-        val loadAt = sh.indexOf("\"\$ENGINE\" loadko")
+        val loadAt = sh.indexOf("\"\$ELOAD\" load")
         assertTrue("关不掉的处理不在装载之前", offAt in 1 until loadAt)
     }
 
@@ -94,7 +94,7 @@ class Ek53361SigGateTest {
         assertTrue("没有读回确认", sh.contains("EK53361_SIG_ENF_AFTER_PRIM="))
         assertTrue("失败没有单独原因码", sh.contains("FAIL_WHY=sig_primitive_failed"))
         val primAt = sh.indexOf("EK53361_SIG_PRIM_BEGIN")
-        val loadAt = sh.indexOf("\"\$ENGINE\" loadko")
+        val loadAt = sh.indexOf("\"\$ELOAD\" load")
         assertTrue("原语必须在 loadko 之前", primAt in 1 until loadAt)
         // 没有锚点就必须跳过，不能盲写
         assertTrue("没锚点没有跳过", sh.contains("EK53361_SIG_PRIM=no_anchor"))
