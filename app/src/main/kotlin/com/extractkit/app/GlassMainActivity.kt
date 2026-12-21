@@ -96,7 +96,7 @@ private val MANAGERS = linkedMapOf(
     "com.kaixin.ksu" to "KaixinKSU",
 )
 
-internal enum class SheetKind { BACKEND, MANAGER, LOG, SUPPORT, KERNEL }
+internal enum class SheetKind { BACKEND, MANAGER, LOG, SUPPORT, KERNEL, LOADER }
 
 internal fun UiSheet.toSheetKind(): SheetKind = when (this) {
     UiSheet.BACKEND -> SheetKind.BACKEND
@@ -104,6 +104,7 @@ internal fun UiSheet.toSheetKind(): SheetKind = when (this) {
     UiSheet.LOG -> SheetKind.LOG
     UiSheet.SUPPORT -> SheetKind.SUPPORT
     UiSheet.KERNEL -> SheetKind.KERNEL
+    UiSheet.LOADER -> SheetKind.LOADER
 }
 
 class GlassMainActivity : ComponentActivity() {
@@ -243,7 +244,6 @@ class GlassMainActivity : ComponentActivity() {
             val openLog: () -> Unit = { UiStore.openSheet(UiSheet.LOG) }
             val runPrefs = remember { getSharedPreferences("run", MODE_PRIVATE) }
             var loaderMode by remember { mutableStateOf(backendPrefs.getString("loaderMode", "kopatch") ?: "kopatch") }
-            var showLoaderPicker by remember { mutableStateOf(false) }
             val safeMode = ui.safeMode
             LaunchedEffect(Unit) { UiStore.setSafeMode(runPrefs.getBoolean("safe_mode", false)) }
             val pageBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
@@ -347,19 +347,8 @@ class GlassMainActivity : ComponentActivity() {
                     else -> "kopatch → finit_module"
                 },
                 loaderLocked = backendEk99490,
-                onLoader = { if (!backendEk99490) showLoaderPicker = true },
+                onLoader = { if (!backendEk99490) UiStore.openSheet(UiSheet.LOADER) },
             )
-            if (showLoaderPicker) {
-                LoaderSheet(
-                    onClose = { showLoaderPicker = false },
-                    selected = loaderMode,
-                    onSelect = {
-                        loaderMode = it
-                        backendPrefs.edit().putString("loaderMode", it).apply()
-                        showLoaderPicker = false
-                    },
-                )
-            }
 
             // 关闭时保留最后一帧内容做「收下去」动画：sheet 变 null 但 held 还记着是谁
             val held = ui.sheetHeld?.toSheetKind()
@@ -468,6 +457,15 @@ class GlassMainActivity : ComponentActivity() {
                         ek98260 = backendEk98260,
                         ek99490 = backendEk99490,
                         onClose = { UiStore.closeSheet() },
+                    )
+                    SheetKind.LOADER -> LoaderSheet(
+                        onClose = { UiStore.closeSheet() },
+                        selected = loaderMode,
+                        onSelect = {
+                            loaderMode = it
+                            backendPrefs.edit().putString("loaderMode", it).apply()
+                            UiStore.closeSheet()
+                        },
                     )
                     null -> Unit
                 }

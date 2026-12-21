@@ -12,7 +12,7 @@ pub enum Tab { Home, Calibration, Find, Thanks }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Sheet { Backend, Manager, Log, Support, Kernel }
+pub enum Sheet { Backend, Manager, Log, Support, Kernel, Loader }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

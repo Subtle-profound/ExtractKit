@@ -31,7 +31,7 @@ internal enum class UiTab(val wire: String) {
 }
 
 internal enum class UiSheet(val wire: String) {
-    BACKEND("backend"), MANAGER("manager"), LOG("log"), SUPPORT("support"), KERNEL("kernel");
+    BACKEND("backend"), MANAGER("manager"), LOG("log"), SUPPORT("support"), KERNEL("kernel"), LOADER("loader");
 
     companion object {
         fun of(wire: String?): UiSheet? = values().firstOrNull { it.wire == wire }
