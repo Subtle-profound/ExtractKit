@@ -168,8 +168,10 @@ class Ek143204Test {
         assertTrue(sh.contains("POST_ABORT=not_root"))
         assertTrue(sh.contains("POST_ABORT=stage_missing"))
         assertTrue(sh.contains("POST_DONE=1 live="))
-        assertTrue("必须自己打开 permissive（stage 只负责恢复）", sh.contains("echo 0 > /sys/fs/selinux/enforce"))
-        assertTrue("没有跑 stage", sh.contains("ksu_stage.sh"))
+        assertTrue("permissive 由 uar 打开，post 不再自己翻转", !sh.contains("echo 0 > /sys/fs/selinux/enforce"))
+        assertTrue("必须交给统一收尾", sh.contains("ek_finalize.sh"))
+        assertTrue("装载器选项要透传", sh.contains("EXTRACTKIT_LOADER="))
+        assertTrue("没有带 stage", sh.contains("ksu_stage.sh"))
     }
 
     @Test

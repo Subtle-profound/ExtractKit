@@ -31,6 +31,8 @@ internal object Ek99235 {
     private const val PROF = "$DIR/ek99235.profile"
     private const val KASLR_ENGINE = "$DIR/EK-53361"
     private const val KASLR_PROF = "$DIR/kaslrleak.profile"
+    private const val LOADER_ASSET = "payload/ek-loader/ek-loader"
+    private const val LOADER = "$DIR/ek-loader"
     private const val DEADLINE_SEC = 1800L
     private const val EOF = "<<ek99235-eof>>"
 
@@ -49,6 +51,7 @@ internal object Ek99235 {
         slideHex: String? = null,
         /** ① 推送文件 / ② 执行提权 两段由调用方上屏。 */
         onPhase: ((RunPhase) -> Unit)? = null,
+        loaderMode: String = "lateload",
     ): Outcome {
         if (managerPkg.isBlank())
             return Outcome(false, "EK99235_NO_MANAGER", "没有根管理器包名，装不了 ksud")
@@ -59,7 +62,11 @@ internal object Ek99235 {
         // 9.7xx: 手动 slideHex 时脚本整段 kaslrleak 都不跑（ek99235_chain.sh 只在 SLIDE 为空时
         // 才读 $D/EK-53361 与 kaslrleak.profile），所以引擎二进制不必加载、更不必下发。
         val manualSlide = !slideHex.isNullOrBlank()
-        val kaslrEngine: ByteArray? = if (manualSlide) null else
+        val mode = if (loaderMode == "kopatch") "kopatch" else "lateload"
+        val ekLoader: ByteArray? = if (mode == "kopatch") {
+            asset(ctx, LOADER_ASSET) ?: return Outcome(false, "EK99235_NO_LOADER", "apk 里缺少 $LOADER_ASSET")
+        } else null
+        val kaslrEngine: ByteArray? = if (manualSlide && mode != "kopatch") null else
             asset(ctx, KASLR_ENGINE_ASSET)
                 ?: return Outcome(false, "EK99235_NO_KASLR", "apk 里缺少 $KASLR_ENGINE_ASSET")
 
@@ -156,6 +163,7 @@ internal object Ek99235 {
         )
         if (kaslrEngine != null) pushes.add(Triple(KASLR_ENGINE, kaslrEngine, true))
         if (kaslrProf != null) pushes.add(Triple(KASLR_PROF, kaslrProf, false))
+        if (ekLoader != null) pushes.add(Triple(LOADER, ekLoader, true))
         // 9.673（用户第 2 条）：不再回读 sha256 复核，推完立刻跑链。
         // 9.693（审计 L-11）：目录不再整棵删空重推 —— 设备上 size+sha256+执行位全等的文件直接跳过。
         val ens = Shell.ensureFiles(pushes)
@@ -173,7 +181,7 @@ internal object Ek99235 {
             " EK99235_RELEASE=" + shellWord(kernel) + " "
         val slideEnv = if (manualSlide) releaseEnv + "EK99235_SLIDE=" + shellWord(slideHex) + " " else releaseEnv
         onPhase?.invoke(RunPhase.EXEC)
-        val session = Shell.stream(slideEnv + "EK99235_MGR=" + shellWord(managerPkg) + " sh $SCRIPT", tracked = true)
+        val session = Shell.stream(slideEnv + "EK99235_MGR=" + shellWord(managerPkg) + " EK99235_LOADER=" + mode + " sh $SCRIPT", tracked = true)
             ?: return Outcome(false, "EK99235_NO_SHELL", Shell.error() ?: "UserService 未连接")
         val queue = LinkedBlockingQueue<Any>()
         val reader = Thread {

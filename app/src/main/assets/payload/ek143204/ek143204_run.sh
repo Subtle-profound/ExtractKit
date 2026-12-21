@@ -36,6 +36,7 @@ fi
 [ -f "$D/profile.json" ] || fail profile_missing 12
 [ -f "$D/post.sh" ] || fail post_missing 13
 [ -f "$D/ksu_stage.sh" ] || fail stage_missing 14
+[ -f "$D/ek_finalize.sh" ] || fail finalize_missing 15
 
 _sha() { sha256sum "$1" 2>/dev/null | cut -d" " -f1; }
 _got=$(_sha "$D/uar")
@@ -57,6 +58,9 @@ export UAR_POST_SH
 EXTRACTKIT_MGR="$MGR"
 EXTRACTKIT_KO_NAME="$KON"
 EXTRACTKIT_APP_ROOT="$APP_ROOT"
+EXTRACTKIT_LOADER="${EK143204_LOADER:-lateload}"
+EXTRACTKIT_STAGE="$D/ksu_stage.sh"
+EXTRACTKIT_FIN_DIR="$D"
 EK143204_DIR="$D"
 # 9.693（审计 L-15，复核后降级为诊断）：uar 的 ksud_late_load() 一旦看到 UAR_POST_SH（上面
 # 已导出）就直接 fork 我们的 post.sh 并提前返回，编译期默认包名 me.yuki.fina
@@ -64,7 +68,7 @@ EK143204_DIR="$D"
 # resolve_manager() 在启动时就会跑，缺 UAR_MANAGER 时它按 me.yuki.fina 解析失败并打一行
 # manager resolve failed —— 补上真包名，日志才不会被这行误导。
 UAR_MANAGER="$MGR"
-export EXTRACTKIT_MGR EXTRACTKIT_KO_NAME EXTRACTKIT_APP_ROOT EK143204_DIR UAR_MANAGER
+export EXTRACTKIT_MGR EXTRACTKIT_KO_NAME EXTRACTKIT_APP_ROOT EXTRACTKIT_LOADER EXTRACTKIT_STAGE EXTRACTKIT_FIN_DIR EK143204_DIR UAR_MANAGER
 
 "$D/uar" --profile "$D/profile.json" >>"$D/uar.log" 2>&1 &
 UP=$!
@@ -102,7 +106,6 @@ i=0
 LIVE=0
 EARLY=
 while [ "$i" -lt "$TO" ]; do
-  if module_live; then LIVE=1; break; fi
   [ -f "$D/post.result" ] && break
   _stream
   _t=$(_term)
@@ -126,7 +129,8 @@ if [ -f "$D/post.out" ]; then
 fi
 
 kill -9 "$UP" 2>/dev/null
-if [ "$LIVE" != 1 ] && module_live; then LIVE=1; fi
+LIVE=0
+grep -q "^POST_DONE=1 live=1 " "$D/post.result" 2>/dev/null && module_live && LIVE=1
 
 # 9.692（审计 L-19）：原先判 grep -q "appid"，而 ksu_stage.sh:734/739-740 的
 # 失败输出同样含 appid（"appid lines seen=0" / "manager appid NOT re-registered"），
@@ -139,8 +143,8 @@ MGR_STATE=unverified
 if [ -f "$D/post.out" ]; then
   if grep -qE '\[ksu\] (manager registered(: | by re-load: )|late-load ladder ok=1 winner=\[[^]]*--package-name)' "$D/post.out" 2>/dev/null; then
     MGR_STATE=crowned
-  elif grep -q "KSU_LOADED" "$D/post.out" 2>/dev/null; then
-    MGR_STATE=loaded_unpinned
+  elif grep -q "EK_FINALIZE=FAIL" "$D/post.out" 2>/dev/null; then
+    MGR_STATE=unverified
   fi
 fi
 

@@ -42,7 +42,9 @@ object ManagerAudit {
 
     /** 下发后的脚本路径；9.199 起主链把它作为 EXTRACTKIT_STAGE 传给 payload。 */
     const val SCRIPT = "$DIR/ksu_stage.sh"
+    const val FINALIZE_SCRIPT = "$DIR/ek_finalize.sh"
     private const val ASSET = "stage/ksu_stage.sh"
+    private const val FINALIZE_ASSET = "stage/ek_finalize.sh"
 
     /**
      * 把脚本推上去。
@@ -52,10 +54,16 @@ object ManagerAudit {
      * 写入失败时把 rc、错误文本与 lastPushInfo 一并写进 logcat，便于审计台定位。
      */
     suspend fun deploy(ctx: Context): Boolean = withContext(Dispatchers.IO) {
-        val bytes = runCatching { ctx.assets.open(ASSET).use { it.readBytes() } }.getOrNull()
+        val stageBytes = runCatching { ctx.assets.open(ASSET).use { it.readBytes() } }.getOrNull()
             ?: return@withContext false
-        Shell.exec("mkdir -p $DIR 2>/dev/null; rm -f " + StreamLifecycle.quote(SCRIPT) + " 2>/dev/null")
-        val push = Shell.pushFile(SCRIPT, bytes, executable = true)
+        val finBytes = runCatching { ctx.assets.open(FINALIZE_ASSET).use { it.readBytes() } }.getOrNull()
+            ?: return@withContext false
+        Shell.exec("mkdir -p $DIR 2>/dev/null; rm -f " + StreamLifecycle.quote(SCRIPT) + " " + StreamLifecycle.quote(FINALIZE_SCRIPT) + " 2>/dev/null")
+        val push = Shell.pushFile(SCRIPT, stageBytes, executable = true)
+        if (push.first == 0) {
+            val pf = Shell.pushFile(FINALIZE_SCRIPT, finBytes, executable = true)
+            if (pf.first != 0) return@withContext false
+        }
         if (push.first != 0) {
             android.util.Log.w(
                 "ExtractKit",

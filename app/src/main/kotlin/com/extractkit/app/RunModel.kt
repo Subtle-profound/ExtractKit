@@ -760,7 +760,10 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // 9.540: 开箱即用 —— 99235 直接走 53361 引擎 kaslrleak 运行时算 slide，
         // 不依赖 device.cfg 预标定（未标定的内核那条路会白跑一趟）。
         val outcome = withContext(Dispatchers.IO) {
-            Ek99235.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
+            Ek99235.run(
+                app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase,
+                loaderMode = app.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE).getString("loaderMode", "kopatch") ?: "kopatch",
+            )
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         logDetail(outcome.detail)
@@ -793,7 +796,10 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         log("==== start: EK-143204（uar → uid0 → ksu_stage）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
         val outcome = withContext(Dispatchers.IO) {
-            Ek143204.run(app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase)
+            Ek143204.run(
+                app, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase,
+                loaderMode = app.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE).getString("loaderMode", "kopatch") ?: "kopatch",
+            )
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         logDetail(outcome.detail)

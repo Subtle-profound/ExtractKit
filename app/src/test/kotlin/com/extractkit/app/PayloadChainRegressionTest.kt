@@ -37,15 +37,14 @@ class PayloadChainRegressionTest {
         assertTrue(wrapper.contains("module_live() { grep -Eq '^(kernelsu|ksu|ksud|kernelsu_lkm|kernelsu_[^ ]+|ksu_[^ ]+) ' /proc/modules 2>/dev/null; }"))
         // A module already present is enough even before kaslr, harness or manager work.
         assertTrue(wrapper.contains("if module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1\""))
-        val verdict = wrapper.substringAfter("# 唯一成功认证").substringBefore("echo \"<<ek99235-eof>>\"")
-        assertTrue(verdict.contains("if module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules\""))
+        val verdict = wrapper
+        assertTrue("成功必须同时满足统一收尾 OK 与模块 live", verdict.contains("if grep -q \"^EK_FINALIZE=OK\" \"\$D/harness.log\" 2>/dev/null && module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules\""))
         assertTrue(verdict.contains("EK99235_RESULT=FAIL module_live=0 harness_rc=\$HRC"))
-        assertFalse(verdict.contains("root_not_confirmed"))
-        assertFalse(verdict.contains("ROOT"))
-        assertFalse(verdict.contains("CMD_OK"))
+        assertTrue(wrapper.contains("export EXTRACTKIT_LOADER="))
+        assertTrue(wrapper.contains("ek_finalize.sh"))
         // The explanatory comment may name retired markers; no command may still gate on them.
         assertFalse(verdict.contains("^KSU_LOADED$"))
-        assertFalse(verdict.contains("EK99235_MGR"))
+        assertTrue("管理器的包名只作为参数传入收尾", wrapper.contains("export EXTRACTKIT_MGR=\"\${EK99235_MGR:-com.sukisu.ultra}\""))
         assertFalse(verdict.contains("grep -c"))
         assertFalse(wrapper.contains("uid=0 euid=0 (fake cred active)"))
         assertFalse(wrapper.contains("cmd status=Ok"))

@@ -70,74 +70,14 @@ class Ek53361AdaptiveTest {
         }
         assertEquals(1, g142)
         // post.sh keeps the llpatch gate on the audited g142 token, and has no registration switch at all
-        assertTrue(post.contains("if [ \"\$_ad_tok\" = \"g142ddad31e60\" ]; then"))
-        assertTrue(post.contains("LLPATCH_ENABLED=0"))
-        assertTrue(post.contains("[ \"\$_ad_llp\" = \"1\" ] && LLPATCH_ENABLED=1"))
+        assertFalse("legacy llpatch gate must be gone", post.contains("LLPATCH"))
+        assertFalse("legacy adapt gate must be gone", post.contains("ADAPT"))
         assertEquals("adaptive registration switch must be gone", 0, post.split("ADAPTIVE_REG").size - 1)
         assertEquals("adaptive_registration must not be read anywhere", 0, post.split("adaptive_registration").size - 1)
     }
 
-    @Test
-    fun llpatchBlockStaysGatedOnAdaptFlag_registrationBlockHasNoGate() {
-        val gateB = "if [ \"\$ADAPT\" = 1 ] && [ \"\$LLPATCH_ENABLED\" = 1 ]; then"
-        assertEquals("llpatch gate must appear exactly once", 1, post.split(gateB).size - 1)
-        assertTrue(post.contains("LLPATCH=absent\n" + gateB))
-        // 9.66x: 3.6 / 3.7 must run for every manager, so neither may sit behind a gate of its own
-        val iLate = idx("# ---- 3.6)")
-        val iDyn = idx("# ---- 3.7)")
-        val reg = post.substring(iLate, idx("# ---- 4)", iDyn))
-        assertTrue(reg.contains("late-load --kmi"))
-        assertTrue(reg.contains("dynamic set-uid"))
-        assertFalse("registration must not be gated on the adapt token", reg.contains("\$ADAPT"))
-        assertFalse("registration must not be gated on a profile switch", reg.contains("ADAPTIVE_REG"))
-    }
 
-    @Test
-    fun llpatchIsPlacedAfterPatchkoAndBeforeLoad_andUsesCandidateCopy() {
-        val iAdapt = idx("EK53361_ADAPT=")
-        val iBlack = idx("EK53361_MODULE_BLACKLIST=")
-        val iState = idx("EK53361_LLPATCH_STATE=")
-        val iLoad = idx("LOAD_OUT=\$(\"\$ELOAD\" load \"\$KO\"")
-        assertTrue(post.substring(0, iAdapt).contains("patchko"))
-        assertTrue(iBlack < iAdapt && iAdapt < iState && iState < iLoad)
-        // the patcher only reads \$KO and writes the candidate; adoption replaces the KO variable only after verification
-        assertTrue(post.contains("LLP_OUT=\$(\"\$LLTOOL\" patch \"\$KO\" \"\$LLWORK\" 2>&1)"))
-        assertTrue(post.contains("LLP_VER=\$(\"\$LLTOOL\" verify \"\$KO\" \"\$LLWORK\" 2>&1)"))
-        assertTrue(post.contains("KO=\$LLWORK"))
-        assertTrue(post.contains("EK53361_LLPATCH_ADOPTED=1 orig=\$KO_LL_ORIG patched=\$KO sig_state=\$SIGN_STATE"))
-        assertTrue(post.contains("applied_but_unverified"))
-        assertTrue(post.contains("EK53361_LLPATCH_REASON=sig_policy state=\$SIGN_STATE"))
-        assertTrue(post.contains("EK53361_LLPATCH_REASON=verify_failed vrc=\$LL_VRC"))
-        assertTrue(post.contains("[ \"\$LL_GOT_SHA\" = \"\$LL_WANT_SHA\" ] && [ \"\$LL_ORIG_SHA\" = \"\$LL_WANT_ORIG\" ] && [ \"\$LL_GOT_SHA\" != \"\$LL_ORIG_SHA\" ]"))
-        assertTrue(post.contains("LLPATCH=absent"))
-        assertTrue(post.contains("LLPATCH=reject"))
-        assertTrue(post.contains("LLPATCH=applied_but_unverified"))
-        assertTrue(post.contains("EK53361_LLPATCH_TOOL=hash_mismatch_or_missing got=\${TOOL_SHA:-none}"))
-    }
 
-    @Test
-    fun embeddedPatcherIsTheShippedAsset_andCarriesG142KernelSuBranchRepair() {
-        val marker = "cat > \"\$D/llpatch.b64\" <<'EKLLPATCH_B64_EOF'\n"
-        val start = post.indexOf(marker)
-        assertTrue(start >= 0)
-        val bodyStart = start + marker.length
-        val end = post.indexOf("\nEKLLPATCH_B64_EOF\n", bodyStart)
-        assertTrue(end > bodyStart)
-        val body = post.substring(bodyStart, end)
-        assertTrue("base64 must be wrapped at <= 76 columns", body.lines().all { it.length <= 76 })
-        val decoded = Base64.getMimeDecoder().decode(body)
-        val tool = fixture("EK-53361-LLPATCH").readBytes()
-        assertTrue("embedded base64 must decode to the shipped asset", decoded.contentEquals(tool))
-        val m = Regex("LLPATCH_CONST_SHA=([0-9a-f]{64})").find(post)
-        assertTrue(m != null)
-        assertEquals(sha(tool), m!!.groupValues[1])
-        assertEquals(sha(decoded), m.groupValues[1])
-        // ELF64 LE EM_AARCH64 image (ET_EXEC static build), not a host script
-        assertEquals(0x7F, tool[0].toInt() and 0xff); assertEquals('E'.code, tool[1].toInt())
-        assertEquals('L'.code, tool[2].toInt()); assertEquals('F'.code, tool[3].toInt())
-        assertEquals(2, tool[4].toInt()); assertEquals(0xB7, tool[18].toInt() and 0xff)
-        assertTrue(tool.size > 100_000)
-    }
 
     @Test
     fun managerRegistrationIsSinglePath_lateLoadThenBestEffortSetUid() {
@@ -202,56 +142,6 @@ class Ek53361AdaptiveTest {
         assertFalse("registration block must not read the adapt switch", block.contains("ADAPT"))
         assertTrue(block.contains("never gate the chain"))
         assertTrue(block.contains("EK53361_MGR_RETRY_FINAL="))
-    }
-    @Test
-    fun signatureForcedDevice_defersAdoptionUntilSigReadbackSuccess() {
-        val iCaseAllow = idx("allow|toggleable)")
-        val iPend = idx("force|lockdown)")
-        val iSigOk = idx("EK53361_SIG_PRIM=off_ok")
-        val iAdopt = idx("if [ \"\$LLPATCH\" = \"pending\" ]; then", iPend)
-        val iSigBranch = idx("if [ \"\$SIG_AFTER\" = \"0\" ] || [ \"\$SIG_AFTER\" = \"N\" ]; then")
-        val iSigFailBranch = idx("SIG_PRIM=failed", iSigOk)
-        // allow/toggleable arm is unchanged and still adopts immediately inside block B
-        assertTrue(iCaseAllow < iPend)
-        val allowArm = post.substring(iCaseAllow, iPend)
-        assertTrue(allowArm.contains("KO=\$LLWORK") && allowArm.contains("LLPATCH=ok") && allowArm.contains("EK53361_LLPATCH_ADOPTED=1 orig=\$KO_LL_ORIG patched=\$KO sig_state=\$SIGN_STATE"))
-        // force/lockdown: verified candidate is kept as pending, never deleted or swapped into KO here
-        val pendArm = post.substring(iPend, idx(";;", iPend))
-        assertTrue(pendArm.contains("LLPATCH=pending"))
-        assertTrue(pendArm.contains("LLPATCH_PENDING=1") && pendArm.contains("LLPATCH_PEND_SHA=\$LL_GOT_SHA"))
-        assertTrue(pendArm.contains("EK53361_LLPATCH_PENDING=1 state=\$SIGN_STATE patched=\$LLWORK"))
-        assertTrue(!pendArm.contains("rm -f") && !pendArm.contains("KO=\$LLWORK") && !pendArm.contains("LLPATCH=ok"))
-        // SIG readback-success branch: SIGN_STATE=allow is set first, then pending is re-verified and adopted
-        assertTrue(iSigBranch < iSigOk && iSigOk < iAdopt && iAdopt < iSigFailBranch)
-        val sigOkBranch = post.substring(iSigBranch, iSigFailBranch)
-        val iLowered = sigOkBranch.indexOf("SIGN_STATE=allow")
-        val iAdoptInBranch = sigOkBranch.indexOf("if [ \"\$LLPATCH\" = \"pending\" ]; then")
-        assertTrue(iLowered >= 0 && iAdoptInBranch > iLowered)
-        // adoption requires a fresh verify run: rc=0, verify_ok, candidate sha == verified pending sha,
-        // KO still hashes to the verified original, and candidate differs from original
-        val iReverify = idx("PEND_VER=\$(\"\$LLTOOL\" verify \"\$KO\" \"\$LLWORK\" 2>&1)", iAdopt)
-        val iPendSha = idx("PEND_SHA=", iAdopt)
-        val iKoSwap = idx("KO=\$LLWORK", iAdopt)
-        val iLoad2 = idx("LOAD_OUT=\$(\"\$ELOAD\" load \"\$KO\"", iAdopt)
-        assertTrue(iAdopt < iReverify && iReverify < iPendSha && iPendSha < iKoSwap && iKoSwap < iLoad2)
-        val adoptGateStart = idx("if [ \"\$PEND_VRC\" -eq 0 ]", iReverify)
-        val adoptGate = post.substring(adoptGateStart, iKoSwap)
-        for (need in listOf("\"\$PEND_VRC\" -eq 0", "^EK53361_LLPATCH=verify_ok", "\"\$PEND_SHA\" = \"\$LLPATCH_PEND_SHA\"", "\"\$PEND_ORIG\" = \"\$LL_ORIG_SHA\"", "\"\$PEND_SHA\" != \"\$PEND_ORIG\"")) assertTrue(adoptGate.contains(need))
-        // verify failure at adoption removes the candidate and never swaps KO
-        val adoptTail = post.substring(iKoSwap, iLoad2)
-        assertTrue(adoptTail.contains("LLPATCH=applied_but_unverified") && adoptTail.contains("rm -f \"\$LLWORK\"") && adoptTail.contains("verify_failed_at_adoption"))
-        // pending that was never lifted is finalized after the load block: no adoption, candidate dropped, state downgraded
-        val iLift = idx("sig_policy_not_lifted")
-        assertTrue(iLift > iLoad2)
-        val iFinalBlock = post.lastIndexOf("if [ \"\$LLPATCH\" = \"pending\" ]; then", iLift)
-        val finalBlock = post.substring(iFinalBlock, iLift)
-        assertTrue(finalBlock.contains("LLPATCH=applied_but_unverified") && finalBlock.contains("rm -f \"\$D/manager-ll.ko\""))
-        assertTrue(!finalBlock.contains("KO=\$LLWORK") && !finalBlock.contains("LLPATCH=ok"))
-        // exactly two KO swap sites exist in the whole post: allow/toggleable arm and SIG-success pending arm
-        val koSwapCount = post.lines().count { it.trim() == "KO=\$LLWORK" }
-        assertEquals(2, koSwapCount)
-        // the old catch-all must still downgrade force/unknown states that were never verified, and notice only runs inside ADAPT gates
-        assertTrue(post.contains("EK53361_LLPATCH_REASON=sig_policy state=\$SIGN_STATE"))
     }
 
     // ---------------------------------------------------------------- independent LLPATCH oracle

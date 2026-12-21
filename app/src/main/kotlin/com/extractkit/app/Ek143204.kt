@@ -43,6 +43,12 @@ internal object Ek143204 {
     private const val RUN = "$DIR/ek143204_run.sh"
     private const val POST = "$DIR/post.sh"
     private const val STAGE = "$DIR/ksu_stage.sh"
+    private const val FINALIZE_ASSET = "stage/ek_finalize.sh"
+    private const val FINALIZE = "$DIR/ek_finalize.sh"
+    private const val ENGINE_ASSET = "payload/ek53361/EK-53361"
+    private const val ENGINE = "$DIR/EK-53361"
+    private const val LOADER_ASSET = "payload/ek-loader/ek-loader"
+    private const val LOADER = "$DIR/ek-loader"
 
     /** 上游默认 1800 s 运行上限，这里留同样的窗口；真机上多数时间花在堆编排与 late-load 重试。 */
     private const val DEADLINE_SEC = 1800L
@@ -59,6 +65,7 @@ internal object Ek143204 {
         log: (String) -> Unit,
         onStage: (String) -> Unit,
         onPhase: ((RunPhase) -> Unit)? = null,
+        loaderMode: String = "lateload",
     ): Outcome {
         val uar = asset(ctx, UAR_ASSET)
             ?: return Outcome(false, "EK143204_NO_UAR", "apk 里缺少 $UAR_ASSET")
@@ -68,6 +75,13 @@ internal object Ek143204 {
             ?: return Outcome(false, "EK143204_NO_POST", "apk 里缺少 $POST_ASSET")
         val stage = asset(ctx, STAGE_ASSET)
             ?: return Outcome(false, "EK143204_NO_STAGE", "apk 里缺少 $STAGE_ASSET")
+        val fin = asset(ctx, FINALIZE_ASSET)
+            ?: return Outcome(false, "EK143204_NO_FINALIZE", "apk 里缺少 $FINALIZE_ASSET")
+        val mode = if (loaderMode == "kopatch") "kopatch" else "lateload"
+        val engineKo: ByteArray? = if (mode == "kopatch") asset(ctx, ENGINE_ASSET)
+            ?: return Outcome(false, "EK143204_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET") else null
+        val ekLoader: ByteArray? = if (mode == "kopatch") asset(ctx, LOADER_ASSET)
+            ?: return Outcome(false, "EK143204_NO_LOADER", "apk 里缺少 $LOADER_ASSET") else null
         if (managerPkg.isBlank()) {
             return Outcome(false, "EK143204_NO_MANAGER", "没有根管理器包名，装不了 ksud")
         }
@@ -120,13 +134,16 @@ internal object Ek143204 {
         log("· ek143204: 预检 " + mkOut.trim().replace("\n", " | "))
         if (mk != 0) return Outcome(false, "EK143204_NO_DIR", "mkdir $DIR failed: $mkOut")
 
-        val pushes = listOf(
+        val pushes = mutableListOf(
             Triple(UAR, uar, true),
             Triple(PROFILE, prof, false),
             Triple(RUN, run, true),
             Triple(POST, post, true),
             Triple(STAGE, stage, true),
+            Triple(FINALIZE, fin, true),
         )
+        if (engineKo != null) pushes.add(Triple(ENGINE, engineKo, true))
+        if (ekLoader != null) pushes.add(Triple(LOADER, ekLoader, true))
         // 9.693（审计 L-11）：目录不再整棵删空重推 —— 设备上 size+sha256+执行位全等的文件直接跳过。
         val ens = Shell.ensureFiles(pushes)
         if (ens.rc != 0) return Outcome(false, "EK143204_PUSH_FAILED", ens.why)
@@ -135,7 +152,7 @@ internal object Ek143204 {
 
         onPhase?.invoke(RunPhase.EXEC)
         val cmd = "EK143204_MGR=" + shellWord(managerPkg) + " EK143204_DIR=" + DIR +
-            " EK143204_TIMEOUT=" + (DEADLINE_SEC - 60) + " sh $RUN"
+            " EK143204_LOADER=" + mode + " EK143204_TIMEOUT=" + (DEADLINE_SEC - 60) + " sh $RUN"
         val session = Shell.stream(cmd, tracked = true)
             ?: return Outcome(false, "EK143204_NO_SHELL", Shell.error() ?: "UserService 未连接")
 
