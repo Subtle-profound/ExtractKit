@@ -4,10 +4,11 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 
 | 项 | 值 |
 | --- | --- |
-| 当前版本 | 9.697 (versionCode 886) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.697.apk` |
+| 当前版本 | 9.698 (versionCode 887) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.698.apk` |
 | 源码 | `D:/deepseek work/extract-kit` |
 | 状态台账 | `D:/deepseek work/EXTRACTKIT-STATE.md` |
+| 维护手册 | `docs/ASSETS.md`（目录/命名/加内核流程/校验闸门） |
 
 仅用于自有设备/固件的本地安全研究。
 
@@ -38,6 +39,7 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 - `app/src/main/assets/stage/`：`ksu_stage.sh`（统一收尾/注册/回滚 enforcing）、`ek_finalize.sh`（uid0 后统一入口）。
 - `app/src/main/assets/payload/`：`ek53361`、`ek99235`、`ek99491tracefs`、`ek143204`、`ek-loader`、`m6/{bin,scripts,profiles,syms}`。
 - `payload/src/`：可读/可重建源码（`ek-loader` C、`ek99491` C、`ek143204` C）。
+- `docs/ASSETS.md`：资产与目录规范 —— 新增内核、改路径、加资产之前先读。
 - `payload/PROVENANCE.md`：每个出厂字节来源与可重建性。
 - `ui-rust/`、`glass/`：界面相关 Rust/glass 辅助代码。
 

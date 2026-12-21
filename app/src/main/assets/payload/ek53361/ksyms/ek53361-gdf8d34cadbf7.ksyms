@@ -1,4 +1,6 @@
-# release=6.12.58-android16-6-gdf8d34cadbf7 ko=6.12.76-4k.ko names=264/264
+# release=6.12.58-android16-6-gdf8d34cadbf7 ko=6.12.76-4k.ko
+# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-gdf8d34cadbf7.ksg）
+# names=264/264
 ___ratelimit 0xffffffc08026d3a8
 __alloc_pages_noprof 0xffffffc0800fc83c
 __arch_copy_from_user 0xffffffc08027e9c0
@@ -55,6 +57,7 @@ abort_creds 0xffffffc080059100
 alloc_uid 0xffffffc08046c2f4
 alt_cb_patch_nops 0xffffffc08125ec88
 anon_inode_create_getfile 0xffffffc080700ca4
+anon_inode_getfd 0xffffffc080700cc8
 anon_inode_getfile 0xffffffc080143048
 arm64_use_ng_mappings 0xffffffc08253af8c
 audit_log_end 0xffffffc0805432cc
@@ -115,6 +118,7 @@ free_pages 0xffffffc080169688
 free_uid 0xffffffc0802b7408
 fsnotify_add_mark 0xffffffc0806fdf98
 fsnotify_alloc_group 0xffffffc0806fd1a0
+fsnotify_destroy_group 0xffffffc0806fce8c
 fsnotify_destroy_mark 0xffffffc0803579a8
 fsnotify_init_mark 0xffffffc0806fe488
 fsnotify_put_group 0xffffffc0806fcf94
@@ -128,6 +132,7 @@ groups_alloc 0xffffffc08048a734
 groups_free 0xffffffc0802f3f7c
 groups_sort 0xffffffc08048a7fc
 ihold 0xffffffc0801430f8
+init_cred 0xffffffc082563e28
 init_mm 0xffffffc082615840
 init_pid_ns 0xffffffc082563918
 init_task 0xffffffc08254c240
@@ -156,6 +161,7 @@ krealloc_noprof 0xffffffc08013c950
 kstrdup 0xffffffc0801571bc
 kstrtouint 0xffffffc0809757b8
 kstrtoull 0xffffffc0802c7ef8
+ksys_unshare 0xffffffc08045ab28
 ktime_get 0xffffffc08011e610
 kvfree 0xffffffc08014c770
 kvfree_call_rcu 0xffffffc08014af44
@@ -172,6 +178,7 @@ mntns_operations 0xffffffc0812fc128
 module_put 0xffffffc08019df14
 mutex_lock 0xffffffc081264e0c
 mutex_lock_interruptible 0xffffffc081265514
+mutex_trylock 0xffffffc081265420
 mutex_unlock 0xffffffc081264efc
 noop_llseek 0xffffffc0806bc198
 ns_get_path 0xffffffc0802f0820
@@ -258,9 +265,3 @@ uts_sem 0xffffffc082562ed0
 vfree 0xffffffc0800b65b0
 vmalloc_noprof 0xffffffc0801ce0a8
 vzalloc_noprof 0xffffffc0803412e4
-# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-gdf8d34cadbf7.ksg）
-anon_inode_getfd 0xffffffc080700cc8
-fsnotify_destroy_group 0xffffffc0806fce8c
-init_cred 0xffffffc082563e28
-ksys_unshare 0xffffffc08045ab28
-mutex_trylock 0xffffffc081265420

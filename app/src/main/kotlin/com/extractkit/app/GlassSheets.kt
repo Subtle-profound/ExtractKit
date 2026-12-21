@@ -123,22 +123,29 @@ private fun Sheet(
 }
 
 @Composable
-private fun RowItem(title: String, sub: String?, accent: Color? = null, onClick: (() -> Unit)? = null, trailing: String? = null) {
+private fun RowItem(
+    title: String,
+    sub: String?,
+    accent: Color? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: String? = null,
+    enabled: Boolean = true,
+) {
     val accentColor = accent ?: SheetSub
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .then(if (onClick != null) Modifier.glassClickable { onClick() } else Modifier)
+            .then(if (onClick != null && enabled) Modifier.glassClickable { onClick() } else Modifier)
             .heightIn(min = 48.dp)
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 16.sp, color = SheetInk)
-            if (sub != null) Text(sub, fontSize = 12.5.sp, color = accentColor)
+            Text(title, fontSize = 16.sp, color = SheetInk.copy(alpha = if (enabled) 1f else 0.38f))
+            if (sub != null) Text(sub, fontSize = 12.5.sp, color = accentColor.copy(alpha = if (enabled) 1f else 0.38f))
         }
-        if (trailing != null) Text(trailing, fontSize = 13.sp, color = accentColor)
+        if (trailing != null) Text(trailing, fontSize = 13.sp, color = accentColor.copy(alpha = if (enabled) 1f else 0.38f))
     }
 }
 
@@ -195,6 +202,7 @@ internal fun BackendSheet(onClose: () -> Unit) {
             .putBoolean("useEk143204", ek143204)
             .putBoolean("useEk98260", ek98260)
             .putBoolean("useEk99490", ek99490)
+            .apply { if (ek99490) putString("loaderMode", "kopatch") }
             .apply()
         // instead of leaving the sheet open on top of the card it just changed.
         onClose()
@@ -204,20 +212,20 @@ internal fun BackendSheet(onClose: () -> Unit) {
         val plain = !useEk53361 && !useEk99235 && !useEk143204 && !useEk98260 && !useEk99490
         RowItem(
             "CVE-2026-53361 · 内核提权链",
-            "环境闸门 → 泄漏 cred → 写权限 → uid0 → 装模块",
+            "AF_UNIX GC 越界写 · 改 cred 提权",
             if (useEk53361) SheetOk else SheetSub,
             { pick(ek = true) },
             null,
         )
         RowItem(
-            "CVE-2026-99491 · tracefs 分支", "tracepoint 泄 cred · 需 tracefs 可用 · 默认链",
+            "CVE-2026-99491 · tracefs 分支", "tracefs 触发 · input_dev 伪造 · 越界写 cred",
             if (plain) SheetOk else SheetSub,
             { pick(wacom = true, mode = "tracefs") },
             null,
         )
         RowItem(
             "CVE-2026-99235 · tracefs hist UAF",
-            "hist field_var UAF · selinux+cred 五写 · 需 tracefs 可用",
+            "tracefs hist 伪造事件 · 任意内核地址写 cred",
             if (useEk99235) SheetOk else SheetSub,
             { pick(ek99235 = true) },
             null,
@@ -233,17 +241,38 @@ internal fun BackendSheet(onClose: () -> Unit) {
         )
         RowItem(
             "CVE-2026-98260 · POSIX timer UAF",
-            "M6+Forge 原生链 · k_itimer 假 cred · kopatch / lateload（6.1.157）",
+            "POSIX timer UAF · k_itimer 伪造 cred",
             if (useEk98260) SheetOk else SheetSub,
             { pick(ek98260 = true) },
             null,
         )
         RowItem(
             "CVE-2026-99490 · Wacom worktouch",
-            "M6+Forge 原生链 · cred caps 写原语 · kopatch（6.1.157）",
+            "Wacom worktouch UAF · 改写 cred caps",
             if (useEk99490) SheetOk else SheetSub,
             { pick(ek99490 = true) },
             null,
+        )
+    }
+}
+
+@Composable
+internal fun LoaderSheet(onClose: () -> Unit, selected: String, onSelect: (String) -> Unit) {
+    Sheet("更换装载器", onClose) {
+        RowItem(
+            "kopatch → finit_module",
+            "ek-loader 修补 ko（符号固化 + vermagic）后直接 finit_module 装载",
+            if (selected != "lateload") SheetOk else SheetSub,
+            { onSelect("kopatch") },
+            if (selected != "lateload") "●" else "○",
+        )
+        Spacer(Modifier.height(6.dp))
+        RowItem(
+            "ksud late-load",
+            "交给根管理器自家的 ksud 动态装载 capsule",
+            if (selected == "lateload") SheetOk else SheetSub,
+            { onSelect("lateload") },
+            if (selected == "lateload") "●" else "○",
         )
     }
 }

@@ -9,7 +9,13 @@ import org.junit.Test
 
 /** CVE-2026-53361 审计修复的定向回归：6.1 写槽、5.15 fail-closed、BTF 目标语义。 */
 class Ek53361ProfileSafetyTest {
-    private val fixed61 = listOf("g3306a328b7be", "g8ad5c88ab453", "g3cb4124251e1", "gdb3dc12cc397")
+    // token -> cred_uid_off。g3cb4 是 maybe-dirty 调试构建（cred 头多 0x20 调试字段），其余为生产布局。
+    private val fixed61 = linkedMapOf(
+        "g3306a328b7be" to "0x4",
+        "g8ad5c88ab453" to "0x4",
+        "g3cb4124251e1" to "0x24",
+        "gdb3dc12cc397" to "0x4",
+    )
     private val blocked515 = listOf("gd1cdcc28f0f7", "g6cd3806ca286")
 
     private fun asset(rel: String): File =
@@ -47,12 +53,12 @@ class Ek53361ProfileSafetyTest {
     }
 
     @Test fun fixed61ProfilesUseWriteStartsAndPreserveUidField() {
-        for (token in fixed61) {
+        for ((token, uidOff) in fixed61) {
             val p = profile(token)
             assertEquals(token, p["token"])
             assertEquals("0x2c", p["cred_fsuid_off"])
             assertEquals("0x3c", p["cred_caps_off"])
-            assertEquals("0x4", p["cred_uid_off"])
+            assertEquals(token, uidOff, p["cred_uid_off"])
             assertFalse("$token must stay enabled", p["chain2_enabled"] == "0")
             assertEquals("0x1178", p["uhid_waitq_off"])
             assertEquals("0x2400", p["uhid_worker_off"])
@@ -104,7 +110,7 @@ class Ek53361ProfileSafetyTest {
 
     @Test fun onlyUnverified515ProfilesAreBlockedAndBothLaunchersHonorMarker() {
         val files = assetDir("payload/ek53361/profiles").listFiles { f -> f.name.endsWith(".profile") }!!
-        assertEquals(21, files.size)
+        assertEquals(30, files.size)
         val blocked = files.filter { it.readText().lineSequence().any { l -> l.trim() == "chain2_enabled=0" } }
         assertEquals(blocked515.map { "ek53361-$it.profile" }.toSet(), blocked.map { it.name }.toSet())
         val chain = asset("payload/ek53361/ek53361_chain.sh").readText()

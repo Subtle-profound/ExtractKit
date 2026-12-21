@@ -1,4 +1,5 @@
-# release=6.1.157-android14-11-gaaa383620ebf ko=6.1.166-dirty.ko names=261/261
+# release=6.1.157-android14-11-gaaa383620ebf ko=6.1.166-dirty.ko
+# names=261/261
 ___ratelimit 0xffffffc00811d0f0
 __alloc_pages 0xffffffc00815b5d8
 __arch_copy_from_user 0xffffffc00816a9c0

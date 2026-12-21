@@ -30,9 +30,8 @@ class Ek99235TableTest {
 
     @Test
     fun everyEntryUniqueAndWellFormed() {
-        // 9.587：+1（g17aaa32c57d4）→ 18；5.15 多内核支持：+ gd1cdcc28f0f7 / g6cd3806ca286 → 20；
-        // 9.652：g142ddad31e60 → 21。
-        assertEquals(21, Ek99235Table.ENTRIES.size)
+        // 29 条：每一条都有同 token 的 53361 profile 与随包 ksyms。
+        assertEquals(29, Ek99235Table.ENTRIES.size)
         assertEquals(Ek99235Table.ENTRIES.size, Ek99235Table.ENTRIES.map { it.token }.toSet().size)
         Ek99235Table.ENTRIES.forEach { e ->
             assertTrue(e.token.matches(Regex("g[0-9a-f]{12}")))

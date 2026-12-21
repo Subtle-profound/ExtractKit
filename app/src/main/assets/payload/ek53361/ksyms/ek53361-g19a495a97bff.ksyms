@@ -1,4 +1,6 @@
-# release=6.1.157-android14-11-g19a495a97bff ko=6.1.166-dirty.ko names=267/267
+# release=6.1.157-android14-11-g19a495a97bff ko=6.1.166-dirty.ko
+# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-g19a495a97bff.ksg）
+# names=267/267
 ___ratelimit 0xffffffc008120078
 __alloc_pages 0xffffffc00815d0dc
 __arch_copy_from_user 0xffffffc008172c80
@@ -31,6 +33,7 @@ __stack_chk_fail 0xffffffc00906cb8c
 __task_pid_nr_ns 0xffffffc008200e00
 __tracepoint_sys_enter 0xffffffc00a5721f8
 __wake_up 0xffffffc0080413d4
+__warn_printk 0xffffffc0086141e0
 _copy_to_iter 0xffffffc0080ab4e4
 _ctype 0xffffffc0092be958
 _find_first_bit 0xffffffc008081a1c
@@ -51,6 +54,7 @@ _raw_write_unlock_irq 0xffffffc0090846ec
 abort_creds 0xffffffc0081a2340
 alloc_uid 0xffffffc008459564
 alt_cb_patch_nops 0xffffffc00906c580
+anon_inode_getfd 0xffffffc0082bce0c
 anon_inode_getfile 0xffffffc0082bcbc0
 anon_inode_getfile_secure 0xffffffc0089f7440
 arm64_use_ng_mappings 0xffffffc00a5c6658
@@ -114,6 +118,7 @@ free_pages 0xffffffc008029354
 free_uid 0xffffffc00810bdb4
 fsnotify_add_mark 0xffffffc008619e3c
 fsnotify_alloc_group 0xffffffc00879cf28
+fsnotify_destroy_group 0xffffffc00879ce14
 fsnotify_destroy_mark 0xffffffc0081fefc8
 fsnotify_init_mark 0xffffffc0081ff9bc
 fsnotify_put_group 0xffffffc0081ffd8c
@@ -127,6 +132,7 @@ groups_alloc 0xffffffc00892fd3c
 groups_free 0xffffffc00825d474
 groups_sort 0xffffffc00892fd98
 ihold 0xffffffc008088098
+init_cred 0xffffffc00a0d1d00
 init_mm 0xffffffc00a484018
 init_pid_ns 0xffffffc00a0d19c8
 init_task 0xffffffc00a0bf6c0
@@ -156,6 +162,7 @@ krealloc 0xffffffc0082a171c
 kstrdup 0xffffffc008246218
 kstrtouint 0xffffffc008227278
 kstrtoull 0xffffffc0082270cc
+ksys_unshare 0xffffffc0081a1428
 ktime_get 0xffffffc00806f084
 kvfree 0xffffffc00801d100
 kvfree_call_rcu 0xffffffc008022b88
@@ -172,6 +179,7 @@ mntns_operations 0xffffffc0090f3b70
 module_put 0xffffffc008096e38
 mutex_lock 0xffffffc009077550
 mutex_lock_interruptible 0xffffffc009077bc4
+mutex_trylock 0xffffffc009077ab0
 mutex_unlock 0xffffffc009077660
 noop_llseek 0xffffffc0081ec0f0
 nr_cpu_ids 0xffffffc00a0ab038
@@ -260,10 +268,3 @@ uts_sem 0xffffffc00a0d0f58
 vfree 0xffffffc0080655d4
 vmalloc 0xffffffc0081975f8
 vzalloc 0xffffffc0081976a4
-# 9.7xx: v3.3.2 管理器 ko 的 6 个新导入（本行下面的地址取自本内核自己的全量表 full/ek53361-full-g19a495a97bff.ksg）
-__warn_printk 0xffffffc0086141e0
-anon_inode_getfd 0xffffffc0082bce0c
-fsnotify_destroy_group 0xffffffc00879ce14
-init_cred 0xffffffc00a0d1d00
-ksys_unshare 0xffffffc0081a1428
-mutex_trylock 0xffffffc009077ab0

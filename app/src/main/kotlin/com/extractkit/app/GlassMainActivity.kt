@@ -341,41 +341,22 @@ class GlassMainActivity : ComponentActivity() {
                 onManager = { UiStore.openSheet(UiSheet.MANAGER) },
                 onSupport = { UiStore.openSheet(UiSheet.SUPPORT) },
                 onKernel = { UiStore.openSheet(UiSheet.KERNEL) },
-                loaderLabel = if (loaderMode == "lateload") "ksud late-load" else "kopatch → finit_module",
-                onLoader = { showLoaderPicker = true },
+                loaderLabel = when {
+                    backendEk99490 -> "仅 kopatch（固定）"
+                    loaderMode == "lateload" -> "ksud late-load"
+                    else -> "kopatch → finit_module"
+                },
+                loaderLocked = backendEk99490,
+                onLoader = { if (!backendEk99490) showLoaderPicker = true },
             )
             if (showLoaderPicker) {
-                androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { showLoaderPicker = false },
-                    containerColor = Color(0xFFF3F5FA),
-                    title = { Text("更换装载器", color = Color(0xFF101828), fontWeight = FontWeight.SemiBold) },
-                    text = {
-                        Column {
-                            LoaderOption(
-                                title = "kopatch → finit_module",
-                                desc = "ek-loader 修补 ko（符号固化 + vermagic）后直接 finit_module 装载",
-                                selected = loaderMode != "lateload",
-                            ) {
-                                loaderMode = "kopatch"
-                                backendPrefs.edit().putString("loaderMode", "kopatch").apply()
-                                showLoaderPicker = false
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            LoaderOption(
-                                title = "ksud late-load",
-                                desc = "交给根管理器自家的 ksud 动态装载 capsule",
-                                selected = loaderMode == "lateload",
-                            ) {
-                                loaderMode = "lateload"
-                                backendPrefs.edit().putString("loaderMode", "lateload").apply()
-                                showLoaderPicker = false
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        androidx.compose.material3.TextButton(onClick = { showLoaderPicker = false }) {
-                            Text("取消", color = Color(0xFF4F5D75))
-                        }
+                LoaderSheet(
+                    onClose = { showLoaderPicker = false },
+                    selected = loaderMode,
+                    onSelect = {
+                        loaderMode = it
+                        backendPrefs.edit().putString("loaderMode", it).apply()
+                        showLoaderPicker = false
                     },
                 )
             }
@@ -471,6 +452,7 @@ class GlassMainActivity : ComponentActivity() {
                         backendEk99490 = backendPrefs.getBoolean("useEk99490", false)
             backendEk = backendPrefs.getBoolean("useEk53361", false)
                         backendEk99491tracefsMode = backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs"
+                        loaderMode = backendPrefs.getString("loaderMode", "kopatch") ?: "kopatch"
                     })
                     SheetKind.MANAGER -> ManagerSheet(
                         ek = backendEk || backendEk143204 || backendEk98260 || backendEk99490,
@@ -723,6 +705,7 @@ private fun GlassHome(
     pageBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
     loaderLabel: String,
     onLoader: () -> Unit,
+    loaderLocked: Boolean,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val calibVm: CalibrationModel = androidx.lifecycle.viewmodel.compose.viewModel {
@@ -759,7 +742,7 @@ private fun GlassHome(
                 entered, onTheme, device, kernel, manager, managerLocked, backendLabel, adaptLabel,
                 banner, busy, warn, authorized, safeMode, onSafeMode, onBanner, onRun, onLog,
                 onBackend, onManager, onSupport, onKernel, pageBackdrop,
-                loaderLabel, onLoader,
+                loaderLabel, onLoader, loaderLocked,
             )
              MainTab.CALIB -> {
                  Column(
@@ -823,6 +806,7 @@ private fun GlassHomeContent(
     pageBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop,
     loaderLabel: String,
     onLoader: () -> Unit,
+    loaderLocked: Boolean,
 ) {
     // 真正的 backdrop：先把页面背景录进图层，卡片再从里面“取景”做折射
     val pal = paletteFor(EkTheme.mixCoarse)
@@ -877,7 +861,7 @@ private fun GlassHomeContent(
             }
             GlassGroup(backdrop, shape, modifier = Modifier.cardEnter(3, entered)) {
                 ClickRow("执行链路", backendLabel, onBackend)
-                ClickRow("更换装载器", loaderLabel, onLoader)
+                ClickRow("更换装载器", loaderLabel, onLoader, enabled = !loaderLocked)
                 SafeModeRow(backdrop, safeMode, onSafeMode)
                 ClickRow("根管理器", manager, onManager, enabled = !managerLocked)
                 ClickRow("支持开发", "您的细微打赏 都是对开发者的支持", onSupport, divider = false)
@@ -2384,28 +2368,5 @@ internal class RevealCircle : androidx.compose.ui.graphics.Shape {
         val path = Path()
         path.addOval(Rect(center = Offset(cx, cy), radius = radius.coerceAtLeast(0f)))
         return androidx.compose.ui.graphics.Outline.Generic(path)
-    }
-}
-
-@Composable
-private fun LoaderOption(title: String, desc: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(if (selected) Color(0xFFDDE8FF) else Color(0xFFE9EDF4))
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) Color(0xFF3B6FE0) else Color(0xFFCBD3E1), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Text(
-            (if (selected) "● " else "○ ") + title,
-            color = Color(0xFF101828),
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 15.sp,
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(desc, color = Color(0xFF4F5D75), fontSize = 12.sp, lineHeight = 16.sp)
     }
 }
