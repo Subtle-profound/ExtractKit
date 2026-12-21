@@ -162,3 +162,7 @@ NDK="D:/dsh tool/android-ndk-r30" ; "$NDK/toolchains/llvm/prebuilt/windows-x86_6
 | `D:/deepseek work/_dl99491/src/` | 片段副本，已被 `upstream/fanxiaochao-99491/` 覆盖 |
 
 App 内的「参照源码」入口是 `KitTabs.kt` 的五个 `SourceLink`。
+## 99491 引擎源码副本
+
+- `payload/src/ek99491/`：取自 fanxiaochao/CVE-2026-99491（GPL-2.0）的 exp.c/ksu_boot.c/ko_patch.c 等，新增 `EK_FINALIZE_SH` 交接分支（只做 uid0 + permissive 后 exec 统一收尾脚本）；二进制 `assets/payload/ek99491tracefs/ek99491tracefs-6.6` 由该源编译。
+- 98260 / 99490：仅完成 M6Forge 资产逆向解析与五链差异分析（见 `D:/deepseek work/analysis/m6forge-20261220/re/`），随包资产本轮未纳入。

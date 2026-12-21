@@ -18,7 +18,6 @@ object StageMap {
         // 同时被 ExtractEngine 的 warmMarkers 当成功判据用。放进 PREFLIGHT 会让阶段通道与日志
         // 通道互相打架（logspec U7），环境前提只看真正的 preflight 行。
         PREFLIGHT(0, "环境前提（shell / tracefs）", listOf("preflight", "tracefs=")),
-        // 9.147：arm_kmem_events 每次重挂后回读 page/cache 的 enable 与 tracing_on，
         // 打 "[arm] start …"。之前没有这行，事件其实没开也看不出来（EEXIST 被当成功）。
         TRACE(1, "开启 tracefs 事件", listOf("[probe]", "enable_event", "[census]", "[arm]")),
         BASEMAP(2, "解 direct map 基址",
@@ -27,12 +26,9 @@ object StageMap {
         RECLAIM(4, "slab 回收与堆喷",
             listOf("[+] plant", "slab padding", "burst hit", "burst missed", "page-claimed-by-alloc",
                 "[tile]",
-                // 9.147 新增两类窗口证据：每轮窗口的分类计数，以及 pipe 兜底结果。
                 "[win]", "[pipe]",
-                // 9.148：受害者认领的三档结果（[claim]）与三档全空时的窗口
                 // 诊断/自 probe（[diag]）。这两类行只在回收段出现。
                 "[claim]", "[diag]",
-                // 9.149：受害者 fork 之后父进程的带超时心跳（stage 字母 / 卡住
                 // 时子进程状态）。属于 plant 段，卡住时界面要显示在回收阶段。
                 "[hb]")),
         WRITE(5, "写原语落地", listOf("[+] stage", "cred writes landed")),

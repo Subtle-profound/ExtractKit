@@ -69,7 +69,6 @@ internal object Ek99235Table {
         Entry("ga812a1946391", "6.6.118-android15-8-ga812a1946391-abogki576098434-4k", "ek99235-ga812a1946391.profile", Y),
         Entry("g0908354dac1b", "6.6.118-android15-8-g0908354dac1b-ab16143355-4k", "ek99235-g0908354dac1b.profile", Y),
         Entry("g082e5a98dac1", "6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k", "ek99235-g082e5a98dac1.profile", Y),
-        // 9.623 README：缺本地镜像，沿用同 6.1.157 g17aaa 的 BTF 布局并标注 inherited，待补镜像单独核验。
         Entry("g19a495a97bff", "6.1.157-android14-11-g19a495a97bff", "ek99235-g19a495a97bff.profile", C),
         Entry("g8ad5c88ab453", "6.1.157-android14-11-g8ad5c88ab453", "ek99235-g8ad5c88ab453.profile", Y),
         Entry("gdf8d34cadbf7", "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k", "ek99235-gdf8d34cadbf7.profile", Y),
@@ -84,16 +83,13 @@ internal object Ek99235Table {
         Entry("g3306a328b7be", "6.1.157-android14-11-g3306a328b7be", "ek99235-g3306a328b7be.profile", C),
         Entry("g52c266270871", "6.1.128-android14-11-g52c266270871", "ek99235-g52c266270871.profile", C, bundledKaslr = false),
         Entry("g5fd39602326e", "6.12.69-android16-6-g5fd39602326e-ab16372235-4k", "ek99235-g5fd39602326e.profile", C, bundledKaslr = false),
-        // 9.571（用户 m02322）：g893e848657cc（6.6.118-android15-8-g893e848657cc-4k，
         // C:/Users/Admin/Downloads/boot.img，64MB v4 头、gzip kernel 段 34,855,424 B）。
         // 七键全从 kallsyms（113142 符号）精确解出；配套 ek53361-g893e848657cc.profile 供
         // Ek99235.kt 下发 kaslrleak.profile 算 slide（worker 序言 paciasp+stp 已字节核实）。
         Entry("g893e848657cc", "6.6.118-android15-8-g893e848657cc-4k", "ek99235-g893e848657cc.profile", Y),
-        // 9.651：两张独立 5.15 镜像的七条绝对链接来自各镜像原生 kallsyms，25 个字段来自各自 .BTF；
         // 随包 53361 profile 同时提供 kaslrleak。仅静态核验，尚无对应真机整链通过记录。
         Entry("gd1cdcc28f0f7", "5.15.194-android13-8-gd1cdcc28f0f7", "ek99235-gd1cdcc28f0f7.profile", Y),
         Entry("g6cd3806ca286", "5.15.197-g6cd3806ca286-dirty", "ek99235-g6cd3806ca286.profile", Y),
-        // 9.652：g142ddad31e60（6.12.58-android16-6，用户提供的 abogki576095858-4k 镜像）。
         // 七条链接逐一名查自身 kallsyms，25 个布局字段由自身 BTF 复核；随包 53361 profile 提供 KASLR。
         // 只做离线静态核验，未做真机整链，保持 VERIFIED（不是 TESTED）。
         Entry("g142ddad31e60", "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k", "ek99235-g142ddad31e60.profile", Y),

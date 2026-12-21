@@ -144,7 +144,6 @@ internal object Ek143204 {
         )
         if (engineKo != null) pushes.add(Triple(ENGINE, engineKo, true))
         if (ekLoader != null) pushes.add(Triple(LOADER, ekLoader, true))
-        // 9.693（审计 L-11）：目录不再整棵删空重推 —— 设备上 size+sha256+执行位全等的文件直接跳过。
         val ens = Shell.ensureFiles(pushes)
         if (ens.rc != 0) return Outcome(false, "EK143204_PUSH_FAILED", ens.why)
         if (ens.pushed == 0) log("· ek143204: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")

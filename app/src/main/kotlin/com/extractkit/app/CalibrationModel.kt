@@ -161,7 +161,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
 
-                // 9.411: 整文件容器（zstd / gzip / lz4 / sparse）先在 App 里解开，再按 boot 头解析。
                 // 以前这里只会提示「请在电脑上 zstd -d」，现在直接就地解，用户只需要选文件。
                 var unpacked: java.io.File? = null
                 val outer = withContext(Dispatchers.IO) { BootImage.containerOf(header) }
@@ -213,7 +212,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 log("kernel segment: ${image.size / 1024 / 1024} MiB")
-                // 9.405: compressed kernel segments (lz4 legacy/frame, gzip) have to be inflated
                 // before kallsyms/BTF scanning; zstd is reported instead of silently failing.
                 val inflated = withContext(Dispatchers.IO) { BootImage.inflateKernel(image) }
                 val kern = inflated.first
@@ -280,7 +278,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                     syms = found.symbols
                     symsLabel = "${syms.size} 个符号"
                     log("symbols=${syms.size} relative_base=0x${java.lang.Long.toHexString(found.relativeBase)}")
-                    // 9.486: 53361 的 bindko 要的是这台内核的连接期地址表，标定时顺手落一张
                     // 动态 BL 返址锚点（gdb3d 那批 6.1 的 skb +0x78 错，实测 +0x94）。
                     val (dynCred, dynSkb) = runCatching { Ek53361Gen.dynAnchors(kern, found.relativeBase, syms) }.getOrNull() ?: (null to null)
                     if (dynCred != null || dynSkb != null) {
@@ -323,7 +320,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                             cs.detail.forEach { log("   $it") }
                         }
                         ?: run {
-                            // 9.688：98260 已下架，这条反解只服务旧 device.cfg 的 timer/cred/task 三个锚点。
                             // 以前这里直接 fail() 把整页判成「漏洞已修复」，结果四条新链一条都跑不到；
                             // 现在只降级成日志 + 置 legacyCallOk=false，真正缺锚点时 evaluate() 仍会拦。
                             showAdvanced = true
@@ -653,7 +649,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         val cfgFile = ConfigGen.cfgFile(ctx)
         cfgFile.writeBytes(blob)
         log("device.cfg: ${blob.size} B → ${cfgFile.absolutePath}（只留在本机，不再下发）")
-        // 9.688（m11708）：98260 下架后 device.cfg 已无消费者，原来那句「✓ 已自动导入软件（device.cfg 已下发）」
         // 会让人以为提权参数已经生效。这里只写盘、不再 Shell.pushFile，也不报成功。
         AppState.needsReprobe = true
         log("==== device_config.h （${header.length} B）====")

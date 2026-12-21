@@ -10,7 +10,6 @@
 
 D=${EK143204_DIR:-/data/local/tmp/ek143204}
 MGR=${EK143204_MGR:-com.sukisu.ultra}
-# 9.692（审计 L-23）：KON 全仓没有生产端（只有这一个默认值），拿它去 grep
 # /proc/modules 等于把「模块名恰好叫 kernelsu」当前提。改成与 ek99235_chain.sh:12
 # 同一个口径：只用于显示，判活走 module_live()。
 KON=${EK143204_KO_NAME:-kernelsu}
@@ -62,7 +61,6 @@ EXTRACTKIT_LOADER="${EK143204_LOADER:-lateload}"
 EXTRACTKIT_STAGE="$D/ksu_stage.sh"
 EXTRACTKIT_FIN_DIR="$D"
 EK143204_DIR="$D"
-# 9.693（审计 L-15，复核后降级为诊断）：uar 的 ksud_late_load() 一旦看到 UAR_POST_SH（上面
 # 已导出）就直接 fork 我们的 post.sh 并提前返回，编译期默认包名 me.yuki.fina
 # （lateload.inc:12）根本走不到，所以不存在「先按错包名注册一遍」。但 uar.c:1686 的
 # resolve_manager() 在启动时就会跑，缺 UAR_MANAGER 时它按 me.yuki.fina 解析失败并打一行
@@ -74,7 +72,6 @@ export EXTRACTKIT_MGR EXTRACTKIT_KO_NAME EXTRACTKIT_APP_ROOT EXTRACTKIT_LOADER E
 UP=$!
 say "· uar pid=$UP  log=$D/uar.log"
 
-# 9.683：uar 的日志要边跑边转出来（它成功后会永远停在 pause()，以前只能等超时
 # 再看最后 60 行）。按「已完整的行」增量推送，末行没换行时留到下一轮，避免把一行
 # 拆成两条。
 ULIN=0
@@ -132,7 +129,6 @@ kill -9 "$UP" 2>/dev/null
 LIVE=0
 grep -q "^POST_DONE=1 live=1 " "$D/post.result" 2>/dev/null && module_live && LIVE=1
 
-# 9.692（审计 L-19）：原先判 grep -q "appid"，而 ksu_stage.sh:734/739-740 的
 # 失败输出同样含 appid（"appid lines seen=0" / "manager appid NOT re-registered"），
 # 于是注册失败也被记成 crowned。只认三条成功标记：
 #   [ksu] manager registered: <pkg>            （REGISTER_ONLY 支）
@@ -158,7 +154,6 @@ fi
 
 if [ -f "$D/post.result" ]; then
   _why=$(sed -n "s/^POST_ABORT=//p" "$D/post.result" 2>/dev/null | head -n 1)
-  # 9.692（审计 L-12）: post.sh 现在把 ksu_stage 的退出码与原因写进 POST_DONE 行；
   # 原来这里只认 POST_ABORT=，注册失败（rc=3/4/5/6/7）全被显示成 timeout。
   [ -n "$_why" ] || _why=$(sed -n "s/^POST_DONE=.*why=//p" "$D/post.result" 2>/dev/null | head -n 1)
   [ "$_why" = "-" ] && _why=
@@ -166,7 +161,6 @@ else
   _why=
 fi
 [ -n "$_why" ] || _why=${EARLY:-timeout}
-# 9.688（m11708）：uar 已还原成上游字节，9.684–9.687 的准备阶段自检与热过滤器探针
 # 都下架了，所以这里不再把 leak_fail 改写成「准备阶段做不到」—— 上游只会在
 # 打穿失败时打 LEAK_FAIL/CRED_LEAK_FAIL，那两种就是真的「漏洞没打穿」。
 say "· 失败原因：$_why"

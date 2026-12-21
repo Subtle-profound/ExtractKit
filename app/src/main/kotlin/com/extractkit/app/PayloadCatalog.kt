@@ -9,7 +9,6 @@ data class Payload(
 )
 
 object Payloads {
-    // 9.688（用户 m11708「直接把98260链路删除及其资源」）：ek98260（CVE-2026-98260
     // POSIX timer UAF）这条链整体下架 —— 随包字节 assets/payload/ek98260、payload/src
     // 里的两份源码、ConfigGen 的 device.cfg 闸门都不再服务于任何链。
     // 依据：本机 6.6.118-g554929766a0d 上 15/15 写原语 miss，载荷 park 后 App 只能空等 420s。
@@ -31,27 +30,25 @@ object Payloads {
     )
 
     val WACOM: Map<String, Payload> = mapOf(
-        // 9.402：99491 载荷是数据驱动的（exp.c 只 strcmp(uname release)，uhid/cred/input 偏移
         // 全从 profile 读），上游原本就是针对 6.12.58 写的，6.6 才是适配出来的。所以 6.12 不需要
         // 另编一份二进制：同一份 131,776 B 走这个别名条目，常量由 WacomBuiltin 里
         // 6.12.58-…-gdf8d34cadbf7 那份 profile 提供。
         "6.12" to Payload(
             "ek99491tracefs-6.6",
             "payload/ek99491tracefs/ek99491tracefs-6.6",
-            "862425225847c065e9d399c50751195c12acf69ef5ae3d25e3d808839ca03d39",
+            "ddffc12abfeeb2de858a9d2b8f9607cafb8647461ad94952dd80c5b9222850f4",
             "9.402: same 99491 binary as 6.6 (release + profile decide every offset), now also mapped for family 6.12",
         ),
-        // 9.405: 6.1 同样走这一份二进制，profile + ko-syms 由标定按 build 生成。
         // 上游的 UAF 路径是 uhid/timer 通用的，逐 build 的只有结构偏移和符号地址。
         "6.1" to Payload(
             "ek99491tracefs-6.6",
             "payload/ek99491tracefs/ek99491tracefs-6.6",
-            "862425225847c065e9d399c50751195c12acf69ef5ae3d25e3d808839ca03d39",
+            "ddffc12abfeeb2de858a9d2b8f9607cafb8647461ad94952dd80c5b9222850f4",
             "9.425: same upstream 99491 binary; calibrate a 6.1 boot.img first so the profile and ko-syms table exist",
         ),
         "6.6" to wacom(
             "6.6",
-            sha256 = "862425225847c065e9d399c50751195c12acf69ef5ae3d25e3d808839ca03d39",
+            sha256 = "ddffc12abfeeb2de858a9d2b8f9607cafb8647461ad94952dd80c5b9222850f4",
             note = "9.443: exp.c is byte-identical to upstream again; the only remaining delta is the ko-syms precheck, dropped so any calibrated kernel family can run. 9.444 puts back the tracefs outq disarm before the loader exec (NULL outq[0]/outq[1], otherwise uhid_char_release kfree()s the reclaimed 2k slot and the phone panics a second after ksu ready).",
         ),
     )
@@ -81,7 +78,6 @@ data class Mode(
 }
 
 object Modes {
-    // 9.688：98260 下架后，这两个 id 换成 99491 tracefs 链（ExtractEngine 只认 id，
     // 具体动作由 runSingle 无条件走 runEk99491tracefsChain，args / successMarkers / timeout
     // 只用于日志与步进显示）。
     private val wacom = Payloads.WACOM["6.6"]!!

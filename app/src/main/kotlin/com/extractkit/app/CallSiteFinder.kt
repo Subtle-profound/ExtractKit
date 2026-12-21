@@ -149,7 +149,6 @@ object CallSiteFinder {
         // 允许：目标 == 符号；目标在符号前 0x80（CFI 存根）；目标在符号后 0x80（kallsyms
         // 记的是函数体，调用点可能落在外层 prelude 之后）
         if (kotlin.math.abs(target - addr) > THUNK_WINDOW) return null
-        // 9.401: from 6.12 on the symbols carry a _noprof suffix
         // (kmem_cache_alloc_noprof / kmem_cache_alloc_node_noprof), so an
         // exact-name compare left all three sites at 0.  Use a prefix match;
         // the timer/cred slots must not take the _node variant.

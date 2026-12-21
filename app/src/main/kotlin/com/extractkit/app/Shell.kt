@@ -111,12 +111,10 @@ object Shell {
     fun connect(ctx: Context, timeoutMs: Long = 0, onProgress: ((String) -> Unit)? = null): Boolean =
         synchronized(gate) {
             val started = System.currentTimeMillis()
-            // 9.669: a bind that never calls back means "not authorized / cannot start in background".
             // Waiting 6+12+20s only delays the same answer, so the hot path gets two shorter shots.
             val budget = if (timeoutMs > 0) listOf(timeoutMs) else listOf(5_000L, 10_000L)
             if (!reaped) {
                 reaped = true
-                // 9.286: reap 必须严格跑在第一枪 bind 之前。否则它取 pid 快照时我们自己的
                 // :shell 可能已经在起来了，就又绕回「自己杀自己」那条路。
                 runCatching { reapStaleUserServices()?.join(1_200) }
             }
@@ -129,7 +127,6 @@ object Shell {
                 // per-attempt failure is included in the final summary; do not emit it twice
                 if (i + 1 < budget.size) runCatching { Thread.sleep(400) }
             }
-            // 9.286: one summary line, so the phone-side log answers "how long, which side, why".
             onProgress?.invoke(
                 "! shizuku: all " + budget.size + " attempts failed in " +
                     ((System.currentTimeMillis() - started) / 1000) + "s" +
@@ -290,14 +287,12 @@ object Shell {
 
     /** 上一会话遗留的 :shell pid 列表；有 payload 进程活着时返回空表（不打扫）。 */
     private fun staleShellPids(): List<Int> {
-        // 9.286: 设备上还没有 su 的时候，下面每条 ProcessBuilder("su", ...) 都直接抛异常，
         // 被 runCatching 吞掉后日志一句不剩 —— 看起来像「打扫过了」，其实什么都没做。
         // 先探一次 su，把这两种情况在日志里分开。
         if (!suAvailable()) {
             reapNote = "reap skipped: no su yet"
             return emptyList()
         }
-        // 9.692（审计 L-22）: 原模式 'extract-kit/ek' 全仓没有生产者能命中 —— 四条链的载荷
         // cmdline 分别是 ek53361 / ek9923s / ek143204/uar / ./ek99491tracefs.bin（99491 还是
         // cwd 相对路径），守卫因此恒不命中，重连时会把持页的 :shell 一起 kill -9。
         // 同时把「探测命令自身」挡掉：pgrep 只排除自己，不排除包它的 sh -c，所以每个候选都
@@ -443,7 +438,6 @@ object Shell {
     /** 否结果缓存时长：足够挡住一轮里的重复探测，又不至于把晚出现的 su 永久判死。 */
     private const val ROOT_NEG_TTL_MS = 20_000L
 
-    // 9.678（真机 20261218-210619）：真机上 su 落在 /data/adb/ksu/bin/su（ksu 自己的 bin），
     //   所以它排第一；其余保留参考实现可能落地的位置。顺序只影响首次命中，判据仍是 id -u == 0。
     private val ROOT_CANDIDATES = listOf(
         "/data/adb/ksu/bin/su -c",
@@ -633,8 +627,6 @@ object Shell {
                     val chunk = if (p.len == bytes.size) bytes else bytes.copyOfRange(p.offset, p.offset + p.len)
                     onDevice = svc.filePut(path, chunk, p.truncate, if (p.last) mode else -1)
                 }
-                // 9.295：不信 binder 的「没抛异常」，以服务端 stat 出来的长度为准。
-                // 9.294 真机就是「返回 0 但文件不存在」，deploy 的 mv 才报 ENOENT。
                 lastPushInfo = "parts=" + parts.size + " ondev=" + onDevice + " want=" + bytes.size
                 if (onDevice != bytes.size.toLong()) {
                     "short write: device has " + onDevice + " B, want " + bytes.size + " B"
@@ -643,7 +635,6 @@ object Shell {
                 lastPushInfo = "parts=? ondev=" + onDevice + " want=" + bytes.size + " exc=" + t
                 t.toString()
             }
-            // 9.644: 长度对了不等于能执行 —— 复用 PayloadExecProbe 的 chmod + test -x 探针，
             // 真正验证可执行位；不可执行时把 hint 带进错误并走同一套有界重试/兜底。
             if (err == null && executable) {
                 val probeOut = exec(PayloadExecProbe.repairCommand(path)).second
@@ -662,14 +653,12 @@ object Shell {
             }
             lastExecError = err
             if (attempt >= 2) {
-                // 9.478: binder 侧一直回 0（设备上 stat 到 0 字节）时改走 shell 自己写：
                 // base64 分块 >> 追加，最后 wc -c 校验，完全不经过 UserService.filePut。
                 val viaShell = writeViaShell(path, bytes, executable)
                 if (viaShell.first == 0) return viaShell
                 return -1 to (err + " / shell fallback: " + viaShell.second)
             }
             // 换代后再推一遍：整份重写（首块 truncate=true），不会留下半截文件。
-            // 9.295：给两次重试 —— 9.294 只重试一次，遇到「刚换代 + 首块丢失」就整条链挂掉。
             attempt++
             disconnect()
             val ctx = appContext ?: return -1 to err
@@ -737,7 +726,6 @@ object Shell {
             off = end
             parts++
         }
-        // 9.644: chmod 失败必须用 || exit 立刻截断，不能被末尾 wc -c 的 0 退出码掩盖；
         // executable 时再显式 test -x，只有长度 + 可执行位都过才算成功。
         sb.append("chmod ").append(mode.toString(8)).append(" ").append(q).append(" || exit 14; ")
         if (executable) sb.append("test -x ").append(q).append(" || exit 15; ")

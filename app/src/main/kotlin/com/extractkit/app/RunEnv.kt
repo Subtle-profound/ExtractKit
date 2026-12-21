@@ -47,7 +47,6 @@ object RunEnv {
         stageScript: String? = null,
     ): String {
         val tail = if (args.isBlank()) "" else " $args"
-        // 9.199：late-load 脚本改由 App 下发（assets/stage/ksu_stage.sh）。payload 内嵌的
         // 那份只在没有 EXTRACTKIT_STAGE 时才用，所以哪怕某支 payload 是旧字节
         // （6.6 钉回 9.192 = 9.104 二进制），实际跑的也一定是最新脚本。
         val stage = if (stageScript.isNullOrBlank()) "" else "EXTRACTKIT_STAGE=$stageScript "

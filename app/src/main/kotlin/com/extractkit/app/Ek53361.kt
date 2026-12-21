@@ -38,10 +38,8 @@ internal object Ek53361 {
     /** 公共符号库：按内核 token 命名的全量 kallsyms（`NAME 0xADDR`，gzip）。任何链都可以直接引用。 */
     private const val SYMLIB_KALLSYMS = "symlib/kallsyms"
     private const val KSYMS_DIR = "$DIR/ksyms"
-    // 9.471 (m12211): 用户定案「只走管理器线路，删掉所有其他路线」——53361 不随包带任何 .ko，
     // 装载完全交给管理器自家 ksud 的 late-load（capsule：在内存里打 kernel_init/load_module
     // 补丁后 ksu_ext_load_module，不走 finit_module）。
-    // 9.676（m07797）曾改回随包六颗自打 ko；9.680（m08908）再改回「从管理器 .so 里抽」，并把
     // 那六颗 2,856,016 B 从 apk 删掉：随包 6.6 是 6.6.127-4k，设备 6.6.118（补丁级不同源），
     // 而管理器 so 里那颗正是它开机要加载的同源产物，管理器升级 ko 自动跟着变。
     // 现在的 ko 只由 post.sh 的 extract_mgr_ko（引擎 extractko）现场产出，vermagic 主.次 不符即失败。
@@ -50,7 +48,6 @@ internal object Ek53361 {
     private const val PROFILE = "$DIR/EK-53361.profile"
     private const val POST = "$DIR/post.sh"
     private const val LOADER = "$DIR/ek-loader"
-    // 9.680（m08908）：不随包任何 ko，也没有 $D/kernelsu.ko 这个落点 —— ko 是引擎现场抽出来的。
 
     /** 三段加起来最长约 8×200 + 3×300 次尝试，留足 30 分钟。 */
     private const val DEADLINE_SEC = 1800L
@@ -73,7 +70,6 @@ internal object Ek53361 {
             ?: return Outcome(false, "EK53361_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET")
         val ekLoader = asset(ctx, LOADER_ASSET)
             ?: return Outcome(false, "EK53361_NO_LOADER", "apk 里缺少 $LOADER_ASSET")
-        // 9.503: 表内内核用随包 profile；表外的只要本机标定过，就按本机符号表现场生成
         val hit = Ek53361Table.forKernel(kernel)
         val kmi0 = Ek53361Table.kmiOf(kernel)
         val localKs = runCatching { EkSymsStore.textFor(ctx, kernel) }.getOrNull()
@@ -113,7 +109,6 @@ internal object Ek53361 {
         if (managerPkg.isBlank()) {
             return Outcome(false, "EK53361_NO_MANAGER", "没有根管理器包名，装不了 ksud")
         }
-        // 9.461 (m11250): 先在 shell（uid 2000）里把管理器包内最大的 lib/arm64/*.so 解析出来，
         // 绝对路径写进 post.sh —— uid0 + 私有 mount ns 里再跑 pm path 不可靠。
         val ksuSo = resolveManagerSo(managerPkg)
         log("· ek53361: 打分选中的管理器 ksud = " + (ksuSo ?: "(未解析到，post.sh 自己打分)"))
@@ -145,12 +140,10 @@ internal object Ek53361 {
             "· ek53361: 引擎 ${engine.size} B / profile ${prof.size} B / 脚本 ${script.size} B" +
                 " / post ${post.size} B (mgr=$managerPkg)",
         )
-        // 9.680（m08908）：ko 来源唯一 —— 引擎现场从管理器 .so 抽，KMI 主.次 不符即失败。
         log(
             "· ek53361: ko 从管理器 .so 现场抽取（本机 KMI " + Ek53361Table.kmiOf(kernel) +
                 "，vermagic 不符即失败）",
         )
-        // 9.478: 先诊断再落盘 —— 上一版 push 在设备侧 stat 到 0 B 却没有任何异常，
         // 所以把身份 / 目录属主 / 剩余空间 / 残留一起打进日志，清干净再推。
         onPhase?.invoke(RunPhase.PREPARE)
         val (mk, mkOut) = Shell.exec(
@@ -167,7 +160,6 @@ internal object Ek53361 {
             Triple(POST, post, true),
             Triple(LOADER, ekLoader, true),
         )
-        // 9.509: 只有 profile 带 sig_enforce_link 才带签名原语引擎（省 621 KB，也避免没锚点还去试）。
         if (String(prof, Charsets.UTF_8).contains("sig_enforce_link=")) {
             val sig = sigBytes
             if (sig != null) {
@@ -178,7 +170,6 @@ internal object Ek53361 {
             }
         }
         val ksFile = "ek53361-" + tok + ".ksyms"
-        // 9.486: 本机标定过就优先用本机那张全表（bindko 只取它缺的符号），
         // 否则回落到 apk 内置的 per-build 表。
         val ksyms = localKs ?: asset(ctx, "$KSYMS_ASSET_DIR/$ksFile")
         val ksSrc = if (localKs != null) "本机标定" else "apk 内置"
@@ -189,7 +180,6 @@ internal object Ek53361 {
         } else {
             log("! ek53361: 没有可用符号表（本机未标定，apk 也没有 $KSYMS_ASSET_DIR/$ksFile）。先在「标定」里导入本机 boot.img 生成符号表，否则 bindko 跳过、模块符号多半 ENOENT")
         }
-        // 9.494: 全量 kallsyms（整份符号表，压 gz 随包带）。精简表 271 个名字覆盖不到管理器
         // ko 的全部未定义符号（如 kmalloc_large），漏掉的会被 bindko 留成 UND → loadko ENOENT。
         // post.sh 会 gzip -dc 解压，并把 `ek*.ksyms`（精简、先到先得）与 `full*.ksyms` 合并。
         run {
@@ -199,19 +189,15 @@ internal object Ek53361 {
                 pushes.add(Triple("$KSYMS_DIR/full-" + tok + ".ksg", gz, false))
                 log("· ek53361: 全量 kallsyms " + gz.size + " B（gz）-> $KSYMS_DIR/full-" + tok + ".ksg（post.sh 解压并改名为 .ksyms）")
             } else if (localKs != null) {
-                // 9.520: 本机标定已经产出了这颗内核的全量表（通常 3~4 MB，比随包 gz 更全且同 build），
                 // 这时缺的只是 apk 内的副本，不该再提示用户去标定。
                 log("· ek53361: 全量符号表用本机标定那份（" + localKs.size + " B），apk 未随包该 build 的副本")
             } else {
                 log("! ek53361: symlib 里没有这颗 build 的全量 kallsyms（symlib/kallsyms/" + tok + ".ksg）。请在「标定」里导入本机 boot.img，标定成功后会自动生成本机符号表并优先使用")
             }
         }
-        // 9.693: 本轮不需要签名引擎时必须把它删掉 —— 目录不再整棵清空，残留的旧 SIG 会在
         // post.sh 的 force 分支里被当成可用的签名原语。
         if (pushes.none { it.first == "$DIR/EK-53361-SIG" }) Shell.exec("rm -f $DIR/EK-53361-SIG 2>/dev/null")
-        // 9.673（用户第 2 条）：不再回读 sha256 复核 —— pushFile 已按服务端长度核过一遍并修执行位，
         // 推完立刻跑链；失败时把 rc 与输出原样交回失败口径。
-        // 9.693（审计 L-11）：不再整目录删掉重推。设备上 size+sha256+执行位全等的文件直接跳过，
         // 一次探活命令覆盖整批 —— 53361 的 1.13 MB（带签名 ko 2.7 MB）稳态下只剩 1 次 exec、0 字节。
         // 符号表目录只保留名字带本 build token 的文件：post.sh 会把 ksyms/ek*.ksyms 与
         // full*.ksyms 全部合并，混进另一颗内核的表会把 bindko 绑到错地址。
@@ -219,7 +205,6 @@ internal object Ek53361 {
         val ens = Shell.ensureFiles(pushes)
         if (ens.rc != 0) return Outcome(false, "EK53361_PUSH_FAILED", ens.why)
         if (ens.pushed == 0) log("· ek53361: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")
-        // 9.464: 管理器 ksud 先由 uid 2000 拷到 $DIR/libksud.so；exec_probe（那时仍持有
         // CAP_SETFCAP）会在 exec sh 之前给这份副本打 security.capability，ksud 再 exec
         // 时才不会掉 CAP_SYS_MODULE —— 否则它自己那条 capsule 装载路径也起不来。
         if (ksuSo != null) {
@@ -228,7 +213,6 @@ internal object Ek53361 {
             if (cp != 0) log("! ek53361: 预拷 ksud 失败（post.sh 会按同门槛重新自选）：$cpOut")
             else log("· ek53361: 预拷 ksud → $DIR/ksud（${cpOut.trim()} B，真名 ksud）")
         }
-        // 9.674（m07384 第 2 条）：同 Ek99235，① 段给一行可见结果（ksuSo 另算 1 个）。
         log("✓ 就位：" + (pushes.size + if (ksuSo != null) 1 else 0) + " 个文件（" + DIR + "，本轮新推 " + ens.pushed + "）")
 
         // POSIX 前缀赋值：脚本与它 fork 的引擎都能读到 EK53361_MGR
@@ -319,10 +303,7 @@ internal object Ek53361 {
             )
         }
         val layers = ChainVerdict.parse(result)
-        // 9.588: 成功与否只看 EK53361_RESULT 行首 OK（module_live 成功行 root=0，root 已不是成功条件），与 Ek99235 一致。
         val ok = layers.ok
-        // 9.588: 管理器是否就绪统一由 RunModel 按 /proc/modules 判，这里不再自报注册态
-        // 9.692（审计 FINAL §5 / a53361-P0-1）：permissive 是整机状态。chain.sh 是 uid2000，写不了
         // /sys/fs/selinux/enforce；它的 EXIT trap 会在「本轮 safegate 把整机置 0 之后早退」时打
         // EK53361_ENFORCE_LEFT_PERMISSIVE=1（R1/R11/R2/R3/R7/R13/R10/R6/R4/R5 都会命中）。
         // 这里兜一次 setenforce 1（只有设备上已有能用的 su 才会成功），结果如实写进失败原因，

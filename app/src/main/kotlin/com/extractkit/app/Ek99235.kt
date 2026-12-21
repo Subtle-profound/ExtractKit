@@ -22,7 +22,6 @@ internal object Ek99235 {
     const val DIR = "/data/local/tmp/ek99235"
     private const val ENGINE_ASSET = "payload/ek99235/ek99235"
     private const val CHAIN_ASSET = "payload/ek99235/ek99235_chain.sh"
-    // 9.546: kaslrleak 走完整 53361 harness 的 kaslrleak 子命令（9.541 真机验证过能算 slide）。
     // 拆出来的独立小工具 LTO 布局变、UAF 竞态漂移读不出 report 3，故改回完整引擎。
     private const val KASLR_ENGINE_ASSET = "payload/ek53361/EK-53361"
 
@@ -97,7 +96,6 @@ internal object Ek99235 {
         }
         val tok = hit?.token ?: Ek99235Table.tokenOf(kernel) ?: "local"
 
-        // 9.644: KASLR 前置门。kaslrleak 需要 53361 profile 里的 worker_cfi_link；来源只有三种：
         //   1) 调用者手动 slideHex；
         //   2) 随包同 token 的 53361 KASLR profile；
         //   3) 本机 kallsyms 锻造 53361 kaslr profile（表内表外都先尝试）。
@@ -131,7 +129,6 @@ internal object Ek99235 {
             },
         )
 
-        // 9.693a（真机日志 extract-20261220-010945.log）：这一行原先对目录做递归 chmod（mkdir -p 之后跟一个 -R）。
         //   目录里躺着上一轮留下的东西（`chmod: chmod 'slide' to 0777: Operation not permitted`），
         //   递归一碰到它就整条 rc=1 ⇒ 被当成「建不了目录」直接 EK99235_NO_DIR 早退，一个字节都没推。
         //   现在只 chmod 我们自己这两个目录（不带 -R），再逐项验证真的可写；旧日志/中间产物顺手清掉，
@@ -149,8 +146,6 @@ internal object Ek99235 {
             val (_, why) = Shell.exec("ls -ln $DIR $DIR/ksyms 2>&1; df -h /data 2>/dev/null | tail -n 1")
             return Outcome(false, "EK99235_NO_DIR", "workdir $DIR not writable: " + blocked + why.trim().replace("\n", " | "))
         }
-        // 9.693a：stage 的下发挪到目录探活之后 —— 目录不可写时不该先白推 43 KB。
-        // 9.542 装管理器改用 99491 那套：App 下发 ksu_stage.sh，harness cmd 在 permissive 窗口跑它
         onPhase?.invoke(RunPhase.PREPARE)
         if (!ManagerAudit.deploy(ctx))
             return Outcome(false, "EK99235_NO_STAGE", "ksu_stage.sh 下发失败（ManagerAudit.deploy）")
@@ -164,17 +159,13 @@ internal object Ek99235 {
         if (kaslrEngine != null) pushes.add(Triple(KASLR_ENGINE, kaslrEngine, true))
         if (kaslrProf != null) pushes.add(Triple(KASLR_PROF, kaslrProf, false))
         if (ekLoader != null) pushes.add(Triple(LOADER, ekLoader, true))
-        // 9.673（用户第 2 条）：不再回读 sha256 复核，推完立刻跑链。
-        // 9.693（审计 L-11）：目录不再整棵删空重推 —— 设备上 size+sha256+执行位全等的文件直接跳过。
         val ens = Shell.ensureFiles(pushes)
         if (ens.rc != 0) return Outcome(false, "EK99235_PUSH_FAILED", ens.why)
         if (ens.pushed == 0) log("· ek99235: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")
-        // 9.674（m07384 第 2 条）：① 段原先一条结果都没有（中点行被过滤），补一行可见的收尾。
         log("✓ 就位：" + pushes.size + " 个文件（" + DIR + "，本轮新推 " + ens.pushed + "）")
 
         // 手动 slideHex 走 EK99235_SLIDE 环境变量；否则脚本用已就位的随包/锻造 kaslr profile 跑 kaslrleak。
         // 内核号由 App 直接给出，省掉脚本里 uname -r 的两次 fork（脚本只在缺省时才问）。
-        // 9.692（审计 L-01）：脚本读的是 CVE99235_RELEASE（ek99235_chain.sh:27），
         // 这里原先只发 EK99235_RELEASE，等于内核号从来没送到，procfs 受限机型必 exit 78。
         // 过渡期两个都发：老脚本读 EK99235_RELEASE 也不会因此变空。
         val releaseEnv = "CVE99235_RELEASE=" + shellWord(kernel) +
@@ -253,7 +244,6 @@ internal object Ek99235 {
         val layers = ChainVerdict.parse(result)
         // 脚本唯一成功判据是 /proc/modules 的 module_live（成功行不含 root=1），不能用 layers.root
         val ok = layers.ok
-        // 9.588: 管理器是否就绪统一由 RunModel 按 /proc/modules 判，这里不再自报注册态
         val detail = buildString {
             appendLine("ek99235 verdict: $result")
             append(LogFmt.tailLines(notes.toString()))

@@ -208,7 +208,6 @@ internal object StreamLifecycle {
         val m = map ?: return TerminateReport("no-report", false, false, 0, 0, 0, 1)
         val result = m["result"] ?: "unknown"
         val failRaw = m["fail"]
-        // 9.644: fail 字段缺失/非数字时 fail-closed —— done 却报不出失败数为 0，不算 clean。
         val failed = if (failRaw == null) {
             if (result == "done") 1 else 0
         } else {

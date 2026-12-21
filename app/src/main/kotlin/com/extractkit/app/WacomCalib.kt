@@ -214,7 +214,6 @@ internal object WacomCalib {
             offSoft("input_handler", "event", "input_handler_event_off")
 
             // ---- uhid_device 的几何：以前这一组是 6.6 模板里的常量，从不重算 ----
-            // 9.419：泄漏/写入全落在 struct uhid_device 的成员偏移上，必须按本机 BTF 推：
             //   uhid_waitq_self      = offsetof(uhid_device, waitq) + offsetof(wait_queue_head, head)
             //                          （init_waitqueue_head() 让 head.next/prev 自指，泄漏到的 32 位
             //                            正好是 base + 这个偏移，所以它是整条链的定锚点）
@@ -445,7 +444,6 @@ internal object WacomCalib {
         if (workerFunc < workerOff || workerFunc < serial) p.add("uhid_worker_func_off sits before its anchors")
         else if ((workerFunc - serial) % 4L != 0L) p.add("uhid_worker_func_off - uhid_serial_read_base_off must be a multiple of 4")
 
-        // 9.419：几何关系（与模板无关，重算后必须仍成立）
         val outqOff = need("uhid_outq_off")
         val headOff = need("uhid_waitq_head_off")
         if (outqOff - headOff != 4L) {

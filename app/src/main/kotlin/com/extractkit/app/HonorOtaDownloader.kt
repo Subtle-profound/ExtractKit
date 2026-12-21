@@ -31,7 +31,6 @@ internal object HonorOtaDownloader {
     class FetchException(message: String) : Exception(message)
 
     private const val MAX_DOWNLOAD = 1L shl 30   // 1 GiB 上限，防伪 Content-Length/恶意清单撑爆内存
-    // 9.688：整包是 7.7 GiB 级的 zip，单独给上界（防伪 Content-Length），且整包不落内存、边读边写。
     private const val MAX_FULL = 10L shl 30
 
     data class Result(val displayName: String, val size: Long, val kernel: String?)

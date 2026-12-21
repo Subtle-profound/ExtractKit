@@ -7,8 +7,8 @@ Android 端「点按即用」的内核提权工具集：环境探测 → 选链 
 | 应用 / 包名 | ExtractKit / `com.extractkit.app` |
 | minSdk / targetSdk | 31 (Android 12) / 35 |
 | ABI | arm64-v8a |
-| 当前版本 | 9.694 (versionCode 883) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.694.apk` |
+| 当前版本 | 9.696 (versionCode 885) |
+| 交付 APK | `D:/deepseek work/ExtractKit-9.696.apk` |
 | 源码 / 台账 | `D:/deepseek work/extract-kit` / `D:/deepseek work/EXTRACTKIT-STATE.md` |
 
 > 本项目为本地安全研究与固件鲁棒性评估用途。提权链依赖具体内核 build 的标定常量；未适配内核需先标定（见第 5 节）。
@@ -168,3 +168,10 @@ extract-kit/
 ```
 
 完整版本轨迹与逐版改动见 `D:/deepseek work/EXTRACTKIT-STATE.md`（权威台账）与 `EXTRACTKIT-sec<ver>.md`。
+
+## 9.696 (versionCode 885)
+
+- 99491 引擎改为「payload 只做到 uid=0 + permissive 窗口」，通过 `EK_FINALIZE_SH` 调用统一的 `ek_finalize.sh`：装载器选择（`kopatch` → `ek-loader patch --no-enforce` + `finit_module`；`lateload` → `ksud late-load`）对 53361 / 99235 / 143204 / 99491 四条链全部生效，最后注册管理器并回写 `enforce=1`。
+- 99491 引擎源码入仓 `payload/src/ek99491/`（取自 fanxiaochao/CVE-2026-99491，GPL-2.0；仅新增 `EK_FINALIZE_SH` 交接分支），用 NDK r30 clang 重新编译、strip 后 129,176 B。
+- 98260 / 99490 的 M6Forge 逆向报告见 `D:/deepseek work/analysis/m6forge-20261220/re/`（`escal-98260.md`、`escal-99490.md`、`CHAIN-DIFF-5.md`）；App 内接入尚未完成。
+- 删除主源码与脚本中 270 条旧版本号前缀注释。

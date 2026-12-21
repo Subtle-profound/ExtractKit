@@ -49,7 +49,6 @@ internal val GLASS_MANAGERS = linkedMapOf(
     "io.milksu.manager" to "MilkSU",
     "com.milkcode" to "MilkSU",
     "me.weishu.kernelsu" to "KernelSU",
-    // 9.493: 实测 BakaSU v4.2.0-rc3 的包名就是 com.resukisu.resukisu（ResetSU 系派生）
     "com.resukisu.resukisu" to "BakaSU",
     "com.ghostlock.ksu" to "GhostLock KSU",
     "org.bakasu.bakasu" to "KernelSU Next",
@@ -169,7 +168,6 @@ internal fun BackendSheet(onClose: () -> Unit) {
     var useEk143204 by remember { mutableStateOf(prefs.getBoolean("useEk143204", false)) }
     var wacomMode by remember { mutableStateOf(prefs.getString("wacomMode", "tracefs") ?: "tracefs") }
 
-    // 9.688（用户 m11708）：98260 posix timer 链整条删除，面板只剩四条；
     // 99491 tracefs 是默认（未选其它链时）。9.527（m21649）：99491 只保留 tracefs 一支。
     fun pick(
         wacom: Boolean = false,
@@ -190,13 +188,11 @@ internal fun BackendSheet(onClose: () -> Unit) {
             .putBoolean("useEk99235", ek99235)
             .putBoolean("useEk143204", ek143204)
             .apply()
-        // 9.354: a picked chain is a finished interaction -- go back to the main page
         // instead of leaving the sheet open on top of the card it just changed.
         onClose()
     }
 
     Sheet("执行链路", onClose) {
-        // 9.688 起没有「其它都不用」的空档：99491 是默认链，所以它自己就是 plain 态。
         val plain = !useEk53361 && !useEk99235 && !useEk143204
         RowItem(
             "CVE-2026-53361 · 内核提权链",
@@ -248,7 +244,6 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false) {
     val activeOverride = override
 
     // 0 = 已知管理器，1 = 从已安装应用里选
-    // 9.600: 分页归 ui-rust 持有 —— 关面板 / 切 tab 都不丢，重开还是同一页
     val page = UiStore.view.managerPage
     val iconPx = with(androidx.compose.ui.platform.LocalDensity.current) { 36.dp.roundToPx() }
     var apps by remember { mutableStateOf<List<Pair<AppEntry, androidx.compose.ui.graphics.ImageBitmap?>>?>(null) }
@@ -495,15 +490,12 @@ internal fun LogSheet(onClose: () -> Unit, memory: List<String> = emptyList()) {
 
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    // 9.589：导出当前这份日志，弹系统分享面板发出去。
-    // 9.674（m07384）：导出的是落盘全量，不是屏幕上那几行 —— 屏幕日志被 LogFmt 过滤过
     // （中点进度、rc=0 的命令、①③ 的扫描都丢了），只导内存环等于把诊断线索扔掉。
     val exportCurrentLog: () -> Unit = {
         val live = memory.isNotEmpty()
         val shown = files.getOrNull(index)
         val name = if (live) store.name() else (shown?.name ?: store.name())
         scope.launch {
-            // 9.693（用户 m13964）：以前在点击那一刻同步读 store.readAll(store.file) —— 面板里的 store
             // 是另起的实例，file 指向「打开面板这一刻」的时间戳，那个文件还没被创建，于是边跑边导
             // 得到一个 0 B 的空文件；只有大退重开、走历史文件那条路才有内容。
             // 现在 store 与运行共用同一份（LogStore.get），整份读仍放 IO 线程；万一文件还没落盘，
@@ -726,7 +718,6 @@ internal fun KernelSheet(
             // EK-53361：per-build profile，按 build token（g + 12 位十六进制）精确匹配
             ek -> {
                 val hitTok = Ek53361Table.forKernel(cur)?.token
-                // 9.499（用户 m16299「bindko 0缺也不要 实测全链 也不要 只提示本机内核 标明本机」）：
                 // 表里只留「这条是不是本机内核」，不再报 bindko / 实测这类过程判据。
                 Ek53361Table.ENTRIES.forEach { ent ->
                     val rel = Ek53361Table.pretty(ent)
@@ -742,7 +733,6 @@ internal fun KernelSheet(
                     )
                 }
                 if (hitTok == null) {
-                    // 9.503：表外内核不再一刀切拒跑 —— 本机标定过、KMI 有模板就现场生成
                     val kmi = Ek53361Table.kmiOf(cur)
                     val calibrated = runCatching { EkSymsStore.textFor(ctx, cur) }.getOrNull() != null
                     val tpl = Ek53361Gen.templateKey(kmi)
@@ -764,7 +754,6 @@ internal fun KernelSheet(
             // EK-W1：wacom UAF 链，常量按 build 编死，名单外一律拒跑
             wacom -> {
                 RowItem("CVE-2026-99491 · wacom UAF", "内置标定表", SheetSub)
-                // 9.354: the built-in table ships one full profile per release, so list
                 // those first; anything not in here still has to be calibrated by hand.
                 WacomBuiltin.ENTRIES.forEach { e ->
                     val hit = RelMatch.same(e.release, cur)

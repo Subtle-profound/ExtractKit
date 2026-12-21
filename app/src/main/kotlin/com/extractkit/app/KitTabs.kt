@@ -290,7 +290,6 @@ internal fun TabCalibration(
         // 保存 / 分享：导入 boot.img 并解析成功后才出现，出场与找包页下载胶囊同一套
         // （槽位高度同步长出来 + 0.86→1 pop + 上移 18dp），不凭空蹦出来。
         val showActions = model.canSave
-        // 9.647：卡内操作区出现 320ms、收起 240ms，均用共享 ease-out，移除动画时只切状态。
         val reducedMotion = LocalGlassReducedMotion.current
         val slotH by animateDpAsState(
             targetValue = if (showActions) 56.dp else 0.dp,
@@ -433,7 +432,6 @@ private fun ColumnScope.FindMorphSurface(
     val pillHpx = with(density) { pillH.toPx() }.roundToInt()
     val track = TabPal.row
     val ok = TabOk
-    // 9.650 · 结果正文始终全不透明，由同一表面的裁切边界逐帧托出。
     // 表面在匹配后要禁用点击；禁用态不能给整块玻璃乘透明度（见 GlassPress），否则黑字发灰。
     Box(
         Modifier.align(Alignment.CenterHorizontally)
@@ -513,7 +511,6 @@ private fun DlCapsule(
     wideWidth: Dp,
     onClick: () -> Unit,
 ) {
-    // 9.647：入场 320ms 抽屉曲线展开/淡入，退场 240ms 同向 ease-out 收住；静置时恢复实时玻璃。
     val reducedMotion = LocalGlassReducedMotion.current
     val capSpec = when {
         reducedMotion -> androidx.compose.animation.core.snap<Float>()
@@ -526,7 +523,6 @@ private fun DlCapsule(
         else -> tween<androidx.compose.ui.unit.Dp>(GlassMotion.ENTER_MS, easing = GlassMotion.EASE_DRAWER)
     }
     val cap = animateFloatAsState(
-        // 9.649：按钮始终以 cap=0 进入组合，等表面形变落位（或减弱动态）才放行入场，
         // 不再与卡片同一帧抢跑。退场仍由 exiting 独立驱动。
         targetValue = if (reveal && visible && !exiting) 1f else 0f,
         animationSpec = capSpec,
@@ -648,7 +644,6 @@ internal fun TabFind(
     val d = UiStore.view.download
     val matched = d.matched
     val otaEntry = remember(kernel) { OtaKernelIndex.match(ctx, kernel) }
-    // 9.650：同一个表面完成宽高延展（620ms，单调 ease-out、无回弹）与圆角收敛（500ms ease-out）。
     val reducedMotion = LocalGlassReducedMotion.current
     // 几何形变不越过终态，逐帧只增不减；仍只在正向动画真正结束时才放出下载胶囊，
     // 反向或中途取消不算落位，这样下载按钮的入场不会反向推动上面的卡片。
@@ -737,7 +732,6 @@ internal fun TabFind(
                 contentAlignment = Alignment.Center,
             ) {
                 if (d.visible) {
-                    // 9.688（用户 m11905）：两个胶囊同一行、同一入场时机 —— 左整包、右 boot.img。
                     // 整包状态在 FullOtaRunner（boot 的仍在 UiStore 的 download 槽，互不影响）。
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -899,14 +893,12 @@ internal fun TabThanks(backdrop: com.kyant.backdrop.Backdrop) {
             }
         }
         Spacer(Modifier.height(22.dp))
-        // 9.650：最后一行直接嵌在页面上，不放进玻璃卡片。
         ThanksGlowSignature()
         Spacer(Modifier.height(16.dp))
     }
 }
 
 // ═══════════════════════════════════ KSU 玻璃底栏 ═══════════════════════════════════
-// 9.648：底栏玻璃降为 blur 5dp（保留 saturate 1.8 与薄表面），外框改为半透明细线，不再抢视线。
 // 滑动胶囊无描边；参照 DawnUI Gooey Tab Bar，把胶囊的左右边缘分开驱动：
 //   前缘 280ms cubic-bezier(.5,0,.2,1) 先走，尾缘延迟 80ms 后用 500ms
 //   cubic-bezier(.34,1.56,.64,1) 回弹追上，位移过程中胶囊会短暂拉伸再合拢。
@@ -946,7 +938,6 @@ internal fun FloatingTabBar(
                     .fillMaxWidth()
                     .height(TAB_BAR_HEIGHT_DP.dp)
                     .glassBar(backdrop, shape)
-                    // 9.648：外框减到 0.5dp 并把 divider 透明度减半，只留一道很轻的轮廓。
                     .border(0.5.dp, TabPal.divider.copy(alpha = TabPal.divider.alpha * 0.5f), RoundedCornerShape(32.dp))
                     .padding(4.dp),
             ) {

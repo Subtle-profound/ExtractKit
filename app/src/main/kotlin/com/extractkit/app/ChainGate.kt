@@ -24,7 +24,6 @@ enum class RunPhase(val label: String) {
  * 返回 null = 能跑；非空 = 不能跑的原因（短词 + 长句，见 GateBlock）。
  */
 internal enum class ChainKind {
-    // 9.688（用户 m11708）：UID0（ek98260 posix timer）整条链下架，枚举值与门口判据一并删除。
     EK53361,
     EK99235,
     /** ek99491 tracefs：内置表 / 标定名单 / 本机标定三源任一命中。 */
@@ -59,7 +58,6 @@ internal object ChainGate {
             else GateBlock("无内核匹配", "EK-99491 内置表里没有 " + rel + "，这颗内核也还没做过 wacom 标定")
 
             ChainKind.EK143204 -> if (Ek143204Table.forRelease(kernel) != null) null
-            // 9.688（用户 m11905）：本机标定出来的 profile 也算「有字节」。上游是 strcmp 整串，
             // 所以 Ek143204Store 也只看全串相等 —— 近似匹配等于把别的 build 的偏移写进写原语。
             else if (Ek143204Store.bytesFor(ctx, kernel) != null) null
             else GateBlock(

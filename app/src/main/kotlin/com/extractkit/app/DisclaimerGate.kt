@@ -142,7 +142,6 @@ internal fun DisclaimerGate(
         }
         AnimatedVisibility(
             visible = reveal && !accepted,
-            // 9.647：告知卡淡入 320ms，缩放 .975→1 由轻弹簧落位；退出 240ms 同向 ease-out，略缩到 .985。
             // 减弱动态时只做短淡入淡出、不缩放，且不延迟首帧。
             enter = if (reducedMotion) {
                 fadeIn(animationSpec = tween(100, easing = GlassMotion.EASE_OUT))

@@ -102,7 +102,6 @@ internal object GlassMotion {
     fun toastIn(): FiniteAnimationSpec<Float> = spring(dampingRatio = 0.76f, stiffness = 340f)
     fun toastOut(): FiniteAnimationSpec<Float> = tween(TOAST_EXIT_MS, easing = EASE_OUT)
 
-    // 9.671：首页两颗钮互换形态（圆形闪电 ↔ 日志胶囊）。与结果卡形变相反，这里允许越过落位一点：
     // 两个对等控件交换形状，「弹过去」才读得出换过来了；damping 0.58 ≈ 越过 11%，约 600ms 站稳。
     const val SWAP_DAMPING = 0.58f
     const val SWAP_STIFFNESS = 380f

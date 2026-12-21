@@ -466,7 +466,6 @@ object ConfigGen {
             offsets = Baseline.offsets,
             measured = Measured(),
         ),
-        // 9.651：D:/boot 两张独立 5.15 Android13 镜像。符号/BTF 为离线实测；cred 站点沿用现有 Finder 结果。
         // 5.15.194 的 alloc 目标超出当前 CFI 窗口，197 的任务分配超出 SPAN；保留 0 让载荷走已实现的降级，
         // 不把未核实返址填成坐标。UDS 事件 id 尚未真机标定，Measured 其余字段沿用同类默认值。
         Profile(
@@ -623,7 +622,6 @@ object ConfigGen {
             ),
         ),
 
-        // 9.526（用户 m21290）：荣耀300 PRO 10.0.0.175 的 boot.img 也是这颗内核。
         // 与 stock_boot_b.img（AMG-AN00，kernel 段 sha256 84de5b00…）逐字节比对：整段 39,574,016 B
         // 只有 40 B 不同，且全落在两处 .note.gnu.build-id（文件偏移 17535528 / 23711724），
         // 代码段、rodata、kallsyms 表全部相同 ⇒ 本条的 symbols / offsets / measured 对两个机型通用，
@@ -1074,7 +1072,6 @@ object ConfigGen {
             ),
         ),
 
-        // 9.455：Redmi 2510DRK44C / 6.6.118-android15-8-g0908354dac1b-ab16143355-4k
         // 离线解析用户提供的官方 boot.img（100,663,296 B，sha256 37484274…c47e，
         // kernel_size 36,801,024，偏移 4096 起未压缩 Image）：kallsyms 全解，_text
         // 0xffffffc080000000；结构偏移用 .BTF 逐字段核对（cred 0xB8 / task_struct 0x12C0 /
@@ -1183,7 +1180,6 @@ object ConfigGen {
             prefix = "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k",
             release = "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k",
             models = listOf(),
-            // 9.652：用户提供的 6.12.58 g142ddad31e60 4k boot.img（sha256 b4cd5d42…）。
             // 从该镜像解出 124,508 条 kallsyms 与自身 .BTF，七条调度锚点取原始符号入口。
             // 静态反汇编取 BL 返址：do_timer_create+0xa8→+0xac；prepare_creds+0x28→+0x2c；
             // copy_process+0x18c→+0x190（task_struct 缓存）。BTF: task_struct 0x1440、cred 0xb8。
@@ -1668,7 +1664,6 @@ object ConfigGen {
         ),
 
 
-        // 9.297：MAG-AN00 的 5.15.194。符号来自 boot_MAG-AN00_11.0.0.112.img 的
         // kallsyms（legacy 布局，197474 条），逐条用 capstone 复核过函数头/数据布局；
         // taskCred=0x750 / taskComm=0x760 由 commit_creds(0x83f624: ldr x19,[x21,#0x748]
         // / ldr x8,[x21,#0x750])、override_creds(0x861b6f8: stlr x8,[x9,#0x750])、
@@ -2654,7 +2649,6 @@ object ConfigGen {
             ),
         ),
 
-        // 9.497：用户 m16056「解压 profile 入表」。D:/fw135/boot.img（6.6.89-android15-8-g082e5a98dac1）
         // 是本地真实固件镜像，由 BatchProfileGenTest 静态反解出来（无 .BTF 依赖、call site 由 bl 算出）。
         Profile(
             name = "fw135 6.6.89-android15-8 / 固件 boot.img",

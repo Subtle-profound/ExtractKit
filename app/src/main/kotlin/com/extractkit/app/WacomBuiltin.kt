@@ -45,7 +45,6 @@ internal object WacomBuiltin {
             3188,
             "d0630ed052c4b3de7888e39b190848678007b4d5c71f719a248cccaae091b8f0",
         ),
-        // 9.505 (m17476 "适配所有链路"): 6.6.118 g0908354dac1b-ab16143355-4k — 用户提供的
         // boot (5).img（100,663,296 B，sha256 37484274…cbf1c47e，kernel 段与 boot (3).img 逐字节相同）。
         // 结构偏移取同支 6.6.118 模板并用本镜像 BTF 复核（cred 0xB8 / task_struct 0x12C0 /
         // k_itimer 0x108 / selinux_state 0x80），符号取 refdata/kallsyms_6.6.118-0908354dac1b.txt，
@@ -57,10 +56,8 @@ internal object WacomBuiltin {
             3285,
             "6ca54cd0dbabcfd8e5a0b2e48ba80ed11cd563ae102bb5cf8e1a9497cbfdc19f",
         ),
-        // 9.513（m18997）: AAK-AN00_11.0.0.125_6.6.139_boot.img（100,663,296 B，v4 头，raw arm64 Image，
         // kernel 段 sha256 3f2de73fb1269464…）。结构偏移用镜像自带 .BTF 逐项复核（cred 184 / sk_buff 240 /
         // uhid_device 9264 / input_dev 1632，与 6.6.118 一致），8 个 sym_* 全部取自该镜像 kallsyms。
-        // 9.515（m19455 复核）: cred_site_low21 原是字符串 "244348"，引擎按数字读会拿不到；
         // 改成 int 后文件 3190 → 3187 B，sha 随之变，故此处同步。
         Entry(
             "6.6.139-android15-8-g160d27909d27-abogki586174352-4k",
@@ -68,14 +65,12 @@ internal object WacomBuiltin {
             3187,
             "db88ee6606eeb1ca5274212a2d94ebae9d5be2452eeb7890f6068215a5caf589",
         ),
-        // 9.522（m20377）：boot_a_20261128_203158.img（100,663,296 B，raw arm64 Image，6.6.30-g1717db422626-abogki388572729-4k）。
         Entry(
             "6.6.30-android15-8-g1717db422626-abogki388572729-4k",
             DIR + "ek99491tracefs-6.6.30-android15-8-g1717db422626-abogki388572729-4k.json",
             3187,
             "48b9eb1ff2b34928909f6cfb66bf3640c5e20d85553870571ad1d9e7de3f3fad",
         ),
-        // 9.514（m19178）: boot (6).img 6.1.128-android14-11-gdb3dc12cc397（100,663,296 B，v4 头，
         // kernel_size 39,885,312，raw arm64 Image）。结构偏移沿用 6.1.128-g52c 模板并用本镜像 .BTF 复核
         // （cred 176：uid 4/euid 0x14/fsuid 0x1c/caps 0x38；sk_buff 248：head 0xd8/data 0xe0/users 0xec；
         // uhid_device 9264：waitq.self 0x1178 / worker 0x2400），8 个 sym_* 全部取自该镜像 kallsyms。
@@ -142,7 +137,6 @@ internal object WacomBuiltin {
             3152,
             "72ce55a1f44502e530276fa8221b0e8fafe864d8bc3217d0612c1d5ac2dfda75",
         ),
-        // 9.523（m20582）：boot荣耀gt 112sp3.img 的 6.1.157-g08de1e2b38ba（sha256 76afb729…、
         // kernel 段 39,578,112 B）。BTF 137,342 类型、kallsyms 106,789 符号，全部离线解出；
         // cred_site_low21=1,007,940（prepare_creds+0x1c 处 bl 的返址低 21 位）。
         Entry(
@@ -151,14 +145,12 @@ internal object WacomBuiltin {
             3153,
             "de2a6598169566d785b05951d9e26d2b0602a55db23722d3c13952b646bcc8d5",
         ),
-        // 9.587: boot_v970887.img 的 g17aaa32c57d4；wacom 105 键 profile 由同支 g08de 模板离线生成。
         Entry(
             "6.1.157-android14-11-g17aaa32c57d4",
             DIR + "6.1.157-android14-11-g17aaa32c57d4.json",
             3152,
             "3b3b314f27cbc603b3c42b7adabe62b226502624b74d5bfb3e19bcc42338e5d1",
         ),
-        // 9.525（m20926）：用户给的 stock_boot_b.img 的 6.1.157-android14-11-g2646292297b1
         // （100,663,296 B，v4 头 header_size 1584，kernel 段 39,574,016 B sha256 84de5b000c4e…，
         // raw arm64 Image）。BTF 可用、kallsyms 106,609 条、base 0xffffffc008000000，58 个值离线
         // 解出、WacomCalib.validate 干净；结构偏移与同支 6.1 模板（cred 176 / sk_buff 248 /
@@ -169,7 +161,6 @@ internal object WacomBuiltin {
             3152,
             "ed7e31df2ddb66704dc813fdd07f953dd0325f4f060d00e2f65330ec1e23c8ff",
         ),
-        // 9.527（m21649）：boot_a (1).img 的 6.1.157-android14-11-gaaa383620ebf（100,663,296 B，
         // v4 头 header_size 1584，kernel 段 39,578,112 B sha256 fd37e9004575…，raw arm64 Image，
         // 就是 KLDA 日志里那颗 CGN-W00）。BTF 137,359 类型、kallsyms 103,490 条、base
         // 0xffffffc008000000；结构偏移全部沿用同支 6.1 模板并用本镜像 .BTF 逐项复核
@@ -183,7 +174,6 @@ internal object WacomBuiltin {
             3152,
             "fc1e1cce98f490e1429447745876dca01c7e72165d3c35a611d0e9009c03dc71",
         ),
-        // 9.530（m23444）：boot (7).img 的 6.1.157-android14-11-g3306a328b7be（100,663,296 B，v4 头，
         // kernel 段 39,578,112 B sha256 d5c608710272fc75…）。BTF 137,342 类型、kallsyms 106,790 条、
         // base 0xffffffc008000000；58 个键由 WacomCalib.build 从本镜像 BTF/kallsyms 直接推出
         // （problems=0，仅 input_handle.events 缺失沿用模板值），cred 0xb0（uid 4/fsuid 0x1c/caps 0x38）
@@ -194,7 +184,6 @@ internal object WacomBuiltin {
             3153,
             "05c377d0e34f1d4edf4ff350eb898ce1fb93d2c0630083c729ae265e9b80a70e",
         ),
-        // 9.534（m25143）：boot (8).img 的 6.1.157-android14-11-maybe-dirty（67,108,864 B，v4 头，
         // kernel 段 35,854,848 B sha256 84bacb4f45fd9711…）。banner 无 build token，release 全串匹配。
         // 7 个 sym_* 取自该镜像自解 kallsyms（103,136 条 / base 0xffffffc008000000），
         // cred_site_low21 = (prepare_creds+0x20) & 0x1FFFFF = 937764；BTF 复核 cred 0xb0 / sk_buff 0xf8 /

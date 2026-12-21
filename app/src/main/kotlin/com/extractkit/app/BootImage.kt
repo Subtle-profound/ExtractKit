@@ -84,7 +84,6 @@ object BootImage {
 
         val kernelSize = buf.getInt(8)
         if (kernelSize <= 0) {
-            // 9.496: init_boot.img 同样是 "ANDROID!" 头（v4），但 kernel_size 是 0 —— 里面只有
             // generic ramdisk，真正的内核在 boot.img 里。以前这里直接 return null，用户只看到
             // 「magic 对不上 v0~v4」，怎么换文件都不行。
             if (head.startsWith(MAGIC)) {
@@ -146,7 +145,6 @@ object BootImage {
             if (out != null && out.isNotEmpty()) return out to "gzip"
         }
         if (b(0) == 0x28 && b(1) == 0xB5 && b(2) == 0x2F && b(3) == 0xFD) {
-            // 9.496: kernel 段本身被 zstd 压过的内核（vivo 6.12 / 部分 OEM）以前只报 unsupported，
             // 用户得自己去电脑上解一层再导回来。这里就地用 airlift 的 ZstdInputStream 解。
             val out = runCatching {
                 io.airlift.compress.zstd.ZstdInputStream(
@@ -162,7 +160,6 @@ object BootImage {
     /** Image 里的内核版本串，找不到就返回 null。 */
     fun kernelRelease(image: ByteArray): String? {
         val needle = "Linux version ".toByteArray(Charsets.US_ASCII)
-        // 9.405: the plain string "Linux version %s" also lives in the image (a printf
         // format in the decompressor), so only accept a hit whose next byte is a digit.
         var from = 0
         while (true) {

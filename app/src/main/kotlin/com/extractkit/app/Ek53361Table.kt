@@ -134,37 +134,30 @@ internal object Ek53361Table {
         Entry("gdf8d34cadbf7", "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k", "ek53361-gdf8d34cadbf7.profile", tested = false, bindMiss = 0),
         Entry("g12ec16899c1d", "6.1.157-android14-11-g12ec16899c1d", "ek53361-g12ec16899c1d.profile", tested = false, bindMiss = 0),
         Entry("gaaa383620ebf", "6.1.157-android14-11-gaaa383620ebf", "ek53361-gaaa383620ebf.profile", tested = false, bindMiss = 0),
-        // 9.513（用户 m18997）：AAK-AN00_11.0.0.125_6.6.139_boot.img（v4 头，kernel 段 37,263,872 B
         // sha256 3f2de73fb1269464…，raw arm64 Image，uname 6.6.139-android15-8-g160d27909d27-abogki586174352-4k）。
         // kallsyms 111,618 符号 / base 0xffffffc080000000；五条链接按公式取得；管理器 ko 的 259 个导入名
         // 全部命中（miss=0）；结构偏移用镜像自带 .BTF 复核，与 6.6.118 逐项一致。
         Entry("g160d27909d27", "6.6.139-android15-8-g160d27909d27-abogki586174352-4k", "ek53361-g160d27909d27.profile", tested = false, bindMiss = 0),
-        // 9.514（用户 m19178）：boot (6).img（100,663,296 B，sha256 fa9bd27a497c9e6a…，v4 头，
         // kernel_size 39,885,312，raw arm64 Image，uname 6.1.128-android14-11-gdb3dc12cc397）。
         // 该镜像的 kallsyms 是第三种布局：offsets/relative_base/num_syms 在 names 之前（0x132e690），
         // markers 之后紧跟 seqs_of_names，且 token_table[0] 是空串。112,863 条解出后地址单调，
         // 落点 byte 全为 paciasp。管理器 6.1.166 ko 的 261 个导入名全部命中（miss=0）；
         // 结构偏移用镜像自带 .BTF 复核（cred 176 / sk_buff 248 / uhid_device 9264）。
         Entry("gdb3dc12cc397", "6.1.128-android14-11-gdb3dc12cc397", "ek53361-gdb3dc12cc397.profile", tested = false, bindMiss = 0),
-        // 9.522（用户 m20377）：boot_a_20261128_203158.img（100,663,296 B，v4 头 header_size 1584，
         // kernel 段 36,559,360 B sha256 4bac33ecab6b52cd…，raw arm64 Image，release
         // 6.6.30-android15-8-g1717db422626-abogki388572729-4k，kallsyms 107,469 条，base 0xffffffc080000000）。
         Entry("g1717db422626", "6.6.30-android15-8-g1717db422626-abogki388572729-4k", "ek53361-g1717db422626.profile", tested = false, bindMiss = 0),
-    // 9.523（用户 m20582）：boot荣耀gt 112sp3.img（sha256 76afb729…，v4 头、kernel 段 39,578,112 B
     // sha256 c10ef0de…）。该镜像自带 106,789 个 kallsyms 符号与 137,342 个 BTF 类型，四份资产全部
     // 离线解出：cred_alloc_link=prepare_creds+0x1c 处 bl 的返址即 +0x20、skbdata_link=sock_alloc_send_pskb+0x74 处 bl 返址即 +0x78
     // 处 bl 的返址、worker=uhid_device_add_worker 入口、target=core_pattern+0xf4。9.509 曾因「无符号表」
     // 未收这个 build，现在收下；仍无真机，tested=false。
     Entry("g08de1e2b38ba", "6.1.157-android14-11-g08de1e2b38ba", "ek53361-g08de1e2b38ba.profile", tested = false, bindMiss = 0),
-    // 9.587: boot_v970887.img 的 g17aaa32c57d4；kallsyms 261/261、结构与同支 6.1 模板同构，无真机 tested=false。
     Entry("g17aaa32c57d4", "6.1.157-android14-11-g17aaa32c57d4", "ek53361-g17aaa32c57d4.profile", tested = false, bindMiss = 0),
-    // 9.525（用户 m20926 给的 stock_boot_b.img）：6.1.157-android14-11-g2646292297b1（v4 头，
     // kernel 段 39,574,016 B sha256 84de5b000c4e…，raw arm64 Image）。kallsyms 106,609 条、base
     // 0xffffffc008000000，BTF cred 176（uid 4/fsuid 0x1c/caps 0x38）/ sk_buff 248 / uhid_device 9264，
     // 与表内 6.1 模板同构；五处链接按公式取值（target 与 g19a495a97bff 同为 core_pattern+0xf4）。
     // 管理器 6.1.166 ko 的 261 个导入名在该镜像 kallsyms 全命中（miss=0）；无真机，tested=false。
     Entry("g2646292297b1", "6.1.157-android14-11-g2646292297b1", "ek53361-g2646292297b1.profile", tested = false, bindMiss = 0),
-    // 9.530（用户 m23444）：C:\Users\Admin\Downloads\boot (7).img（100,663,296 B，v4 头 header_size 1584，
     // kernel 段 39,578,112 B sha256 d5c608710272fc75…，raw arm64 Image，release 6.1.157-android14-11-g3306a328b7be）。
     // kallsyms 106,790 条 / base 0xffffffc008000000，BTF 137,342 类型。五条链接先用 boot (4).img 反证公式
     // 全对，再按公式取值：worker=uhid_device_add_worker+0（0xffffffc008e9d314）、selinux=selinux_state、
@@ -173,7 +166,6 @@ internal object Ek53361Table {
     // BTF cred 0xb0（uid 4/fsuid 0x1c/caps 0x38）与 g8ad5 同族，故模板取 g8ad5 而非 g19a（0x24 族）。
     // 管理器 6.1.166 ko 的 261 个导入名全命中（miss=0）；无真机，tested=false。
     Entry("g3306a328b7be", "6.1.157-android14-11-g3306a328b7be", "ek53361-g3306a328b7be.profile", tested = false, bindMiss = 0),
-    // 9.534（用户 m25143 给的 boot (8).img）：67,108,864 B sha256 97e1c1ce2eebf89d…，v4 头 header_size 1584，
     // kernel 段 35,854,848 B sha256 84bacb4f45fd9711…，raw arm64 Image。release 是
     // 6.1.157-android14-11-maybe-dirty —— **banner 里没有 g<12hex> build token**（cp@ubuntu165 自编），
     // 所以 token 是自拟的 sha256(release)[:12] = g3cb4124251e1，forKernel 走「无 token 时按 release 全串回落」。
@@ -184,18 +176,15 @@ internal object Ek53361Table {
     // 与 g8ad5 同族，模板取 g8ad5。本镜像无 sig_enforce 符号 ⇒ profile 不写 sig_enforce_link。
     // 管理器 6.1.166 ko 的 261 个导入名全命中（miss=0）；无真机，tested=false。
     Entry("g3cb4124251e1", "6.1.157-android14-11-maybe-dirty", "ek53361-g3cb4124251e1.profile", tested = false, bindMiss = 0),
-    // 9.571（用户 m02322）：g893e848657cc（6.6.118-android15-8-g893e848657cc-4k）。
     // 为 99235 链的 kaslrleak 提供 worker_cfi_link；五链接按公式从 boot.img kallsyms 取值，
     // worker=uhid_device_add_worker 落点字节 d503233f(paciasp)+a9be7bfd(stp) 已核实 w=0/alt=0。
     // 结构偏移继承同 KMI 同小版本的 g554929766a0d；本条仅服务 99235 的 kaslrleak，
     // 未做 ko bindko 真机验证，故 bindMiss=null。
     Entry("g893e848657cc", "6.6.118-android15-8-g893e848657cc-4k", "ek53361-g893e848657cc.profile", tested = false),
-        // 9.651：5.15.194 / 5.15.197 独立 BTF + kallsyms；uid/fsuid/caps=4/0x1c/0x38，sk_buff 随版本不同。
         // prepare_creds+0x20 为 CFI 存根内 bl 的返址契约，credSiteLow21=0 表示载荷须走结构布局降级。
         // 管理器 5.15 模块的导入/dot 重定位未在本轮实测，bindMiss=null，tested 保持 false。
         Entry("gd1cdcc28f0f7", "5.15.194-android13-8-gd1cdcc28f0f7", "ek53361-gd1cdcc28f0f7.profile", tested = false),
         Entry("g6cd3806ca286", "5.15.197-g6cd3806ca286-dirty", "ek53361-g6cd3806ca286.profile", tested = false),
-        // 9.652：g142ddad31e60（6.12.58-android16-6-abogki576095858-4k）。五条链接按本镜像反汇编取值：
         // worker 入口 paciasp+stp；cred_alloc 是 prepare_creds+0x28 处 BL 的返址 +0x2c；
         // skbdata 是 sock_alloc_send_pskb+0x68 处 BL 的返址 +0x6c；target=core_pattern+0xf4。
         // 结构与引擎写目标采用上游 g142 默认值；未绑 6.12 管理器 ko、未真机，tested=false，bindMiss 保持 null。
@@ -215,11 +204,9 @@ internal object Ek53361Table {
 
     fun forKernel(kernel: String?): Entry? {
         if (kernel.isNullOrEmpty()) return null
-        // 9.534：有 build token 时按 token 精确匹配（老口径不变）。
         tokenOf(kernel)?.let { t ->
             return ENTRIES.firstOrNull { it.token == t }
         }
-        // 9.534：自编内核的 banner 里可能根本没有 g<12hex>（例如 6.1.157-android14-11-maybe-dirty），
         // 这时 token 是自拟的，只能按 release 全串回落 —— 不猜、不按 KMI 放宽，否则偏移会错。
         return ENTRIES.firstOrNull { RelMatch.same(it.release, kernel) }
     }

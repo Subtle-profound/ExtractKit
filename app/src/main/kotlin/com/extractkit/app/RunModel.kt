@@ -306,7 +306,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         verdictSeq++
         settledThisRun = true
         val loaded = ksudModuleIsSuccess(state)
-        // 9.693（用户 m13945）：链自己已经打回 ksu ready（99235/53361/143204 的脚本、99491 的载荷都打
         // 同一串标记），而 /proc/modules 这一次读不到（Shizuku 中途掉线最常见：binder went down →
         // 后续每条 exec 都 rc=-1）—— 这是「缺证据」不是「没注册」。以前一律落到 moduleUnknownText()
         // 判失败，真机上 99491 明明 late_load=true 却显示「无法读取 /proc/modules」。
@@ -329,15 +328,12 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         lastFail = fail?.first
         if (success) {
             cleanupTmpAfterRoot()
-            // 9.673（用户第 5 条）：不再自动拉起管理器 —— 管理器自己会弹，或用户点状态栏进。
-            // 9.693b（用户 m13906「增加个成功判定 ksu ready」）：成功判定统一成这一行 ——
             //   99235 / 53361 / 143204 的脚本和 99491 载荷在模块就绪时都打同一串 "[+] ksu ready"，
             //   这里的裁决行也用同一串，日志里 grep 这一个词就能确认四条链的最后一步。
             log(
                 if (loaded) "[+] ksu ready · /proc/modules 里有 ksud（本次提权成功）"
                 else "[+] ksu ready · 链已确认（模块这次读不到，Shizuku 掉线；不等于没注册）",
             )
-            // 9.668: 所有链路共用同一成功判据，也在同一处落盘 boot 级成功记录；
             // 之前只有通用链写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
             val app = getApplication<Application>()
             val bootId = ExtractEngine.localBootId()
@@ -383,7 +379,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             ) {
                 notice = null
             }
-            // 9.338: 授权成功后清掉授权类失败，横幅才会自己转绿；链路失败保留当证据
             if (state == ShellState.CONNECTED && !busy && runSeq == gen) {
                 val stale = lastFail
                 if (stale != null && isAuthFail(stale)) lastFail = null
@@ -393,7 +388,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { runCatching { Shell.connect(getApplication()) } }
                 if (Shell.connected()) shellState = ShellState.CONNECTED
             }
-            // 9.668: 链路运行期间 refresh() 可能与 start() 并发，不能用一次 su 探测覆盖
             // 本轮刚得出的 rooted 判定（成功后 Shell 断开时会把已提权翻回未就绪）。
             if (!busy) {
                 val probed = if (shellState == ShellState.CONNECTED) {
@@ -406,7 +400,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 // 若期间 settleOnModule 已给出本轮裁决（verdictSeq 变化），不得用探测值覆盖。
                 if (!busy && runSeq == gen && verdictSeq == vgen) rooted = probed
             }
-            // 9.384：boot 级成功记录。直接读 /proc（不经 Shizuku），这样 Shizuku
             // 没启动/没授权时首页也不再喊「环境受限」，而是显示这次开机已经提权。
             val prefs = getApplication<Application>()
                 .getSharedPreferences("run", android.content.Context.MODE_PRIVATE)
@@ -517,7 +510,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      * 用 su 执行（此刻已拿到 root），保留目录本身及其 1777 权限。
      */
     private suspend fun cleanupTmpAfterRoot() {
-        // 9.557：只有开启「安全模式」才清理；关着就什么都不动。
         val enabled = runCatching {
             getApplication<Application>()
                 .getSharedPreferences("run", android.content.Context.MODE_PRIVATE)
@@ -527,7 +519,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             // safe mode off is the default; do not spam the per-run log
             return
         }
-        // 9.562 (m53171)：裸 su -c 走 UserService 的 PATH，KSU 的 su 不在其中 => rm 没跑；
         // 末尾 echo CLEANUP_DONE 让返回码恒为 0，日志一直假成功。改用 execRoot。
         withContext(Dispatchers.IO) {
             runCatching {
@@ -535,7 +526,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                     log("! 安全模式：没有 root 通道，/data/local/tmp 未清理")
                     return@runCatching
                 }
-                // 9.674（m07429 用户口径）：清空整个 /data/local/tmp，不管是不是本软件写的。
                 // 原先只删自己那 11 个名字，别人的 credchild / slide / 半截输出都留在地上，
                 // 而「提权痕迹」的主体恰恰是这些。三个 glob 分别覆盖普通文件、点文件 (.foo)
                 // 与 ..foo；目录连内容一起删，目录本身（1777）保留。
@@ -574,7 +564,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     fun start(managerPkg: String?) {
         if (busy || gating) return
         gating = true
-        // 9.644: LAZY 保证 runJob 先赋值再启动协程体，cancelCurrentRun/onCleared 不会漏掉它。
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val app = getApplication<Application>()
             val plan = try {
@@ -612,7 +601,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         }
         shellState = state
         log("· Shizuku " + state.name)
-        // 9.673（用户第 1 条）：Shizuku 授权不再当起跑门。没授权也照样往下推，
         // 推不上去时那条链会报出自己的失败原因，比门口一句「未授权」更好诊断。
         // 已授权而服务还没连上时顺手连一次；连不上也不拦。
         if (state == ShellState.GRANTED) {
@@ -623,7 +611,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
         }
         if (kernel.isBlank()) {
-            // 9.673：读不到内核版本也不拦（用户要求点了就推）。链里用空串会自己报错。
             log("· 读不到内核版本（uname -r 无输出）；不拦，继续")
         }
         val kind = selectedChain(app)
@@ -665,7 +652,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             b.getBoolean("useEk143204", false) -> ChainKind.EK143204
             b.getBoolean("useEk53361", false) -> ChainKind.EK53361
             b.getBoolean("useEk99235", false) -> ChainKind.EK99235
-            // 9.688：98260（UID0）下架后，99491 就是默认链 —— prefs 里的
             // useEk99491tracefs 只在「显式选过它」时为真，未选过也落到这里。
             else -> ChainKind.EK99491
         }
@@ -707,7 +693,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 ChainKind.EK99491 -> runUid0(managerPkg, plan.kernel)
             }
         } catch (ce: CancellationException) {
-            // 9.644: 取消不是失败，必须原样重抛给协程框架；状态记清楚，busy 由 finally 复位。
             lastFail = "已取消"
             log("! run#" + rid + " cancelled")
             throw ce
@@ -734,16 +719,17 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val safeMode = app.getSharedPreferences("run", Context.MODE_PRIVATE)
             .getBoolean("safe_mode", false)
-        // 9.674（m07384）：三行合一 —— 中点行在 ① 被过滤，成功链的日志只剩链头那一行。
         log("==== start: EK-99491（tracefs → uid0 → ksu）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
         if (safeMode) log("· safe mode: on")
-        // 9.445: one tap = one run.
         // The automatic retry never bought anything: exp.bootid is written before
         // arming, so fire_guard() refuses the second round on the same boot
         // ("boot ... already ran a fire run") and the App mapped that to PARKED -
         // a misleading log that looked like an anchor was parked.
         val outcome = withContext(Dispatchers.IO) {
-            engine.run(Modes.byId("chain_99491"), false, ::log, managerPkg, safeMode, onPhase = ::markPhase)
+            engine.run(Modes.byId("chain_99491"), false, ::log, managerPkg, safeMode, onPhase = ::markPhase,
+                loaderMode = app.getSharedPreferences("backend", android.content.Context.MODE_PRIVATE).getString("loaderMode", "kopatch") ?: "kopatch",)
+            // 装载器选择对 99491 同样生效：kopatch 走 ek-loader patch+finit，lateload 走 ksud。
+            
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         if (outcome.stage.endsWith(":PARKED")) {
@@ -755,9 +741,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun runEk99235(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
-        // 9.674（m07384）：三行合一，理由同 runUid0。
         log("==== start: EK-99235（tracefs trace UAF）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
-        // 9.540: 开箱即用 —— 99235 直接走 53361 引擎 kaslrleak 运行时算 slide，
         // 不依赖 device.cfg 预标定（未标定的内核那条路会白跑一趟）。
         val outcome = withContext(Dispatchers.IO) {
             Ek99235.run(
@@ -772,9 +756,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun runEk53361(managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
-        // 9.674（m07384）：三行合一，理由同 runUid0。
         log("==== start: EK-53361（manager so → extractko → loadko）· kernel=" + kernel + " · mgr=" + managerPkg + " ====")
-        // 9.477: run() 内部是阻塞式（push 资产 + 死等 shell 输出，最长 30 分钟）。
         // 之前直接跑在 viewModelScope(Main) 上 ⇒ 整条链期间主线程被占死 = ANR「app 未响应」。
         val outcome = withContext(Dispatchers.IO) {
             Ek53361.run(

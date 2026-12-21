@@ -146,7 +146,6 @@ class ExtractUserService(@Suppress("UNUSED_PARAMETER") context: Context) : IExtr
             runCatching { out.fd.sync() }
         }
         if (mode >= 0) runCatching { Os.chmod(path, mode) }
-        // 9.295：把设备上真实的字节数回给客户端。9.294 只信 binder 不抛异常就当好，
         // 结果 9.294 真机出现「pushFile 返回 0 但 .new 文件不存在」（deploy 的 mv 报
         // No such file or directory）。写得成没写成，只有服务端自己 stat 才算数。
         return runCatching { File(path).length() }.getOrDefault(-1L)

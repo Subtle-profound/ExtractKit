@@ -84,7 +84,6 @@ internal object LogFmt {
         if (t.startsWith("> ")) return !t.contains(" rc=0")
         if (t.startsWith("| ")) return t.contains("[")
         if (t.startsWith("·")) {
-            // 9.674（m07384）：② 里放行引擎自己报的选型与诊断进度（payload、族、管理器、
             // ksud profile、tracefs 可写性）—— 那是「这条链凭什么这么跑」的唯一线索，
             // 一条成功的链没这几行时整段只剩 4 行。①③ 里仍是逐步骤噪声，丢掉。
             return phase == RunPhase.EXEC

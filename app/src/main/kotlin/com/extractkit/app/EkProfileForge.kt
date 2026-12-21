@@ -108,7 +108,6 @@ internal object EkProfileForge {
 
     private fun put(m: MutableMap<String, Long>, name: String, hexAddr: String) {
         if (m.containsKey(name)) return
-        // 9.538: 内核地址 fffffffc... 超过 Long.MAX_VALUE，toLongOrNull(16) 会溢出返回 null；
         // 用 BigInteger.longValue() 取低 64 位补码，Long.toHexString() 能原样还原。
         val h = hexAddr.removePrefix("0x").removePrefix("0X")
         val v: Long = try {

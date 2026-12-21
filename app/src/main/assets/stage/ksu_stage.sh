@@ -19,7 +19,6 @@ echo "[ksu] start uid=$(id -u) selinux=$(getenforce)"
 grep -E '^(Cap|Seccomp|Uid|Gid)' /proc/self/status
 echo "[diag] attr=$(cat /proc/self/attr/current)"
 
-# 9.317：本脚本运行在「payload 已经把 selinux 弄成 Permissive」的窗口里，所有
 # 提前失败的分支都必须先把自己造成的全局状态还原，再退出——否则一次失败就把
 # 手机留在 Permissive，用户看到的是「装完什么都不对，只能重启」。
 leave() {
@@ -32,7 +31,6 @@ leave() {
 }
 
 
-# 9.209 取证：上次内核 panic 的正文（console-ramoops）只有 root 读得到，
 # 而本脚本正是以 uid=0 + kernel 域被 exec 的，顺手把它捞到宿主机能拉的地方。
 # uid!=0（shell 自检）时整段跳过，不做任何事。
 if [ "$(id -u)" = "0" ]; then
@@ -52,13 +50,10 @@ fi
 MGR=${EXTRACTKIT_MGR:-com.sukisu.ultra}
 APP_ROOT=${EXTRACTKIT_APP_ROOT:-/data/app}
 DRYRUN=${EXTRACTKIT_DRYRUN:-0}
-# 9.289：payload 已经把 kernelsu.ko 装进内核，但管理器 appid 用的是它自己认的包名，
 # 所以 MapleSu/XEC 显示未安装。REGISTER_ONLY=1 表示"不要再 insmod，只把 appid 改成本管理器"。
 REGISTER_ONLY=${EXTRACTKIT_REGISTER_ONLY:-0}
 MGR_UID_ENV=${EXTRACTKIT_MGR_UID:-}
-# 9.291：只做发现 + CLI 自检（不打模块、不注册），给 App 一个"这台机器上这个管理器到底行不行"的探针
 PROBE_ONLY=${EXTRACTKIT_PROBE_ONLY:-0}
-# 9.529：模块名由 profile 的 ksu_module_name 决定（App 侧剥掉 .ko 后传进来）。
 # 以前这里 14 处写死了模块名，别家构建把模块叫 ksu / kernelsu_lkm 时
 # 卸载、判活、阶梯成功判定全部失灵，看起来像"装不上"。
 KON=${EXTRACTKIT_KO_NAME:-kernelsu}
@@ -76,7 +71,6 @@ echo "[resolve] app_root=$APP_ROOT readable=$ROOT_OK"
 
 PROBE_DIR=/data/local/tmp/extract-kit
 
-# 9.292：谁在跑这个脚本。payload 的 root 子进程（PPG_ROOT_CMD 执行口）是 uid=0，
 # 从 UserService 直接拉起来是 uid=2000 —— 日志里必须一眼看出来。
 PPG_STATE=""
 [ -n "${PPG_ROOT_CMD:-}" ] && PPG_STATE="set"
@@ -106,15 +100,11 @@ is_bin() {
 TO=""
 command -v timeout >/dev/null 2>&1 && TO=timeout
 run_to() { if [ -n "$TO" ]; then timeout 5 "$@"; else "$@"; fi; }
-# 9.292：late-load 本身可能阻塞（等 init/等模块），给个上限，别让整条收尾挂死
-# 9.306：单个 late-load 在真机上通常 1-2 s 就返回，30 s 只是把「挂死」拖长成
 #       半分钟；用户要求整条收尾 10 s 内可见结果，这里按 4 s 截断。
 RUNTO=""
 command -v timeout >/dev/null 2>&1 && RUNTO="timeout 4"
 
-# 9.193：MapleSU 的 ksud（Rust 版）--version 首行是「KernelSU version: x」
 # 里没有 ksud 这个词，只认 ksud 会把唯一候选拒掉（用户 m09750 的无效就是这里）。
-# 9.194：XecPro 的 ksud（libxeccli.so）--version 打自家品牌「xudc 31431-… (uapi: 6)」，
 # ksud/kernelsu 两个字都不出现（用户 m14641「latest late load 没效果」就是这里：
 # 候选被 ksud_like 拒掉 → 跨包借了 Sukisu 的 ksud 去给 com.xecpro.kernel 注册）。
 # 所以品牌词之外再认「(uapi: N)」，并且必须用 late-load --help 确认真是 ksud 构建，
@@ -123,7 +113,6 @@ ksud_like() {
   _v=$(run_to "$1" --version 2>&1 | head -1)
   echo "$_v" | grep -qiE 'ksud|kernelsu' && return 0
   echo "$_v" | grep -qiE 'uapi:' || return 1
-  # 9.255：老构建的 help 里可能既没有 kernelsu.ko 也没有 package-name，只认得出
   # --kmi/--allow-shell/--package-name；这些同样证明它是 ksud 的 late-load 子命令。
   run_to "$1" late-load --help 2>&1 | grep -qiE 'kernelsu\.ko|package-name|package-uid|allow-shell|--kmi' || return 1
   return 0
@@ -152,7 +141,6 @@ probe_assets() {
     done
   done
   echo "---- probe: on-device leftovers ----"
-  # 9.319（用户指令）：/data/adb 不再是任何来源，连探测都不看。
   echo "[probe] pstore=$(ls /sys/fs/pstore 2>/dev/null | wc -l) kernelsu_in_proc_modules=$(grep -c "^$KON " /proc/modules 2>/dev/null)"
   echo "---- probe: cli help ----"
   if [ -n "$SRC" ]; then
@@ -169,7 +157,6 @@ SRC=""
 SRC_OWNER=""
 SRC_WHY=""
 
-# 9.201：探测一律在 /data/local/tmp/extract-kit 里做一份副本再 exec。
 # 真机上 late-load 是以 u:r:kernel:s0（root）跑的，直接 exec /data/app 里的私有 .so
 # 会被 SELinux 挡（或崩在更早的初始化），表现就是「自家 ksud 探测失败 → 跨包借别人的」。
 # probe_ok 通过时把副本留在 $PICK，调用方优先用它。
@@ -208,7 +195,6 @@ static_pick() {
   for _f in "$1"/*.so; do
     [ -f "$_f" ] || continue
     is_bin "$_f" || continue
-    # 9.255：只要求 late-load 这一个硬特征。老构建/别家构建可能根本没有
     # package-name 串（它们只认裸 late-load 或别家 flag），以前会因为
     # 这一条把唯一正确的自家 ksud 判掉，然后整条交接 FATAL。
     grep -qa 'late-load' "$_f" 2>/dev/null || continue
@@ -221,7 +207,6 @@ static_pick() {
     grep -qa -- '--allow-shell' "$_f" 2>/dev/null && _s=$((_s+1))
     _z=$(wc -c < "$_f" 2>/dev/null | tr -d ' ')
     [ -z "$_z" ] && _z=0
-    # 9.291：候选排名要能看见（stdout 被调用方捕获，所以走 stderr），
     # 并且落盘给注册阶段排序用：名字里没有 ksud 的 CLI（libxeccli.so）也能被选中。
     _cpn=0
     grep -qa -- '--package-name' "$_f" 2>/dev/null && _cpn=1
@@ -236,7 +221,6 @@ static_pick() {
   return 1
 }
 
-# 9.319（用户指令）：late load 只认所选管理器包，.ko 也要在包内按分数挑。
 # 打分：kernelsu 名 +5、ksu 名 +3、*.ko +3、体积大者优先同分。
 # 结果写进 KO_PICK / KO_SCORE，供 late-load 阶梯失败后的 insmod 兜底使用，
 # 不再去 /data/adb/ksu/lib 捡别家装的模块（那会把内核注册成别人的包名）。
@@ -270,7 +254,6 @@ scan_dir() {
   [ -n "$SRC" ] && return 0
   d=$1
   [ -d "$d" ] || return 0
-  # 9.201：自家目录先用静态特征定案（late-load + kernelsu 两串同时存在）。
   # 理由：真机上这一段是以 u:r:kernel:s0 跑的，同一个 .so 在这里 exec 会崩（SIGILL/segv），
   # 于是"自家没找到"→跨包借了别人的 ksud，管理器就永远注册成别家的包名。
   if [ "$3" = self ]; then
@@ -301,7 +284,6 @@ scan_dir() {
       return 0
     done
   done
-  # 9.201：exec 探测全失败时，自家目录再用同一套静态打分兜一层。
   # rs 版 ksud 在某些内核上 exec 会立刻崩（SIGILL/segv），可它就是唯一正确的来源。
   if [ "$3" = self ]; then
     if _p=$(static_pick "$d"); then
@@ -315,16 +297,13 @@ scan_dir() {
 }
 
 # 1) 先只在目标管理器自己的 lib 里找（这才是正确来源）
-# 9.311：candidates.all 是 static_pick 逐轮**追加**的，以前从不清空 —— 上一轮
 # （甚至上一个管理器包）的候选会留在里面，注册阶段按分数取前 6 就可能拿到
 # 别家的 CLI 去给自己注册。每轮扫描前必须清空，保证候选只来自本次扫描。
 rm -f "$PROBE_DIR/candidates.all" 2>/dev/null
 SCAN_N=0
-# 9.317：payload 的 uid=0 子进程（in-process 还带 CAP_DAC_*）已经把 /data/app
 # 扫过一遍，并把确切 CLI 路径写进 /data/local/tmp/ksu.cli。本机内核在 execve
 # 时把 ambient 集合清掉（9.316 真机：CapPrm/CapEff/CapAmb 全 0，只剩 CapInh），
 # 所以这个 shell 起来之后 ls /data/app 必然失败，再靠扫描就是死路。
-# 9.319（用户指令）：hint 里的路径只有落在所选管理器包内才认。
 # payload 是按分数排好序写的（app= / ko= / cli=），这里既取 CLI 也取 KO，
 # 任何指向 /data/adb 或别的包的行都被丢弃 —— late load 只可能来自这个包。
 CLI_HINT=""
@@ -387,10 +366,8 @@ if [ -z "$SRC" ]; then
     leave 3
   fi
   echo "[resolve] mgr=$MGR src= owner= cross=0 why=none"
-  # 9.290：XEC 系（com.xecpro.kernel）包内**根本没有** ksud，只有 ghostlock/xeccoresu
   # 这类库，它只读内核状态。这种管理器不可能靠“包内 ksud”被注册，必须说人话。
   echo "[ksu] MGR_NO_CLI: $MGR shipped no late-load-capable binary (scanned $SCAN_N dir(s) under $APP_ROOT/*/$MGR*/lib/arm64; cross=0; 9.204 policy: no cross-package borrow, no /data/adb)"
-  # 9.319（用户指令）：包内没有 CLI 就只用包内的 .ko（按分数挑出的 KO_PICK），
   # 不再回退到 /data/local/tmp/ksud —— 那不是这个包的二进制。
   if [ -n "$KO_PICK" ]; then
     echo "[ksu] package ships a module: ko=$KO_PICK score=$KO_SCORE (no CLI, insmod only)"
@@ -405,7 +382,6 @@ if [ -z "$SRC" ]; then
   fi
 fi
 
-# 9.319：包内只带 .ko、没有 CLI 时，直接 insmod 这个包内的模块（走 finit/insmod，
 # 不需要 exec 任何东西），不再拼 late-load 阶梯。
 if [ "${KO_ONLY:-0}" = 1 ]; then
   CROSS=0
@@ -461,7 +437,6 @@ else
   echo "$HELP" | grep -q -- '--kmi' && CAP_KMI=1
   echo "$HELP" | grep -q -- '--allow-shell' && CAP_AS=1
   echo "$HELP" | grep -q -- '--package-name' && CAP_PN=1
-  # 9.291：有些 CLI 的 --help 不列 late-load 的 flag（XEC 的 xudc 只打 Usage），
   # 直接到二进制里补判，避免把 package-name 丢掉导致注册阶梯退化。
   if [ "$CAP_PN" = 0 ] && grep -qa -- '--package-name' "$SRC" 2>/dev/null; then
     CAP_PN=1
@@ -516,7 +491,6 @@ case "$CLI_VER $CLI_HELP" in
 esac
 echo "[resolve] cli_ok=$CLI_OK"
 
-# 9.313：真正把「这家管理器的包里有什么」和「它的 CLI 认哪套参数」写进日志。
 # 只读探针，任何模式都跑，probe_only 也跑。
 probe_assets
 
@@ -542,7 +516,6 @@ if [ -n "${EXTRACTKIT_KMI:-}" ]; then
   KMI="$EXTRACTKIT_KMI"
 fi
 
-# 9.357：模块已被 payload 自己加载过时，「带 --package-name 的 late-load」不会再写 appid ——
 # ksud 只在 load_module 那一次把 appid 交给内核。上游（tiann/KernelSU userspace/ksud/src/unload.rs
 # 与 cli.rs 的 LateLoad）给的办法就是：先 unload，再让自家 ksud 以 --package-name 重新加载。
 # 另外 /data/adb/ksu 与 /data/adb/ksu/bin 必须是真目录（不是符号链接/普通文件）并且带
@@ -594,7 +567,6 @@ if [ "$REGISTER_ONLY" = "1" ]; then
   REG_HITS=0
   LAST_APPID=""
   UNVER=0
-  # 9.311：以前是「先 REG_N+1 再判 >=2」，于是全程只有**一次**真实尝试，
   # 第二次起直接报 budget 耗尽 —— 9.255/9.291 的多 flag 阶梯等于不存在，
   # 第一组 flag 不对就永远注册不上。现在预算覆盖一整条阶梯（默认 8 次），
   # 可用 EXTRACTKIT_REG_MAX 覆盖；耗尽后仍然硬停，避免无限重试。
@@ -626,7 +598,6 @@ if [ "$REGISTER_ONLY" = "1" ]; then
       REG_HITS=$((REG_HITS + 1))
       echo "[ksu] register try $REG_N appid: $_line"
       _tgt=$(printf '%s\n' "$_line" | sed 's/.*-> *//; s/ *$//')
-      # 9.311：只有 "set manager appid: X -> Y" 这种带箭头的行才能靠箭头取到 Y。
       # 有的构建只打 "set manager appid: <pkg>"（没有箭头），那时 _tgt 是整行，
       # 严格相等直接把它判成 rejected —— 于是明明注册成功却继续换 flag 重试。
       # 这里再取一次「最后一个字段」（按空格/冒号切），两种形态都能命中；
@@ -642,7 +613,6 @@ if [ "$REGISTER_ONLY" = "1" ]; then
       echo "[ksu] register try $REG_N rejected: appid=$_tgt is not $MGR"
       return 1
     fi
-    # 9.320: tiann upstream late-load prints no appid line at all -- the
     # manager is recognised by the kernel (throne_tracker + apk signature),
     # and late_load.rs only reports "kernelsu.ko loaded successfully!" or
     # "KernelSU already loaded, skip loading ko".  Accept those two strings
@@ -663,12 +633,10 @@ if [ "$REGISTER_ONLY" = "1" ]; then
     fi
     return 1
   }
-  # 9.291：每个候选按自己的 flag 能力重试。XEC 的 CLI 是 libxeccli.so，
   # MapleSu 的是 libksud_ksu.so，名字里都没有 ksud，能力面也不一样。
   try_register() {
     _b=$1
     [ "$REG_BUDGET" = 1 ] && { echo "[ksu] register: budget spent, $(basename "$_b") not tried"; return 1; }
-    # 9.320: the flag set is copied verbatim from tiann/KernelSU
     # userspace/ksud/src/cli.rs (LateLoad { magica, allow_shell, post_magica,
     # kmi, package_name }).  Two flags are deliberately never passed:
     #  - the uid selector: upstream has no such argument, clap answers
@@ -772,7 +740,6 @@ if grep -q "^$KON " /proc/modules; then
   echo "[ksu] kernelsu already running; $MGR becomes registered only after reboot"
   echo "[ksu] hint=reboot"
   echo "[ksu] exit=7 (module live but manager NOT re-registered)"
-  # 9.692（审计 L-18）: 这里原来 exit 0 —— 模块确实在 /proc/modules 里，但管理器包名还是
   # 加载那一刻的旧值，调用方（ek143204_post.sh / chain）只看退出码，就把「部分成功」记成
   # 「注册完成」。改成 7：模块仍然算活（/proc/modules 判据不变），但不再冒充注册成功。
   leave 7
@@ -799,7 +766,6 @@ fi
 # 一次尝试：参数里已经带好 flag；成功标准是 /proc/modules 里真的出现 kernelsu
 TRY_N=0
 LAST_RC=1
-# 9.311：整条阶梯必须自己有时间预算。payload 那边等 stage 的上限是 45 s，
 # 而这里每层最多 4 s（RUNTO）+ 0.9 s 轮询，8 层就能顶满；没有预算的话
 # 一个 hang 住的 ksud 会让 stage 永远不写 done，看起来像「内核不适配」。
 STAGE_T0=$(date +%s 2>/dev/null)
@@ -818,9 +784,7 @@ try_load() {
     return 1
   fi
   echo "[ksu] late-load try=$TRY_N flags=$* (t+$_el s)"
-  # 9.311：以前用 "$KSUD" late-load ... | tail 再读 PIPESTATUS —— ash/mksh 上
   # 没有 PIPESTATUS，LAST_RC 会退化成 tail 的 0（假成功）。改成先取输出再取 rc。
-  # 9.692（审计 L-14）：RUNTO 原先只用在 REGISTER_ONLY 分支，阶梯本体裸跑；
   # 注释说的「每层最多 4 s」其实没生效，一个卡住的 ksud 会把 30 s 预算烧完才走。
   if [ -n "$RUNTO" ]; then _out=$($RUNTO "$KSUD" late-load "$@" 2>&1); else _out=$("$KSUD" late-load "$@" 2>&1); fi
   LAST_RC=$?
@@ -872,7 +836,6 @@ MGR_UID=$(stat -c %u "/data/data/$MGR" 2>/dev/null)
 [ -n "$MGR_UID_ENV" ] && MGR_UID="$MGR_UID_ENV"
 PUID=${MGR_UID:-0}
 echo "[ksu] manager uid=$PUID (from /data/data/$MGR)"
-# 9.255 阶梯：每一层都只用 help/二进制里确认过的 flag，
 # 顺序从“最具体”（能把包名固定下来的）到“最保守”（裸 late-load）。
 # 成功后不再继续叠加，避免已经加载了还去重试报错。
 TRY_OK=0
@@ -888,7 +851,6 @@ if [ "$CAP_PN" = 1 ]; then
   [ "$TRY_OK" = 0 ] && [ "$CAP_KMI" = 1 ] && lvl --kmi "$KMI" --package-name "$MGR"
   [ "$TRY_OK" = 0 ] && lvl --package-name "$MGR"
 fi
-# 9.320: the uid-selector levels are gone.  tiann/KernelSU
 # userspace/ksud/src/cli.rs defines LateLoad with exactly {magica,
 # allow_shell, post_magica, kmi, package_name}; clap rejects everything else
 # with "unexpected argument", so those three levels could only ever produce a
@@ -908,7 +870,6 @@ if [ -n "$SIGV" ]; then
   echo "$SIGV" > "$SIGF" 2>/dev/null && echo "[ksu] sig_enforce restored=$SIGV"
 fi
 if [ "$RC" != 0 ]; then
-  # 9.319（用户指令）：兜底的 .ko 也只能来自所选管理器包（KO_PICK 由打分得出）。
   KO=$KO_PICK
   if [ -n "$KO" ]; then
     echo "[ksu] fallback=insmod $KO"
@@ -944,7 +905,6 @@ for _k in panic_on_oops panic_on_warn; do
     echo "[ksu] $_k=0 (already)"
     continue
   fi
-  # 9.693（审计 L-17）：su 是另一条 IPC（管理器 su 服务），没有上限时一次挂住就把整条
   # 收尾堵死在这里 —— 加 3 s 上限，超时就退回直接写（root 本来就写得动）。
   timeout 3 su -c "echo 0 > $_p" 2>/dev/null || echo 0 > "$_p" 2>/dev/null
   echo "[ksu] $_k=$(cat "$_p" 2>/dev/null) (was ${_v:-unreadable})"

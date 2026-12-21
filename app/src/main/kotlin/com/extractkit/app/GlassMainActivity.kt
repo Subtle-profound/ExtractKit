@@ -115,7 +115,6 @@ class GlassMainActivity : ComponentActivity() {
         model.refresh()
     }
 
-    // 9.338: Shizuku 启停（binder 上线/掉线）时自己刷新，不必等用户切回来
     private val binderUp = Shizuku.OnBinderReceivedListener {
         model.log("· Shizuku binder is up")
         model.refresh()
@@ -133,7 +132,6 @@ class GlassMainActivity : ComponentActivity() {
         val kernel = System.getProperty("os.version") ?: "?"
         val backendPrefs = getSharedPreferences("backend", Context.MODE_PRIVATE)
         val legalPrefs = getSharedPreferences(DISCLAIMER_PREFS, Context.MODE_PRIVATE)
-        // 9.583: pref 键 useWacom → useEk99491tracefs 一次性迁移（老用户升级后选择不丢）。
         if (backendPrefs.contains("useWacom") && !backendPrefs.contains("useEk99491tracefs")) {
             backendPrefs.edit()
                 .putBoolean("useEk99491tracefs", backendPrefs.getBoolean("useWacom", false))
@@ -145,7 +143,6 @@ class GlassMainActivity : ComponentActivity() {
         runCatching { Shizuku.addBinderDeadListener(binderDown) }
 
         setContent {
-            // 9.617: 以窗口物理像素相对参考视口统一缩放 dp/sp，覆盖主界面、弹层、toast 与首次启动门控。
             AdaptiveScreen {
             // 主题动画与状态栏反色都搬进 ThemeRuntime：根作用域不再读 EkTheme.dark，
             // 按下开关时就不用整屏重组一次（那一下正是"刚切换时卡一下"）。
@@ -159,7 +156,6 @@ class GlassMainActivity : ComponentActivity() {
                 }
             }
             ThemeRuntime(barTint)
-            // 9.645：进场统一为 220ms ease-out，最晚的底部按钮约 340ms 到位；
             // 420ms 后解冻背景/星空时间相位，避免背景逐帧漂移逼着玻璃重复采样模糊。
             var entered by remember { mutableStateOf(false) }
             var disclaimerAgreed by remember {
@@ -226,10 +222,8 @@ class GlassMainActivity : ComponentActivity() {
                 if (model.busy) UiStore.openSheet(UiSheet.LOG)
             }
 
-            // 9.673（用户第 5 条）：成功之后不再自动拉起管理器 —— 管理器自己会弹，
             // 或者用户点状态栏进去；App 只管把 ksud 装好并把结论写清楚。
 
-            // 9.338: 点「需要授权」时真的把 Shizuku 拉到前台（binder 没起来 / 弹窗没出来）
             LaunchedEffect(model.openApp) {
                 val pkg = model.consumeOpenApp() ?: return@LaunchedEffect
                 val intent = packageManager.getLaunchIntentForPackage(pkg)
@@ -252,14 +246,12 @@ class GlassMainActivity : ComponentActivity() {
             LaunchedEffect(Unit) { UiStore.setSafeMode(runPrefs.getBoolean("safe_mode", false)) }
             val pageBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
             val reducedMotion = rememberReducedMotion()
-            // 9.675（用户口径，回到 9.671 的形态）：每次进软件 / 从后台回来都重探一次 Shizuku（ON_RESUME + refresh），
             // 没授权时左边的「开始提权」缩成小闪电圆钮、右边的「日志」摊成图标加文字的长胶囊，两者来回互换；
             // 点那颗闪电圆钮会抖一下（表示此刻点不动），并顺手执行横幅那个动作（去装 / 去授权）。
             // 授权回来后圆钮自动变回「开始提权」，点下去不推文件不起链 —— 起跑本身仍由链的门口判据决定。
             val authAction = model.banner.action
             val needsAuth = authAction == BannerAction.REQUEST_PERM || authAction == BannerAction.INSTALL_SHIZUKU
             val authorized = !needsAuth
-            // 9.688（用户 m11905）：跳 Shizuku 必须「看得见」。装了就给它的前台入口，
             // 没装 / 包被隐藏就退到商店，再退到官网；每条分支都留一行日志，不再只有一句 not installed。
             val launchShizuku: () -> Unit = {
                 val i = packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)
@@ -288,7 +280,6 @@ class GlassMainActivity : ComponentActivity() {
                     BannerAction.INSTALL_SHIZUKU -> launchShizuku()
                     BannerAction.REQUEST_PERM -> model.requestPermission()
                     BannerAction.OPEN_MANAGER -> {
-                        // 9.384: after a successful boot with Shizuku gone, the selected
                         // manager is unknown; fall back to the one the run recorded.
                         val pkg = runChoice.pkg ?: model.okManagerPkg
                         val i = pkg?.let { packageManager.getLaunchIntentForPackage(it) }
@@ -327,7 +318,6 @@ class GlassMainActivity : ComponentActivity() {
                 },
                 onLog = openLog,
                 onBanner = { handleBanner(model.banner.action) },
-                // 9.688（用户 m11905）：环境受限时点「开始提权」不再静默什么都不做 ——
                 // 真跳 Shizuku（没装就跳商店），授权回来后按钮自动变回长形态再起跑。
                 // 授权正常时仍不看授权，起跑交给链自己的门口判据（9.673 用户第 1 条）。
                 onRun = {
@@ -501,7 +491,6 @@ class GlassMainActivity : ComponentActivity() {
             val toastPx = with(toastDensity) { 16.dp.toPx() }
             val toastShape = remember(toastPx) { RoundedRectShape(toastPx) }
             val toastOffset = with(toastDensity) { 18.dp.roundToPx() }
-            // 9.672：进场不淡入 —— 半透明玻璃在浅色页面上按 alpha 叠色，会先发白再变深；
             // 改成整层 alpha 恒为 1，只走缩放 + 上浮，颜色全程一致。退场仍淡出（走掉了就无所谓）。
             val toastEnter = if (reducedMotion) {
                 androidx.compose.animation.EnterTransition.None
@@ -522,7 +511,6 @@ class GlassMainActivity : ComponentActivity() {
                         animationSpec = tween<androidx.compose.ui.unit.IntOffset>(GlassMotion.TOAST_EXIT_MS, easing = GlassMotion.EASE_OUT),
                     )
             }
-            // 9.650 → 9.672：toast 去投影，只要和悬浮标签栏留 10dp 间隙，不再为投影预留透明留白。
             val toastBottomPad = tabBarBottomPadding() + TAB_BAR_HEIGHT_DP.dp
             Box(
                 Modifier.fillMaxSize().padding(bottom = toastBottomPad).clipToBounds(),
@@ -534,7 +522,6 @@ class GlassMainActivity : ComponentActivity() {
                     exit = toastExit,
                 ) {
                     val pal = paletteFor(EkTheme.mixCoarse)
-                    // 9.672：全程用实时采样（不再在「无玻璃 / 有玻璃」之间跳色），也不带投影。
                     Box(
                         Modifier.padding(bottom = 10.dp).glassSheet(
                             pageBackdrop, toastShape, EkTheme.dark, static = false,
@@ -612,10 +599,8 @@ class GlassMainActivity : ComponentActivity() {
                 else -> "需标定"
             }
         }
-        // 9.688：98260 下架后，143204 / 99235 / 53361 之外就只剩 99491 这一条链，
         // 所以这里不再看 prefs 里的 useEk99491tracefs，落到这里就是 99491。
         run {
-            // 9.409：与 ExtractEngine 的放行判据一一对应 —— 内置 profile（7 条，
             // RelMatch 认同一颗内核）、本机标定产物、旧的 WacomCalibrated 前缀名单。
             // 之前这里只看旧前缀名单（只有 6.6 那一条），6.12/6.1 明明内置了也显示
             // 「会拒跑」，是显示层的假警报。
@@ -884,7 +869,6 @@ private fun GlassHomeContent(
                 ClickRow("支持开发", "您的细微打赏 都是对开发者的支持", onSupport, divider = false)
             }
 
-            // 9.671 的互换形态（9.675 按用户口径恢复）：没授权 = 左圆（小闪电）+ 右长胶囊「日志」；
             // 授权后 = 左长胶囊「开始提权」+ 右圆。宽度由 animateDpAsState + GlassMotion.swap() 过渡，
             // 所以从后台授权回来时两颗钮是「换位」而不是突然换样。
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -896,7 +880,6 @@ private fun GlassHomeContent(
                 ) {
                     // 一左一右相向而来，碰一下再弹开：胶囊从左边、日志钮从右边
                     Box(Modifier.collideEnter(fromLeft = true, skip = entered)) {
-                        // 9.425：回到上游 —— armed 之后退出就是 panic 的来源，所以运行中不可停，只显示状态。
                         // 没授权时这颗是圆钮：onDenied 让它抖一下，并顺手把横幅那个动作做掉（去装 / 去授权）。
                         GlassMorphButton(
                             expanded = authorized,
@@ -1110,13 +1093,11 @@ private fun GlassRow(
                 )
                 Spacer(Modifier.width(8.dp))
             } else if (warn) {
-                // 9.688（用户 m11905）：环境受限（未装 / 未授权 Shizuku）时标题前挂一个警示动画。
                 // 动作照 DawnUI Essentials 的 Warning：三角形先晃，感叹号从上方落下并回弹，
                 // 三角形被压得一沉；2.8 s 一轮。减弱动态时只留静止三角形，不晃不落。
                 WarnGlyph(
                     tone = ink,
                     reducedMotion = reducedMotion,
-                    // 9.691（用户 m12980）：图标不许高过标题字。22.sp 汉字墨迹约 19–20 dp；三角从 0.13h 画到 0.88h、
                     // 描边 w*0.062 两侧各半 ⇒ 27×23 dp 盒子里连描边 ≈ 18.9 dp（0.75×23 + 1.7），稳稳压在字高之下。
                     modifier = Modifier.size(27.dp, 23.dp),
                 )
@@ -1189,7 +1170,6 @@ private fun WarnGlyph(tone: Color, reducedMotion: Boolean, modifier: Modifier = 
         val da = warnTrack(phase, 0f to 0f, 0.28f to 0f, 0.30f to 1f, 0.94f to 1f, 0.96f to 0f, 1f to 0f)
         val cx = w / 2f
         val cy = h * 0.63f
-        // 9.688 后续（用户 m12678）：原来底宽:高 ≈ 1.35 太扁，收成 ≈ 0.79 的瘦三角；
         // 笔画随之从 0.075w 降到 0.062w，否则窄三角里内腔会被描边吃掉。
         val stroke = w * 0.062f
         val tri = Path().apply {
