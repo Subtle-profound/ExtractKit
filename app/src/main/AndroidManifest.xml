@@ -25,6 +25,8 @@
         <package android:name="com.kaixin.ksu" />
     </queries>
 
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur, top.yukonga.miuix.kmp.material" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

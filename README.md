@@ -4,8 +4,8 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 
 | 项 | 值 |
 | --- | --- |
-| 当前版本 | 9.706 (versionCode 895) |
-| 交付 APK | `D:/deepseek work/ExtractKit-9.706.apk` |
+| 当前版本 | 9.712 (versionCode 901) |
+| 交付 APK | D:/deepseek work/ExtractKit-9.712.apk |
 | 源码 | `D:/deepseek work/extract-kit` |
 | 状态台账 | `D:/deepseek work/EXTRACTKIT-STATE.md` |
 | 维护手册 | `docs/ASSETS.md`（目录/命名/加内核流程/校验闸门） |

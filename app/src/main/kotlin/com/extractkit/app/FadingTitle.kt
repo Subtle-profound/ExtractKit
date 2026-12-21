@@ -1,59 +1,94 @@
 package com.extractkit.app
 
-import android.content.Context
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 
 /**
- * 需求1：页面标题随下滑「从标题下方截断 + 模糊」。
- *
- * 遮罩是一层盖在标题上的背景色渐变：顶端的遮蔽强度 = fade（随滚动 0→1），
- * 到底部标题截断处衰减到 fade * 0.2。按用户的定义，遮蔽强度 1 = 完全不可见、
- * 0 = 完全可见，所以顶部越滚越不可见、底部始终保留 20% 的余量，标题看上去
- * 渐渐沉入背景、同时下方内容从标题下沿被截断。
- *
- * @param scroll 该页外层 verticalScroll 的 ScrollState（必须是同一个实例）。
- * @param maskColor 遮盖色，取页面背景色（pal.card），白天隐入白、夜间隐入深色。
- * @param height 标题区高度，渐变覆盖的高度范围。
+ * KernelSU (tiann/KernelSU) 同源的渐进毛玻璃顶栏带：
+ * 由整页 backdrop 提供背景内容，ProgressiveBlur.Top 让模糊强度从顶部 1 连续衰减到底部 0，
+ * scrim 从 0.94 淡到透明，确保看不到后面滚动的字；带子从状态栏顶部开始，全宽无空隙。
+ * 标题自身在前景层绘制，永不模糊；滚动内容从顶栏下沿物理截断。
  */
+@Composable
+internal fun HeaderFrostBand(
+    backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    maskColor: Color,
+    height: Dp,
+    active: Boolean,
+    curve: Float = 0.6f,
+) {
+    if (!active) return
+    val density = LocalDensity.current
+    val scrim = Brush.verticalGradient(
+        0f to maskColor.copy(alpha = 1f),
+        0.25f to maskColor.copy(alpha = 1f),
+        0.5f to maskColor.copy(alpha = 0.98f),
+        0.75f to maskColor.copy(alpha = 0.90f),
+        0.9f to maskColor.copy(alpha = 0.72f),
+        1f to Color.Transparent,
+    )
+    Box(
+        Modifier.fillMaxWidth().height(height + with(density) { WindowInsets.systemBars.getTop(density).toDp() })
+            .progressiveTextureBlur(
+                backdrop = backdrop,
+                shape = RectangleShape,
+                blurRadius = 32f,
+                gradient = ProgressiveBlur.Top.copy(startFraction = 0f, endFraction = 1f, curve = curve),
+                enabled = true,
+            )
+            .drawWithContent {
+                drawContent()
+                drawRect(brush = scrim, size = Size(size.width, size.height))
+            },
+    )
+}
+
+/** 固定顶栏：渐变毛玻璃带 + 清晰标题前景，内容为 null 时只画玻璃带。 */
+@Composable
+internal fun FixedHeader(
+    backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    maskColor: Color,
+    height: Dp,
+    active: Boolean = true,
+    title: @Composable BoxScope.() -> Unit,
+) {
+    Box(Modifier.fillMaxWidth().layerBackdrop(backdrop)) {
+        HeaderFrostBand(backdrop, maskColor, height, active)
+        Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)) {
+            Box(Modifier.fillMaxWidth().height(height), content = title)
+        }
+    }
+}
+
+/** 固定顶栏前景容器：标题 + 操作按钮（含主题开关）始终清晰。 */
 @Composable
 internal fun FadingTitle(
     scroll: ScrollState,
     maskColor: Color,
     height: Dp = 72.dp,
-    content: @Composable () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
 ) {
-    val reduce = LocalGlassReducedMotion.current
-    val heightPx = with(LocalDensity.current) { height.toPx() }
-    // 滚动多少就淡出多少，滚过一整个标题高度后达到满强度；减弱动态时不遮蔽。
-    val fade = if (reduce) 0f else (scroll.value / heightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-    Box(Modifier.fillMaxWidth()) {
-        content()
-        if (fade > 0.001f) {
-            Canvas(Modifier.matchParentSize()) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            maskColor.copy(alpha = 1f * fade),
-                            maskColor.copy(alpha = 0.2f * fade),
-                        ),
-                        startY = 0f,
-                        endY = size.height,
-                    ),
-                    size = Size(size.width, size.height),
-                )
-            }
-        }
-    }
+    Box(Modifier.fillMaxWidth().zIndex(5f), content = content)
 }

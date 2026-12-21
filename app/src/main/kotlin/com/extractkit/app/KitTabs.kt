@@ -90,19 +90,20 @@ private fun RoundedBox(
 
 // 页标题 + 可选副标题（网页 .sec-h / .sec-sub）
 @Composable
-private fun SectionHead(title: String, sub: String, scroll: androidx.compose.foundation.ScrollState? = null) {
-    val body: @Composable () -> Unit = {
+private fun SectionHead(title: String, sub: String, scroll: androidx.compose.foundation.ScrollState? = null, backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null) {
+    val bodyBase: @Composable () -> Unit = {
         Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TabInk)
         if (sub.isNotEmpty()) {
             Spacer(Modifier.height(5.dp))
             Text(sub, fontSize = 13.5.sp, color = TabSub, lineHeight = 22.sp)
         }
-        Spacer(Modifier.height(16.dp))
     }
-    if (scroll != null) {
-        FadingTitle(scroll = scroll, maskColor = TabPal.card, height = 64.dp, content = body)
+    if (backdrop != null) {
+        FixedHeader(backdrop, TabPal.card, 64.dp) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) { bodyBase() }
+        }
     } else {
-        Column(Modifier.fillMaxWidth(), content = { body() })
+        Column(Modifier.fillMaxWidth(), content = { bodyBase() })
     }
 }
 
@@ -227,6 +228,7 @@ private fun RoundPill(
 @Composable
 internal fun TabCalibration(
     backdrop: com.kyant.backdrop.Backdrop,
+    headerBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     pickBoot: () -> Unit,
     pickProfile: () -> Unit,
     save: () -> Unit,
@@ -235,7 +237,8 @@ internal fun TabCalibration(
 ) {
     val tabScroll = rememberScrollState()
      Column(Modifier.fillMaxSize().verticalScroll(tabScroll).padding(bottom = 120.dp)) {
-         SectionHead("标定", "", tabScroll)
+         Spacer(Modifier.height(with(LocalDensity.current) { WindowInsets.systemBars.getTop(LocalDensity.current).toDp() } + 64.dp + 24.dp))
+         SectionHead("标定", "", tabScroll, backdrop = headerBackdrop)
          // 六条链的可用性：标定页直接回答「这台哪条链有参数」。
         // 未解析时也显示六行（含 M6 的 98260 / 99490），名单与标定结果共用 CHAIN_NAMES，避免漂移。
         RoundedBox(backdrop) {
@@ -650,6 +653,7 @@ private fun DlCapsule(
 @Composable
 internal fun TabFind(
     backdrop: com.kyant.backdrop.Backdrop,
+    headerBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     device: String,
     kernel: String,
 ) {
@@ -681,7 +685,8 @@ internal fun TabFind(
     )
     val findScroll = rememberScrollState()
      Column(Modifier.fillMaxSize().verticalScroll(findScroll).padding(bottom = 120.dp)) {
-         SectionHead("找包", "", findScroll)
+         Spacer(Modifier.height(with(LocalDensity.current) { WindowInsets.systemBars.getTop(LocalDensity.current).toDp() } + 64.dp + 24.dp))
+         SectionHead("找包", "", findScroll, backdrop = headerBackdrop)
         RoundedBox(backdrop) {
             CardCap("本机 · 设备与内核")
             Spacer(Modifier.height(4.dp))
@@ -856,11 +861,12 @@ private val SOURCES = listOf(
 )
 
 @Composable
-internal fun TabThanks(backdrop: com.kyant.backdrop.Backdrop) {
+internal fun TabThanks(backdrop: com.kyant.backdrop.Backdrop, headerBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop) {
     val ctx = LocalContext.current
     val thanksScroll = rememberScrollState()
      Column(Modifier.fillMaxSize().verticalScroll(thanksScroll).padding(bottom = 120.dp)) {
-         SectionHead("致谢", "", thanksScroll)
+         Spacer(Modifier.height(with(LocalDensity.current) { WindowInsets.systemBars.getTop(LocalDensity.current).toDp() } + 64.dp + 24.dp))
+         SectionHead("致谢", "", thanksScroll, backdrop = headerBackdrop)
         // 上游 · 漏洞提取仓（GitHub 图标 + 纯文本，可点击）
         RoundedBox(backdrop) {
             CardCap("上游 · 漏洞提取仓")

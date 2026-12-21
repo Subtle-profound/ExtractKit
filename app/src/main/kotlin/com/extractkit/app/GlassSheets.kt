@@ -859,7 +859,7 @@ internal fun KernelSheet(
                     val trailing = when {
                         hit -> "★ 本机"
                         fixed -> "漏洞已修复"
-                        canRun -> "可动态生成"
+                        canRun -> "已适配"
                         else -> "需 kallsyms 完备"
                     }
                     RowItem(

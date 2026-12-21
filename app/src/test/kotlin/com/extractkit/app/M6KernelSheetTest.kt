@@ -8,7 +8,7 @@ import java.io.File
 
 /**
  * 需求 4（m19074）：98260 / 99490 内置内核表渲染 D:/boot 全部内核，
- * 不再只列三台 6.1.157；按 M6Calib 家族门打「可动态生成 / 漏洞已修复」状态。
+ * 不再只列三台 6.1.157；按 M6Calib 家族门打「已适配 / 漏洞已修复」状态。
  * 逐 boot 证据见 docs/m6-boot-adaptation.md。
  */
 class M6KernelSheetTest {
@@ -44,7 +44,7 @@ class M6KernelSheetTest {
         assertTrue(branch.contains("M6Calib.is98260Fixed(rel)"))
         assertTrue(branch.contains("M6Calib.adaptable99490(rel)"))
         assertTrue(branch.contains("M6Calib.adaptableKernel(rel)"))
-        assertTrue(branch.contains("\"可动态生成\""))
+        assertTrue(branch.contains("\"已适配\""))
         assertTrue(branch.contains("\"漏洞已修复\""))
         assertTrue("本机命中才亮星", branch.contains("hit -> \"★ 本机\""))
         assertTrue(branch.contains("M6Runner.profileFor(mk, rel)"))
