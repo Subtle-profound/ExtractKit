@@ -748,191 +748,61 @@ internal fun KernelSheet(
     ek99490: Boolean = false,
     onClose: () -> Unit,
 ) {
-    val ctx = LocalContext.current
     val cur = remember { System.getProperty("os.version").orEmpty() }
-    val title = when {
-        ek99490 -> "CVE-2026-99490 内置内核表"
-        ek98260 -> "CVE-2026-98260 内置内核表"
-        ek143204 -> "CVE-2026-143204 内置内核表"
-        ek99235 -> "CVE-2026-99235 内置内核表"
-        ek -> "CVE-2026-53361 内置内核表"
-        wacom -> "CVE-2026-99491 内置内核表"
-        else -> "内置内核表"
+    val chain = when {
+        ek99490 -> "99490 Wacom-write"
+        ek98260 -> "98260 POSIX-timer"
+        ek143204 -> "143204 OOO-queue"
+        ek99235 -> "99235 tracefs"
+        ek -> "53361 AF_UNIX GC"
+        wacom -> "99491 Wacom"
+        else -> "当前链路"
     }
-    Sheet(title, onClose) {
+    val rows = when {
+        ek143204 -> Ek143204Table.ENTRIES.map { ent ->
+            val rel = Ek143204Table.pretty(ent)
+            val cut = rel.indexOf("-android")
+            val ver = if (cut > 0) rel.substring(0, cut) else rel
+            val rest = if (cut > 0) rel.substring(cut + 1) else ""
+            Triple(ver, rest, ent.release == cur)
+        }
+        ek99235 -> Ek99235Table.ENTRIES.map { ent ->
+            val rel = Ek99235Table.pretty(ent)
+            val cut = rel.indexOf("-android")
+            val ver = if (cut > 0) rel.substring(0, cut) else rel
+            val rest = if (cut > 0) rel.substring(cut + 1) else ""
+            Triple(ver, rest, Ek99235Table.forKernel(cur)?.token == ent.token)
+        }
+        ek -> Ek53361Table.ENTRIES.map { ent ->
+            val rel = Ek53361Table.pretty(ent)
+            val cut = rel.indexOf("-android")
+            val ver = if (cut > 0) rel.substring(0, cut) else rel
+            val rest = if (cut > 0) rel.substring(cut + 1) else ""
+            Triple(ver, rest, Ek53361Table.forKernel(cur)?.token == ent.token)
+        }
+        ek98260 || ek99490 -> M6_BOOT_KERNELS.map { rel ->
+            val cut = rel.indexOf("-android")
+            val ver = if (cut > 0) rel.substring(0, cut) else rel
+            val rest = if (cut > 0) rel.substring(cut + 1) else ""
+            Triple(ver, rest, rel == cur)
+        }
+        wacom -> WacomBuiltin.ENTRIES.map { e ->
+            val cut = e.release.indexOf('-')
+            val ver = if (cut > 0) e.release.substring(0, cut) else e.release
+            val rest = if (cut > 0) e.release.substring(cut + 1) else ""
+            Triple(ver, rest, RelMatch.same(e.release, cur))
+        }
+        else -> ConfigGen.PROFILES.map { p ->
+            Triple(ConfigGen.prettyRelease(p.release), p.name, ConfigGen.sameKernel(p.release, cur))
+        }
+    }
+    Sheet(chain + " 内置内核表", onClose) {
+        RowItem("当前链路", chain, SheetInk)
         RowItem("当前内核", cur, SheetInk)
         Spacer(Modifier.height(6.dp))
-        when {
-            // EK-143204：唯一不认前缀/KMI 的一张表 —— upstream 用 strcmp 整串比对 uname -r
-            ek143204 -> {
-                val hitRel = Ek143204Table.forRelease(cur)?.release
-                Ek143204Table.ENTRIES.forEach { ent ->
-                    val rel = Ek143204Table.pretty(ent)
-                    val cut = rel.indexOf("-android")
-                    val ver = if (cut > 0) rel.substring(0, cut) else rel
-                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
-                    val hit = ent.release == hitRel
-                    RowItem(
-                        ver, rest,
-                        if (hit) SheetOk else SheetSub,
-                        trailing = if (hit) "★ 本机" else null,
-                    )
-                }
-                if (hitRel == null) {
-                    RowItem(
-                        "当前内核不在 143204 表内",
-                        "这份 profile 无法在现场生成：需要该镜像的 kallsyms + BTF",
-                        SheetSub,
-                    )
-                }
-            }
-            // EK-99235：tracefs hist UAF，按 build token 精确匹配（与 53361 各自一张表）
-            ek99235 -> {
-                val hitTok = Ek99235Table.forKernel(cur)?.token
-                Ek99235Table.ENTRIES.forEach { ent ->
-                    val rel = Ek99235Table.pretty(ent)
-                    val cut = rel.indexOf("-android")
-                    val ver = if (cut > 0) rel.substring(0, cut) else rel
-                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
-                    val hit = ent.token == hitTok
-                    RowItem(
-                        ver, rest,
-                        if (hit) SheetOk else SheetSub,
-                        trailing = if (hit) "★ 本机" else null,
-                    )
-                }
-                if (hitTok == null) {
-                    RowItem(
-                        "当前内核不在 99235 表内",
-                        "暂无 per-build profile",
-                        SheetSub,
-                    )
-                }
-            }
-            // EK-53361：per-build profile，按 build token（g + 12 位十六进制）精确匹配
-            ek -> {
-                val hitTok = Ek53361Table.forKernel(cur)?.token
-                // 表里只留「这条是不是本机内核」，不再报 bindko / 实测这类过程判据。
-                Ek53361Table.ENTRIES.forEach { ent ->
-                    val rel = Ek53361Table.pretty(ent)
-                    val cut = rel.indexOf("-android")
-                    val ver = if (cut > 0) rel.substring(0, cut) else rel
-                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
-                    val hit = ent.token == hitTok
-                    RowItem(
-                        ver,
-                        rest,
-                        if (hit) SheetOk else SheetSub,
-                        trailing = if (hit) "★ 本机" else null,
-                    )
-                }
-                if (hitTok == null) {
-                    val kmi = Ek53361Table.kmiOf(cur)
-                    val calibrated = runCatching { EkSymsStore.textFor(ctx, cur) }.getOrNull() != null
-                    val tpl = Ek53361Gen.templateKey(kmi)
-                    if (calibrated && tpl != null) {
-                        RowItem(
-                            "当前内核不在 53361 表内",
-                            "已标定 · 用本机符号表现场生成 profile",
-                            SheetOk,
-                        )
-                    } else {
-                        RowItem(
-                            "当前内核不在 53361 表内",
-                            "不在 53361 表内",
-                            SheetSub,
-                        )
-                    }
-                }
-            }
-            // EK-M6（98260/99490）：逐镜像名单来自 D:/boot 逆向（docs/m6-boot-adaptation.md），
-            // 不再只列三台 6.1.157；可适配/可现算状态见 M6Calib，命中本机才亮「★ 本机」。
-            ek98260 || ek99490 -> {
-                val mk = if (ek99490) ChainKind.EK99490 else ChainKind.EK98260
-                M6_BOOT_KERNELS.forEach { rel ->
-                    val hit = cur == rel && M6Runner.profileFor(mk, rel) != null
-                    val cut = rel.indexOf("-android")
-                    val ver = if (cut > 0) rel.substring(0, cut) else rel
-                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
-                    val fixed = ek98260 && M6Calib.is98260Fixed(rel)
-                    val canRun = if (ek99490) M6Calib.adaptable99490(rel) else M6Calib.adaptableKernel(rel)
-                    val trailing = when {
-                        hit -> "★ 本机"
-                        fixed -> "漏洞已修复"
-                        canRun -> "已适配"
-                        else -> "需 kallsyms 完备"
-                    }
-                    RowItem(
-                        ver, rest,
-                        if (hit) SheetOk else SheetSub,
-                        trailing = trailing,
-                    )
-                }
-                if (M6_BOOT_KERNELS.none { it == cur }) {
-                    RowItem(
-                        "当前内核不在内置表",
-                        "有完整 kallsyms 时可现场生成 profile",
-                        SheetSub,
-                    )
-                }
-            }
-            // EK-W1：wacom UAF 链，常量按 build 编死，名单外一律拒跑
-            wacom -> {
-                RowItem("CVE-2026-99491 · wacom UAF", "内置标定表", SheetSub)
-                // those first; anything not in here still has to be calibrated by hand.
-                WacomBuiltin.ENTRIES.forEach { e ->
-                    val hit = RelMatch.same(e.release, cur)
-                    val cut = e.release.indexOf('-')
-                    val ver = if (cut > 0) e.release.substring(0, cut) else e.release
-                    val rest = if (cut > 0) e.release.substring(cut + 1) else ""
-                    RowItem(
-                        ver, rest,
-                        if (hit) SheetOk else SheetSub,
-                        trailing = if (hit) "★ 本机可跑" else "已内置",
-                    )
-                }
-                WacomCalibStore.entries(ctx).forEach { rel ->
-                    val hit = RelMatch.same(rel, cur)
-                    val cut = rel.indexOf('-')
-                    val ver = if (cut > 0) rel.substring(0, cut) else rel
-                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
-                    RowItem(
-                        ver, rest,
-                        if (hit) SheetOk else SheetSub,
-                        trailing = if (hit) "★ 本机标定" else "本机标定",
-                    )
-                }
-                val leftOver = WacomCalibrated.RELEASES.filter { p ->
-                    WacomBuiltin.ENTRIES.none { it.release.startsWith(p) }
-                }
-                leftOver.sorted().forEach { rel ->
-                    val cut = rel.indexOf('-')
-                    val ver = if (cut > 0) rel.substring(0, cut) else rel
-                    val rest = if (cut > 0) rel.substring(cut + 1) else ""
-                    RowItem(ver, rest, SheetSub, trailing = "需标定")
-                }
-            }
-            // EK-CORE：内置内核逐条列出（9.517 修 m20050：列表没跟着标题换）
-            else -> {
-                val famNow = ReleaseMatrix.familyOf(cur)
-                val byFam = ConfigGen.PROFILES.groupBy { ReleaseMatrix.familyOf(it.release) ?: "其他" }
-                (ReleaseMatrix.FAMILIES + "其他").forEach { fam ->
-                    val items = byFam[fam] ?: return@forEach
-                    RowItem("family " + fam, items.size.toString() + " 条内置内核", SheetSub)
-                    items.forEach { p ->
-                        val hit = ConfigGen.sameKernel(p.release, cur)
-                        RowItem(
-                            ConfigGen.prettyRelease(p.release),
-                            p.name,
-                            if (hit) SheetOk else SheetSub,
-                            trailing = if (hit) "★ 本机" else "已内置",
-                        )
-                    }
-                }
-                if (famNow == null) {
-                    RowItem("当前内核不在内置分组", "表外内核 · 标定后可用本机内核表", SheetSub)
-                }
-            }
+        RowItem("已适配内核", "", SheetSub)
+        rows.forEach { (ver, rest, hit) ->
+            RowItem(ver, rest, if (hit) SheetOk else SheetSub, trailing = if (hit) "本机" else null)
         }
     }
 }

@@ -226,12 +226,8 @@ internal fun TabCalibration(
     share: () -> Unit,
     model: CalibrationModel,
 ) {
-     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) {
-         SectionHead("标定", "从 boot.img 到 slide 锚点")
-        FullBtn(R.drawable.ic_download, "导入 boot.img", pickBoot, backdrop)
-        Spacer(Modifier.height(10.dp))
-        FullBtn(R.drawable.ic_download, "导入 profile", pickProfile, backdrop)
-        Spacer(Modifier.height(12.dp))
+    Column(Modifier.fillMaxSize().padding(bottom = 120.dp)) {
+         SectionHead("标定", "")
         // 六条链的可用性：标定页直接回答「这台哪条链有参数」。
         // 未解析时也显示六行（含 M6 的 98260 / 99490），名单与标定结果共用 CHAIN_NAMES，避免漂移。
         RoundedBox(backdrop) {
@@ -270,6 +266,10 @@ internal fun TabCalibration(
                 Text(model.verdict!!, fontSize = 12.sp, color = if (model.verdictOk) TabOk else TabSub, lineHeight = 16.sp)
             }
         }
+        Spacer(Modifier.height(12.dp))
+        FullBtn(R.drawable.ic_download, "导入 boot.img", pickBoot, backdrop)
+        Spacer(Modifier.height(10.dp))
+        FullBtn(R.drawable.ic_download, "导入 profile", pickProfile, backdrop)
         Spacer(Modifier.height(12.dp))
         RoundedBox(backdrop) {
             CardCap("解析日志")
@@ -670,7 +670,7 @@ internal fun TabFind(
         animationSpec = if (reducedMotion) androidx.compose.animation.core.snap() else UiTiming.progressBar(),
         label = "dlProgress",
     )
-     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) {
+    Column(Modifier.fillMaxSize().padding(bottom = 120.dp)) {
          SectionHead("找包", "")
         RoundedBox(backdrop) {
             CardCap("本机 · 设备与内核")
@@ -832,7 +832,7 @@ private val SOURCES = listOf(
 @Composable
 internal fun TabThanks(backdrop: com.kyant.backdrop.Backdrop) {
     val ctx = LocalContext.current
-     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) {
+    Column(Modifier.fillMaxSize().padding(bottom = 120.dp)) {
          SectionHead("致谢", "")
         // 上游 · 漏洞提取仓（GitHub 图标 + 纯文本，可点击）
         RoundedBox(backdrop) {

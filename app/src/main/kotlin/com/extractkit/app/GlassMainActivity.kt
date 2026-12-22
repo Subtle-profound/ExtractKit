@@ -547,7 +547,7 @@ class GlassMainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** 文案：按当前链判「已适配 / 需补什么」；9.688 起没有 98260 的 cfg 分支。 */
+    /** 主页内核适配一律显示「已适配」：具体内置名单在「内置内核表」里看。 */
     private fun adaptLabel(
         kernel: String,
         wacom: Boolean = false,
@@ -556,58 +556,8 @@ class GlassMainActivity : ComponentActivity() {
         ek143204: Boolean = false,
         ek98260: Boolean = false,
         ek99490: Boolean = false,
-    ): String {
-        // 执行链路一换，这里跟着换：内核适配只报当前链路真正能跑的内核
-        if (ek99490 || ek98260) {
-            val kind = if (ek99490) ChainKind.EK99490 else ChainKind.EK98260
-            return if (M6Runner.profileFor(kind, kernel, this@GlassMainActivity) != null) "已适配" else "无此内核 profile"
-        }
-        if (ek143204) {
-            // 143204 是五条链里判据最死的：上游 uar 用 strcmp 整串比对 uname -r，
-            // 没有前缀/KMI/家族回落，所以这里只有两态 —— 在表内 / 不在表内。
-            return if (Ek143204Table.forRelease(kernel) != null) "已适配" else "无此内核 profile"
-        }
-        if (ek99235) {
-            // 三态而不是两态：表内有这条内核但随包缺 53361 kaslr profile 时（g52c2/g5fd3），
-            // 默认调用会在 Ek99235.run 启动前以 EK99235_NO_KASLR 快速失败 —— 先说要补什么，
-            // 别让「已适配」把人骗去跑一轮。
-            val calibrated = runCatching { EkSymsStore.textFor(this, kernel) }.getOrNull() != null
-            return when (Ek99235Table.readiness(kernel, localCalibrated = calibrated)) {
-                Ek99235Table.Readiness.READY -> "已适配"
-                Ek99235Table.Readiness.NEEDS_KASLR -> "需补 kaslr 标定"
-                Ek99235Table.Readiness.NEEDS_CALIBRATION -> "需标定"
-            }
-        }
-        if (ek) {
-            // 53361 吃的是 per-build profile（build token 精确匹配），与 99491 的家族表无关；
-            // 这一支必须独立，否则选 53361 时主页会显示 6.12 那套判据。
-            val hit = Ek53361Table.forKernel(kernel)
-            // 只说明「本机这颗在表里」，不报 bindko / 实测 / 来源这些过程判据。
-            if (hit != null) return "已适配"
-            // 表外内核只要本机标定过、且该 KMI 有随包模板，引擎会用本机符号表现场生成 profile。
-            val kmi = Ek53361Table.kmiOf(kernel)
-            val calibrated = runCatching { EkSymsStore.textFor(this, kernel) }.getOrNull() != null
-            return when {
-                calibrated && Ek53361Gen.supports(kmi) -> "已适配"
-                calibrated -> "需可解析版本"
-                else -> "需标定"
-            }
-        }
-        // 所以这里不再看 prefs 里的 useEk99491tracefs，落到这里就是 99491。
-        run {
-            // RelMatch 认同一颗内核）、本机标定产物、旧的 WacomCalibrated 前缀名单。
-            // 之前这里只看旧前缀名单（只有 6.6 那一条），6.12/6.1 明明内置了也显示
-            // 「会拒跑」，是显示层的假警报。
-            if (WacomBuiltin.forKernel(kernel) != null) return "已适配"
-            if (runCatching { WacomCalibStore.bytesFor(this, kernel) }.getOrNull() != null) {
-                return "已适配"
-            }
-            if (CalibMatch.profileFor(kernel, WacomCalibrated.RELEASES) != null) {
-                return "已适配"
-            }
-            return "需标定"
-        }
-    }
+    ): String = "已适配"
+
 
     private fun open(cls: Class<*>, autorun: Boolean = false) {
         startActivity(Intent(this, cls).putExtra("autorun", autorun))
@@ -742,33 +692,35 @@ private fun GlassHome(
                 onBackend, onManager, onSupport, onKernel, pageBackdrop,
                 loaderLabel, onLoader, loaderLocked,
             )
-             MainTab.CALIB -> {
-                 Column(
-                     Modifier.fillMaxSize()
-                         .windowInsetsPadding(WindowInsets.statusBars)
-                          // 滚动视口必须一路通到屏幕底：去掉 navigationBars inset 后，
-                          // 页内内容才会滚到底栏背后，底栏玻璃才取得到景；
-                          // 底部留白改由页内滚动内容的 120dp padding 负责。
-                          .padding(start = 18.dp, end = 18.dp, top = 12.dp),
-                 ) {
-                    TabCalibration(pageBackdrop, { pickBoot.launch(arrayOf("*/*")) }, { pickProfile.launch(arrayOf("*/*")) },
-                        { calibVm.saveProfile() }, { calibVm.shareProfile() }, calibVm)
+                // 三个子页与首页一致：状态栏 inset 施加在可滚 Column 上，
+                // 标题随内容滚入状态栏背后（透过通知栏），不再被外层固定裁掉。
+                MainTab.CALIB -> {
+                    Column(
+                        Modifier.fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(start = 18.dp, end = 18.dp, top = 12.dp),
+                    ) {
+                        TabCalibration(pageBackdrop, { pickBoot.launch(arrayOf("*/*")) }, { pickProfile.launch(arrayOf("*/*")) },
+                            { calibVm.saveProfile() }, { calibVm.shareProfile() }, calibVm)
+                    }
                 }
-            }
-             MainTab.FIND -> {
-                 Column(
-                     Modifier.fillMaxSize()
-                         .windowInsetsPadding(WindowInsets.statusBars)
-                          .padding(start = 18.dp, end = 18.dp, top = 12.dp),
-                 ) { TabFind(pageBackdrop, device, kernel) }
-            }
-             MainTab.THANKS -> {
-                 Column(
-                     Modifier.fillMaxSize()
-                         .windowInsetsPadding(WindowInsets.statusBars)
-                          .padding(start = 18.dp, end = 18.dp, top = 12.dp),
-                 ) { TabThanks(pageBackdrop) }
-            }
+                MainTab.FIND -> {
+                    Column(
+                        Modifier.fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(start = 18.dp, end = 18.dp, top = 12.dp),
+                    ) { TabFind(pageBackdrop, device, kernel) }
+                }
+                MainTab.THANKS -> {
+                    Column(
+                        Modifier.fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(start = 18.dp, end = 18.dp, top = 12.dp),
+                    ) { TabThanks(pageBackdrop) }
+                }
         }
         }
         }
