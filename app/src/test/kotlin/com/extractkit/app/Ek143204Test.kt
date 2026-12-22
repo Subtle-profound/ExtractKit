@@ -128,32 +128,35 @@ class Ek143204Test {
         assertEquals("四个占位符都要被替换", 4, Regex(sha).findAll(out).count())
         assertFalse(out.contains("__UAR_SHA__"))
         assertFalse(out.contains("__PROFILE_SHA__"))
-        assertFalse(out.contains("__POST_SHA__"))
+        assertFalse(out.contains("__FINALIZE_SHA__"))
         assertFalse(out.contains("__STAGE_SHA__"))
         // 非 64 位小写 hex 一律清空：宁可让 run.sh 的 sha 校验失败，也不塞半个哈希进去。
         assertEquals("A=", Ek143204.renderRun("A=__UAR_SHA__", sha.uppercase(), sha, sha, sha))
-        assertEquals("A=", Ek143204.renderRun("A=__POST_SHA__", sha, sha, sha.dropLast(1), sha))
+        assertEquals("A=", Ek143204.renderRun("A=__FINALIZE_SHA__", sha, sha, sha, sha.dropLast(1)))
     }
 
     @Test
     fun runScriptKeepsItsGuards() {
         val sh = asset("payload/ek143204/ek143204_run.sh").readText()
-        for (p in listOf("__UAR_SHA__", "__PROFILE_SHA__", "__POST_SHA__", "__STAGE_SHA__")) {
+        for (p in listOf("__UAR_SHA__", "__PROFILE_SHA__", "__STAGE_SHA__", "__FINALIZE_SHA__")) {
             assertTrue("缺占位符 " + p, sh.contains(p))
         }
         assertTrue(sh.contains("EK143204_RESULT=OK ok=1"))
         assertTrue(sh.contains("EK143204_RESULT=FAIL ok=0 why="))
         assertTrue("没有起 uar", sh.contains("--profile"))
-        assertTrue("没有把 post 交给 uar", sh.contains("UAR_POST_SH="))
-        assertTrue("没有等 post.result", sh.contains("post.result"))
         assertTrue("没有回收 uar", sh.contains("kill -9"))
-        assertTrue("模块判据丢了", sh.contains("grep -q ") && sh.contains("/proc/modules"))
+        // 9.719：链内 post 已删，驱动只认 uar.log 四件套；/proc/modules 不再参与判定。
+        assertTrue(sh.contains("EK_FINALIZE_SH"))
+        assertTrue(sh.contains("export EXTRACTKIT_LOADER"))
+        assertTrue(sh.contains("_ok()"))
+        assertTrue(sh.contains("EK_FINALIZE=OK mode=") && sh.contains("enforce=1 registered=verified"))
+        assertFalse("驱动不得读 /proc/modules 判成功", sh.contains("/proc/modules"))
+        assertFalse("旧 post 已删", sh.contains("UAR_POST_SH=") || sh.contains("post.result"))
         // 9.683：uar 的失败点都是「打一行标记再死循环 pause()」，脚本必须边跑边把
         // 日志转出来，见到标记立刻收尾，而不是空等到 timeout。
         assertTrue("没有增量转 uar 日志", sh.contains("_stream") && sh.contains("[uar] "))
         assertTrue("没有补吐末行", sh.contains("_flush"))
         assertTrue("没有探终止标记", sh.contains("LEAK_FAIL") && sh.contains("CRED_LEAK_FAIL"))
-        assertTrue("没有把终止原因当 why", sh.contains("EARLY"))
         // 9.688（m11708）：uar 还原成上游字节后只剩上游自己的失败标记，脚本的早停正则
         // 必须覆盖它们；我们的 aux_pair_unavailable / FILTER_FAIL 专有改写已随之删掉。
         assertTrue("上游的写/验/门禁标记没进早停正则", sh.contains("WRITE_FAIL") && sh.contains("(VERIFY|GATE|VIEW)_FAIL"))
@@ -162,23 +165,22 @@ class Ek143204Test {
     }
 
     @Test
-    fun postScriptRunsStageAsRoot() {
-        val sh = asset("payload/ek143204/ek143204_post.sh").readText()
-        assertTrue(sh.contains("trap _bye EXIT INT TERM HUP"))
-        assertTrue(sh.contains("POST_ABORT=not_root"))
-        assertTrue(sh.contains("POST_ABORT=stage_missing"))
-        assertTrue(sh.contains("POST_DONE=1 live="))
-        assertTrue("permissive 由 uar 打开，post 不再自己翻转", !sh.contains("echo 0 > /sys/fs/selinux/enforce"))
-        assertTrue("必须交给统一收尾", sh.contains("ek_finalize.sh"))
-        assertTrue("装载器选项要透传", sh.contains("EXTRACTKIT_LOADER="))
-        assertTrue("没有带 stage", sh.contains("ksu_stage.sh"))
+    fun driverOnlyHandsOffToUnifiedFinalizer() {
+        val sh = asset("payload/ek143204/ek143204_run.sh").readText()
+        assertTrue("必须交给统一收尾", sh.contains("EK_FINALIZE_SH=") && sh.contains("ek_finalize.sh"))
+        assertTrue("装载器选项要透传", sh.contains("export EXTRACTKIT_LOADER="))
+        assertTrue("没有带 stage", sh.contains("EXTRACTKIT_STAGE="))
+        assertFalse("驱动不得自己写 enforce", sh.contains("> /sys/fs/selinux/enforce"))
+        assertFalse("驱动不得装载", sh.contains("insmod") || sh.contains("finit_module"))
+        assertFalse("驱动不得自己注册", sh.contains("manager add") || sh.contains("EXTRACTKIT_REGISTER_ONLY="))
     }
 
     @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
-        // 9.688：uar 还原上游 67,625 B 源码的编译产物 + lateload.inc，字节数是上游的。
-        assertEquals(350104, b.size)
+        // 9.719：uar 以 9.688 还原的上游 67,625 B 源码为底，裁掉链内 99490 late-load 段、
+        // 改为实测 uid=0+permissive 后 fork/exec 统一 finalizer；静态 aarch64 字节数 335,440。
+        assertEquals(335440, b.size)
         assertEquals(0x7f, b[0].toInt() and 0xff)
         assertEquals(69, b[1].toInt())
         assertEquals(2, b[4].toInt() and 0xff)                       // ELFCLASS64
@@ -190,9 +192,16 @@ class Ek143204Test {
         // 9.688（m11708）：uar 已还原成上游字节 —— 9.683–9.687 的门禁取证、横扫摘要、
         // 热过滤器自适应全是我们的插桩，已随之下架；上游自己在失败点打标记后 park，
         // 这里改成钉上游那几条标记，同时反向保证我们的调试串不会再被塞回二进制。
-        assertTrue("缺上游门禁标记", text.contains("GATE_FAIL"))
-        assertTrue("缺上游凭据泄漏标记", text.contains("CRED_LEAK_FAIL"))
-        assertTrue("缺上游泄漏标记", text.contains("LEAK_FAIL"))
+        // 9.719：99490 专用门禁串随 lateload 段下架；保留的漏洞失败点与统一收尾标记必须都在。
+        assertTrue("缺凭据泄漏标记", text.contains("CRED_LEAK_FAIL"))
+        assertTrue("缺泄漏标记", text.contains("LEAK_FAIL"))
+        assertTrue("缺窗口失败标记", text.contains("CHAIN_FAIL"))
+        assertTrue("缺收尾失败标记", text.contains("FINALIZER_FAIL"))
+        assertTrue("缺统一收尾交接路径", text.contains("EK_FINALIZE_SH"))
+        assertTrue("缺窗口强证据", text.contains("[+] window verified: uid=0 euid=0 enforce=0"))
+        assertTrue("缺交接回执", text.contains("[+] uid=0 enforce=0 handoff verified"))
+        assertTrue("缺 ready", text.contains("[+] ksu ready"))
+        assertFalse("不得残留链内 99490 late-load", text.contains("ksu_late_load"))
         assertFalse(
             "9.683–9.687 的插桩串不该回来",
             text.contains("[!] gate a=") || text.contains("UAR_LEAK_SWEEP_MAX") || text.contains("UAR_FILTER_INSNS") ||
@@ -257,8 +266,8 @@ class Ek143204Test {
     @Test
     fun noHeavyArtifactsAreShipped() {
         val files = dir("payload/ek143204").walkTopDown().filter { it.isFile }.toList()
-        // uar 350,104 B + 两个脚本 + 29 份 profile（每份 1.2–2.5 KB）= 32 个文件 / 394,182 B。
-        assertEquals("uar + 两个脚本 + 29 份 profile", 32, files.size)
+        // 9.719：旧链内 post 已删；uar 335,440 B + 驱动脚本 + 29 份 profile = 31 个文件。
+        assertEquals("uar + 驱动脚本 + 29 份 profile", 31, files.size)
         assertEquals(
             "profile 份数必须与内置表条数一致（多一份是死资产，少一份 Gate 会误拒）",
             Ek143204Table.ENTRIES.size,

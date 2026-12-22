@@ -83,17 +83,17 @@ class ExtractEngine(
         /** 9.328: reference chain binary plus the profile it loads（9.527 起只跑 --mode=tracefs）。 */
         private const val WACOM_BIN = "ek99491tracefs.bin"
         private const val WACOM_PATH = "/data/local/tmp/ek99491tracefs.bin"
-        private const val WACOM_SIZE = 129176
+        private const val WACOM_SIZE = 524328
         private const val CHAIN_DIR = "/data/local/tmp/ek99491tracefs"
         private const val RUN_LOG = CHAIN_DIR + "/run.log"
         private const val PROFILE_ASSET = "payload/ek99491tracefs/ek99491tracefs-profile-6.6.json"
         /** 9.369: back to the 9.358 payload, so the 105-key JSON profile is back too and
          *  the 24-key key=value document the 9.366 chain wanted is no longer read. */
         private const val SYMS_ASSET = "payload/ek99491tracefs/ek99491tracefs_syms.txt"
-        private const val SYMS_SIZE = 7929
+        private const val SYMS_SIZE = 13244
         /** 管理器 lib 文件名进入 shell/sed 前只允许这些字符（不含空格、引号、$、反引号、分号等）。 */
         private val SAFE_LIB_NAME = Regex("[A-Za-z0-9._+-]+")
-        private const val SYMS_SHA = "1609d7230de634811d032dfc987b0dd1db58869dd2cd1a5bd5fb0b695ebc98e0"
+        private const val SYMS_SHA = "9ef5a8c5f341a9c0a8d54fe6f3de9e34796ebbfeefcaf8d1e337e4795ba407e4"
         /**
          * 9.402: ko_patch 的表是按 build 定址的，必须「名字表 x 本 build 的 kallsyms」。
          * 每个 release 一张，落盘名要与 payload 的默认路径一致：<workdir>/ko-syms-<release>.txt。
@@ -110,49 +110,49 @@ class ExtractEngine(
             "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"
                 to Triple(SYMS_ASSET, SYMS_SIZE, SYMS_SHA),
             "6.6.118-android15-8-ga812a1946391-abogki576098434-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.118-android15-8-ga812a1946391-abogki576098434-4k.txt", 7477, "fd9374564370b903032cb766a48e8e0a9e022bc5cd6ca9df39af1fac87971ed0"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.118-android15-8-ga812a1946391-abogki576098434-4k.txt", 13244, "9a6141f02dd31f3ba0321aa78eabe381e19f05545c3027f216d20aea9b7e1c34"),
             "6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k.txt", 7476, "08bfc6fada50665c66b0b47e609bf7a80cbef81877bce942998a5ba8aa003bb9"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k.txt", 13243, "050ca097cc55aa1659b739537f829210350a26d1890bcec29e3716c9196071cb"),
             "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k.txt", 7556, "7be92c67d8d5f9327de3bb4973bd8b7827bada33c45302cad3539fe3089384a5"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k.txt", 13336, "66b5e6862dbb481742d8204919156b1f8060708f9666ec7a736f5c40324e5f68"),
             "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.12.58-android16-6-g142ddad31e60-abogki576095858-4k.txt", 8043, "24d07f0c4592e2e4dad9de3beefbfde9dfadff5c51465651adca1eace8022f88"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.12.58-android16-6-g142ddad31e60-abogki576095858-4k.txt", 13336, "144388bfeb1a53cf687fd8c1ea06eb6e3d6aba22f00751fc51454548577adbc7"),
             "6.12.69-android16-6-g5fd39602326e-ab16372235-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.12.69-android16-6-g5fd39602326e-ab16372235-4k.txt", 7551, "1289cc0769d790d5fcd574f5a3abf7f358e5f97ddf7c3bdad749a562719998a9"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.12.69-android16-6-g5fd39602326e-ab16372235-4k.txt", 13331, "191f9f208a5652ffba8d4aed03a4c75b1ef3bd4b9b5f06540cdf3efdcce0357e"),
             "6.1.128-android14-11-g52c266270871"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.128-android14-11-g52c266270871.txt", 7333, "2439053f6597d49009b0839c919ce03255fba695b658c425f46f8d9003156d17"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.128-android14-11-g52c266270871.txt", 13202, "b9dc30c7b04555f742a352fa4089d8d942dd2e78c9d6a52b8178b83ccf2bf1a2"),
             "6.1.157-android14-11-g19a495a97bff"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g19a495a97bff.txt", 7333, "8e5f31e7384a38db75d9adc457ef6fc809b811df4e6673bd1baa7c7e3aab8d32"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g19a495a97bff.txt", 13202, "42785dc4fd0c9add9dd43915ada838f910ea5531f5781395b2df2a55031d4d9d"),
             "6.1.157-android14-11-g8ad5c88ab453"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g8ad5c88ab453.txt", 7333, "4c47d28b438351179fea545892a7f46734c5b744a6cce2ec45729c8b0be8bbfc"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g8ad5c88ab453.txt", 13202, "021f260491423d7f2e00d21dea9860fe0d7dfacac3696af211f0dc952e0d19ef"),
             // WacomSymsCoverageTest 直接报 "no ko-syms table"。名集合沿用 ga812 那张 226 名的表
             // （同一支 6.6 的 99491 载荷，导入名一致），地址全部取自该 build 的 kallsyms，miss=0。
             "6.6.118-android15-8-g0908354dac1b-ab16143355-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.118-android15-8-g0908354dac1b-ab16143355-4k.txt", 7472, "e07800ae02bea81084fb0e559b7d02d1d7b538bb13c7c5bc6cf9399e300b1fe1"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.118-android15-8-g0908354dac1b-ab16143355-4k.txt", 13307, "c2351493caa1c2a17d3d85ae431d1a1193687cfecbe5128b4f6f42b72057dbb3"),
             // （同一支 99491 载荷，导入名一致），地址全部取自该 build 的 kallsyms，miss=0。
             "6.6.139-android15-8-g160d27909d27-abogki586174352-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.139-android15-8-g160d27909d27-abogki586174352-4k.txt", 7477, "78470dca3cb416b770af15a30de5c50bb169a01b36036fd7092f630a73e578a0"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.139-android15-8-g160d27909d27-abogki586174352-4k.txt", 13244, "a545f12489b817a492c878ff127eb259888eacea28127e65cc696d8600da5908"),
 
             "6.6.30-android15-8-g1717db422626-abogki388572729-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.30-android15-8-g1717db422626-abogki388572729-4k.txt", 7476, "f2d06efec3055608ab1372623146942ec2bc0a7a526a697c2e604f9c0373aed7"),            // 9.514（m19178）：boot (6).img 6.1.128-gdb3dc12cc397。名集合取自管理器 6.1.166-dirty.ko
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.30-android15-8-g1717db422626-abogki388572729-4k.txt", 13243, "7b7a1c7fcc56992100988917390594d1e35d6a5c191690b65a97b65e43b0a5ea"),            // 9.514（m19178）：boot (6).img 6.1.128-gdb3dc12cc397。名集合取自管理器 6.1.166-dirty.ko
             // 的 261 个 UND 导入（与 g19a/g8ad5 同支），地址全部取自该 build 的 kallsyms，miss=0。
             "6.1.128-android14-11-gdb3dc12cc397"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.128-android14-11-gdb3dc12cc397.txt", 8601, "7597735526451426920279bbda359146499ac71bde6c3d06959fe4115a588fa0"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.128-android14-11-gdb3dc12cc397.txt", 13202, "ac7b44d6a007d883cd3bd136f075f71a90d87e2ea888186041b6a8682d4fdb7a"),
             "6.1.157-android14-11-g08de1e2b38ba"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g08de1e2b38ba.txt", 7333, "b05ae89fc350f70bb912f03fa3a77dbd1131d06ceefd86107d3fbaf443fea4b2"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g08de1e2b38ba.txt", 13202, "f8bc7af5567781ac797953205430eb386ad5120a8c6330906a8b31643b5aef61"),
             // 全命中（miss=0），名集合沿用同支 6.1 的 223 名表。
             "6.1.157-android14-11-g2646292297b1"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g2646292297b1.txt", 7333, "088799f77b32629425bfda6bc030104f868bb2612f6b94316f8c2258944bbc89"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g2646292297b1.txt", 13202, "a5f29eee0e247b35aa3d98bd5a3518f2de4917f51401c9ab99155b96bf468fd5"),
             // 名集合 = gdb3dc12cc397 的 261 名 ∪ g8ad5c88ab453 的 223 名（并集 263 行，多出的
             // 40 个在本镜像 kallsyms 里全命中），地址全部取自该 build 的 kallsyms，miss=0。
             "6.1.157-android14-11-gaaa383620ebf"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-gaaa383620ebf.txt", 8658, "50299d34e26b4e6e0630dd5879e82aab2adc632d5c880b46a8e5d86d58f0195e"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-gaaa383620ebf.txt", 13202, "97990c6d223d13fc00f6a6ea770bd5ef63d22dc762f637dc49a3e6fa20670ce6"),
             // 223 名表（与 g8ad5/g264/g08de 同一份 99491 载荷，导入名一致），地址全部取自该 build 的
             // kallsyms，miss=0。
             "6.1.157-android14-11-g3306a328b7be"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g3306a328b7be.txt", 7333, "ffc5d601bc3b7ffdf2d13133b521955b8ad77784536adca773d391b645eaf66f"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g3306a328b7be.txt", 13202, "6724d08e8007557912e99fa05cab162488e16bc2c619541d2fe2ed4db54b39e9"),
             "6.1.157-android14-11-g17aaa32c57d4"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g17aaa32c57d4.txt", 7333, "4c1734dff61ce51fef1439fd7a507ae82c91ba9ce77126aaffb5b3484f4b5ab8"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-g17aaa32c57d4.txt", 13202, "a59be733a52c110b2ad3d7e12ee36e15bc9fd85e5a7ecb1dbf9ad1871e792892"),
             // 靠 RelMatch.same 全串匹配）。名集合沿用同支 6.1 的 223 名表，地址全部取自该 build 的
             // kallsyms，miss=0。
             "6.1.157-android14-11-maybe-dirty"
@@ -1014,7 +1014,9 @@ class ExtractEngine(
         // non-numeric ready count and turned a loaded KSU back into failure.
         // 成功线只由 stream 的最终结果决定：marker 后若超时、被 parked 或出现失败证据都不算 ready。
         // 成功只看 marker：驻留（parked/timedOut）是载荷的设计，marker 之后的失败串也只是尾部噪声。
-        val late = res.ok && res.marker == "[+] ksu ready"
+        val finLine = "EK_FINALIZE=OK mode=" + modeNorm + " mgr=" + mgr + " enforce=1 registered=verified"
+        val finSeen = one("grep -cxF " + Ek53361.shSingleQuote(finLine) + " " + Ek53361.shSingleQuote(runLog) + " 2>/dev/null").trim().toIntOrNull() == 1
+        val late = res.ok && res.marker == "[+] ksu ready" && finSeen
         log("\u00b7 late-load: " + (if (late) "ksu ready -> rooted" else "not ready") +
             " (marker=" + (res.marker ?: "none") + ", reason=" + res.reason + ")")
         val ok = late

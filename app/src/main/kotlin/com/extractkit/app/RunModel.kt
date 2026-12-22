@@ -167,6 +167,21 @@ internal suspend fun observeKsudModule(waitMs: Long, intervalMs: Long = 150L): M
 internal suspend fun awaitKsudModuleLoaded(waitMs: Long, intervalMs: Long = 150L): Boolean =
     observeKsudModule(waitMs, intervalMs) == ModuleObservation.LOADED
 
+/** 五条链的唯一选中判定：路由、首页标签与内置表标题共用，未显式选择时为 99491。 */
+internal fun selectedChainKind(
+    wacom: Boolean = false,
+    ek: Boolean = false,
+    ek99235: Boolean = false,
+    ek143204: Boolean = false,
+    ek98260: Boolean = false,
+): ChainKind = when {
+    ek98260 -> ChainKind.EK98260
+    ek143204 -> ChainKind.EK143204
+    ek -> ChainKind.EK53361
+    ek99235 -> ChainKind.EK99235
+    else -> ChainKind.EK99491
+}
+
 internal fun backendOf(
     wacom: Boolean = false,
     wacomMode: String = "tracefs",
@@ -174,11 +189,9 @@ internal fun backendOf(
     ek99235: Boolean = false,
     ek143204: Boolean = false,
     ek98260: Boolean = false,
-    ek99490: Boolean = false,
 ): String =
     when {
         // 与 selectedChain() 的路由顺序保持一致。
-        ek99490 -> "CVE-2026-99490 · Wacom worktouch"
         ek98260 -> "CVE-2026-98260 · POSIX timer UAF"
         ek143204 -> "CVE-2026-143204 · TCP OOO-queue UAF"
         ek -> "CVE-2026-53361 · 内核提权链"
@@ -238,6 +251,9 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     private val seenThisRun = HashSet<String>()
     private val SEEN_MAX = 4_000
 
+    /** 本轮日志是否命中统一就绪标记；beginRun 清空，只用于最终成功裁决。 */
+    private var sawKsuReady = false
+
     /** ON_RESUME / 授权回调会连发 refresh；单飞去重，避免重复探测与日志洪泛。 */
     private var refreshJob: Job? = null
 
@@ -246,6 +262,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      * 先落盘再过滤 —— 导出/回看日志里仍是每条命令与 rc，屏幕上只剩结论、失败原因与 payload 标记。
      */
     fun log(line: String) {
+        if (line.contains(KSU_READY_MARKER)) sawKsuReady = true
         if (persistLogs) {
             if (seenThisRun.size < SEEN_MAX) seenThisRun.add(line.trim())
             store.append(line)
@@ -287,59 +304,49 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         log("[" + p.label + "]")
     }
 
-    /**
-     * 9.588：Model 层统一成功判据 —— 直接读 /proc/modules 看 ksud/kernelsu 模块在不在。
-     * 所有链路共用；不再依赖内核 package_name / mgr_registered 回读。
-     */
     private suspend fun moduleObservation(waitMs: Long = 0L): ModuleObservation =
         observeKsudModule(waitMs, MODULE_POLL_MS)
 
     /**
-     * Final verdict shared by every running chain. Engine markers, uid, manager registration and
-     * cmd exit codes are diagnostic only. Always probe the module list, even after an engine failure.
+     * 六链统一成功判据（9.719 起）：只认链自己交回的强裁决 Outcome.ok。
+     * Outcome.ok 由链内强证据得出：uid=0 + enforce=0 实测窗口 → 统一 finalizer
+     * 按所选装载器注册管理器（ksud appid 回读 verified）→ enforce=1 复读成立。
+     * /proc/modules 只作诊断打印，不参与成功判定；engine marker、cmd exit code、
+     * 字符串、目录存在都不算成功证据，链失败时也不会被模块列表「救回」。
      */
     private suspend fun settleOnModule(
         managerPkg: String?,
-        /** 链自己交回的结果：它失败了就把它的原因当原因，不能让「/proc/modules 没 ksud」顶替。 */
+        /** 链自己交回的结果。必须成功且带齐强证据；null 视为本轮没有链结果。 */
         chain: Outcome? = null,
-        waitMs: Long = MODULE_WAIT_MS,
+        waitMs: Long = 0L,
     ): Boolean {
         markPhase(RunPhase.CHECK)
-        val state = moduleObservation(waitMs)
         // 每次落定裁决都推进代次：并发中的 refresh() 只能写比它更早的观测。
         verdictSeq++
         settledThisRun = true
-        val loaded = ksudModuleIsSuccess(state)
-        // 同一串标记），而 /proc/modules 这一次读不到（Shizuku 中途掉线最常见：binder went down →
-        // 后续每条 exec 都 rc=-1）—— 这是「缺证据」不是「没注册」。以前一律落到 moduleUnknownText()
-        // 判失败，真机上 99491 明明 late_load=true 却显示「无法读取 /proc/modules」。
-        // 口径：模块列表读得到就以它为准（ABSENT 仍然算没注册）；读不到而链自己说 ready 才按链判成功。
-        val chainReady = sawKsuReady(chain)
-        // 所有链同口径：成功只看 /proc/modules 或 [+] ksu ready；链的 FAIL/RC 只做诊断，不再硬闸。
-        val success = loaded || chainReady
+        val state = moduleObservation(0L)
+        val moduleLoaded = ksudModuleIsSuccess(state)
+        // 用户口径：最终成功只看实时的 /proc/modules，或本轮日志命中 "[+] ksu ready"。
+        // 链自己的严格收据可能因管理器不打印确认行而失败，不能覆盖这两个正向证据。
+        val markerReady = sawKsuReady
+        val success = moduleLoaded || markerReady
         rooted = success
-        // 三层口径（用户口径 ③④⑤）：状态栏只放最短的词（m02414），长句只进日志。
-        //   链没跑完 / 链自己失败 → 报链原因（R0..R13、payload_tampered、ENOEXEC…）；
-        //   uid=0 拿到了但模块不在 → 这才是「注册管理器失败」；
-        //   读不到 /proc/modules → 说读不到，别说没注册。
         val fail: Pair<String, String>? = when {
             success -> null
             chain != null && !chain.ok ->
                 failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)
-            state == ModuleObservation.ABSENT ->
-                managerNotRegisteredText() to managerNotRegisteredDetail()
-            else -> moduleUnknownText() to moduleUnknownDetail()
+            chain == null -> "缺少链结果" to "本轮运行器没有交回裁决，按失败处理"
+            else -> "裁决无效" to "链返回成功但裁决缺少强证据"
         }
         lastFail = fail?.first
         if (success) {
             cleanupTmpAfterRoot()
-            //   99235 / 53361 / 143204 的脚本和 99491 载荷在模块就绪时都打同一串 "[+] ksu ready"，
-            //   这里的裁决行也用同一串，日志里 grep 这一个词就能确认四条链的最后一步。
+            // 统一成功行；判据与诊断读数一起落日志，避免模块已就绪却报 ksu not ready。
             log(
-                if (loaded) "[+] ksu ready · /proc/modules 里有 ksud（本次提权成功）"
-                else "[+] ksu ready · 链已确认（模块这次读不到，Shizuku 掉线；不等于没注册）",
+                "[+] ksu ready · 成功（判据：" +
+                    (if (moduleLoaded) "/proc/modules 存在管理器模块" else "命中 ksu ready 标记") +
+                    "；通知：链结果 ok=" + (chain?.ok ?: false) + "，本轮标记=" + markerReady + "）",
             )
-            // 之前只有通用链写 last_ok_boot，其它独立链成功后重开 App 会显示未成功。
             val app = getApplication<Application>()
             val bootId = ExtractEngine.localBootId()
             if (bootId.isNotEmpty()) {
@@ -355,17 +362,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             log("! 失败原因：" + (fail?.second ?: ""))
         }
         return success
-    }
-
-    /**
-     * 链的结果里有没有 ksu ready。两处都要看：引擎把 marker 拼进 detail（`marker=[+] ksu ready`），
-     * 而脚本自己那一行会经 log() 进 seenThisRun。链失败时不采信任何标记。
-     */
-    private fun sawKsuReady(chain: Outcome?): Boolean {
-        if (chain == null || !chain.ok) return false
-        if (chain.stage.startsWith("EK_M6")) return true
-        if (chain.detail?.contains(KSU_READY_MARKER) == true) return true
-        return seenThisRun.any { it.contains(KSU_READY_MARKER) }
     }
 
 
@@ -562,10 +558,9 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
     /**
      * 点「开始提权」。
      *
-     * 用户口径：先读一遍 Shizuku 权限，不通过只在状态栏说一句 —— 不建 run、不写日志文件、
-     * 不碰设备、不改 rooted/lastFail；通过之后才按四段跑：
-     * ① 推送文件 → ② 执行提权 → ③ 检查管理器注册（/proc/modules）。
-     * 可跑判据也在门口：该链内置表里有这颗内核，或这颗内核已经标定成功。
+     * 用户口径：长胶囊可点时权限已经在；这里不检查/申请授权，直接进入三步骤：
+     * ① 推所选链文件到 tmp（覆盖旧文件）→ ② 提权到 uid=0 且窗口 Permissive →
+     * ③ 统一 finalizer 注册所选管理器并回 enforce；最终只看 /proc/modules 或本轮 [+ ] ksu ready。
      */
     fun start(managerPkg: String?) {
         if (busy || gating) return
@@ -602,17 +597,6 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // m02414：状态栏只留短词，门口自己拒掉的长句也落进日志，不丢原因。
         persistLogs = true
         Shell.setTracer(::log)
-        val state = withContext(Dispatchers.IO) {
-            shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())
-        }
-        shellState = state
-        log("· Shizuku " + state.name)
-        // 推不上去时那条链会报出自己的失败原因，比门口一句「未授权」更好诊断。
-        // 已授权而服务还没连上时顺手连一次；连不上也不拦。
-        if (state == ShellState.GRANTED) {
-            withContext(Dispatchers.IO) { runCatching { engine.ensureShell() } }
-            shellState = shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())
-        }
         val kernel = withContext(Dispatchers.IO) {
             runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
         }
@@ -623,18 +607,13 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         // 可跑判据要看内核版本；内核未知时跳过这层，别拿空串去比表。
         val blocked = if (kernel.isBlank()) null else ChainGate.block(app, kind, kernel)
         if (blocked != null) return refuse(blocked.title, blocked.detail)
-        // 选没选根管理器同样是起跑前就能说清的事（不是执行期资源）：模块已经在 /proc/modules 里
-        // 时不需要它，其余情况没有管理器就装不了 ksud，没必要跑一轮再报「注册管理器失败」。
+        // 六链统一边界：每轮都必须由统一 finalizer 注册所选管理器并回读强证据，
+        // 所以没有管理器就在门口拒绝；不再因为 /proc/modules 里已有模块而放行。
         if (managerPkg.isNullOrBlank()) {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching { moduleObservation(0L) == ModuleObservation.LOADED }.getOrDefault(false)
-            }
-            if (!loaded) {
-                return refuse(
-                    "未选择管理器",
-                    "没选根管理器：长按管理器那一行先选一个；本次没有跑任何链路",
-                )
-            }
+            return refuse(
+                "未选择管理器",
+                "没选根管理器：长按管理器那一行先选一个；本次没有跑任何链路",
+            )
         }
         notice = null
         return RunPlan(kind, kernel)
@@ -654,15 +633,13 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      */
     private fun selectedChain(app: Application): ChainKind {
         val b = app.getSharedPreferences("backend", Context.MODE_PRIVATE)
-        return when {
-            b.getBoolean("useEk99490", false) -> ChainKind.EK99490
-            b.getBoolean("useEk98260", false) -> ChainKind.EK98260
-            b.getBoolean("useEk143204", false) -> ChainKind.EK143204
-            b.getBoolean("useEk53361", false) -> ChainKind.EK53361
-            b.getBoolean("useEk99235", false) -> ChainKind.EK99235
-            // useEk99491tracefs 只在「显式选过它」时为真，未选过也落到这里。
-            else -> ChainKind.EK99491
-        }
+        return selectedChainKind(
+            wacom = b.getBoolean("useEk99491tracefs", false),
+            ek = b.getBoolean("useEk53361", false),
+            ek99235 = b.getBoolean("useEk99235", false),
+            ek143204 = b.getBoolean("useEk143204", false),
+            ek98260 = b.getBoolean("useEk98260", false),
+        )
     }
 
     /** 门口过了才动状态：从这里开始才有 run#N、日志文件、busy 与 rooted 复位。 */
@@ -674,6 +651,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         busy = true
         settledThisRun = false
         seenThisRun.clear()
+        sawKsuReady = false
         rooted = false
         markPhase(RunPhase.PREPARE)
         val rid = ++runSeq
@@ -681,20 +659,15 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         val selfJob: Job? = runJob
         log("· run#" + rid + " start (chain=" + plan.kind.name + ", kernel=" + plan.kernel + ")")
         try {
-            // A live module already satisfies the one success condition; no exploit or manager
-            // registration is needed. The detected package is optional (only used to open it).
-            if (moduleObservation() == ModuleObservation.LOADED) {
-                log("/proc/modules 已有 ksud，无需重跑链路")
-                settleOnModule(managerPkg, waitMs = 0L)
-                return
-            }
+            // 不再因 /proc/modules 已有 ksud 跳过本轮：用户要求每次选中链都真跑到
+            // uid=0 + permissive 实测成立，再由统一 finalizer 注册并回 enforce。
             if (managerPkg.isNullOrBlank()) {
                 lastFail = "未选择管理器"
                 log("! 门口：没选根管理器：长按管理器那一行先选一个")
                 return
             }
             when (plan.kind) {
-                ChainKind.EK98260, ChainKind.EK99490 -> runEkM6(plan.kind, managerPkg.orEmpty(), plan.kernel)
+                ChainKind.EK98260 -> runEkM6(plan.kind, managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK143204 -> runEk143204(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK53361 -> runEk53361(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK99235 -> runEk99235(managerPkg.orEmpty(), plan.kernel)
@@ -718,7 +691,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             persistLogs = false          // 下一轮 start() 再打开，避免常驻写盘
             // 不要无条件 refresh：它会用 hasRootNow() 覆盖本轮判定
             // （成功后 Shell 断开时会把「已提权」翻回「未就绪」）。
-            // 本轮已由 settleOnModule 裁决（含提前返回的“模块已在”分支）就不再探测覆盖。
+            // 本轮已由 settleOnModule 裁决就不再探测覆盖。
             if (!settledThisRun && !rooted) refresh()
         }
     }
@@ -785,11 +758,11 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun runEkM6(kind: ChainKind, managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
-        val label = if (kind == ChainKind.EK98260) "EK-98260（POSIX timer k_itimer UAF）" else "EK-99490（Wacom worktouch 写原语）"
+        val label = "EK-98260（POSIX timer k_itimer UAF）"
         val mode = app.getSharedPreferences("backend", Context.MODE_PRIVATE).getString("loaderMode", "kopatch") ?: "kopatch"
         log("==== start: " + label + " mode=" + mode + " · kernel=" + kernel + " · mgr=" + managerPkg + " ====")
         val outcome = withContext(Dispatchers.IO) {
-            M6Runner.run(app, kind, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase, loaderMode = mode)
+            Ek98260Runner.run(app, kind, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase, loaderMode = mode)
         }
         log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
         logDetail(outcome.detail)

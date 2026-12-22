@@ -502,6 +502,15 @@ private fun ColumnScope.FindMorphSurface(
     }
 }
 
+/** 找包页下载动作：未开始时两个入口并排，选中后只保留当前任务并单独居中。 */
+internal enum class ActiveDownload { NONE, FULL_OTA, BOOT_IMG }
+
+internal fun activeDownload(fullOtaActive: Boolean, bootActive: Boolean): ActiveDownload = when {
+    fullOtaActive -> ActiveDownload.FULL_OTA
+    bootActive -> ActiveDownload.BOOT_IMG
+    else -> ActiveDownload.NONE
+}
+
 @Composable
 private fun DlCapsule(
     backdrop: com.kyant.backdrop.Backdrop,
@@ -665,6 +674,10 @@ internal fun TabFind(
         label = "resultRadius",
     )
     val revealDownload = matched && (reducedMotion || morphLanded.value)
+    val activeDl = activeDownload(
+        fullOtaActive = FullOtaRunner.running || FullOtaRunner.complete || FullOtaRunner.error != null,
+        bootActive = d.running || d.complete || d.exiting || d.failed,
+    )
     val pct by animateFloatAsState(
         targetValue = d.percent / 100f,
         animationSpec = if (reducedMotion) androidx.compose.animation.core.snap() else UiTiming.progressBar(),
@@ -736,12 +749,14 @@ internal fun TabFind(
                 contentAlignment = Alignment.Center,
             ) {
                 if (d.visible) {
+                    val showFull = activeDl != ActiveDownload.BOOT_IMG
+                    val showBoot = activeDl != ActiveDownload.FULL_OTA
                     // 整包状态在 FullOtaRunner（boot 的仍在 UiStore 的 download 槽，互不影响）。
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        DlCapsule(
+                        if (showFull) DlCapsule(
                             backdrop = backdrop,
                             reveal = revealDownload,
                             visible = true,
@@ -756,12 +771,11 @@ internal fun TabFind(
                                 FullOtaRunner.running -> FullOtaRunner.cancel()
                                 FullOtaRunner.complete -> FullOtaRunner.dismissResult()
                                 else -> {
-                                    UiStore.toast("开始下载全量包")
                                     FullOtaRunner.start(ctx)
                                 }
                             }
                         }
-                        DlCapsule(
+                        if (showBoot) DlCapsule(
                             backdrop = backdrop,
                             reveal = revealDownload,
                             visible = d.visible,
@@ -774,11 +788,9 @@ internal fun TabFind(
                         ) {
                             when {
                                 d.failed -> if (UiStore.resetDownload() && UiStore.matchPackage() && UiStore.beginDownload()) {
-                                    UiStore.toast("开始下载 boot.img")
                                     DownloadRunner.start(ctx)
                                 }
                                 !d.started -> if (UiStore.beginDownload()) {
-                                    UiStore.toast("开始下载 boot.img")
                                     DownloadRunner.start(ctx)
                                 }
                                 else -> Unit
@@ -947,6 +959,12 @@ internal fun FloatingTabBar(
             else tween(360, easing = GlassMotion.EASE_OUT),
         label = "barEnterAlpha",
     )
+    // 入场期间整套底栏一起淡入；alpha 会生成离屏图层，必须给 glassBar 的
+    // 36dp 投影（向下偏移 14dp）留足纹理边界，否则底栏落定前阴影会被硬切。
+    // 落定后立即撤掉图层，恢复实时玻璃取样，与静止态完全一致。
+    val barAnimating by remember {
+        derivedStateOf { barOffset != 0.dp || barAlpha != 1f }
+    }
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -954,7 +972,10 @@ internal fun FloatingTabBar(
                 .fillMaxWidth()
                 .padding(start = 28.dp, end = 28.dp, bottom = bottomPad)
                 .offset(y = barOffset)
-                .alpha(barAlpha),
+                .then(
+                    if (barAnimating) Modifier.shadowSafeLayer(margin = 96.dp) { alpha = barAlpha }
+                    else Modifier
+                ),
         ) {
             BoxWithConstraints(
                 Modifier

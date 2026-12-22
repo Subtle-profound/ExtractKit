@@ -26,17 +26,13 @@ class SinglePayloadTest {
     private fun source(rel: String): String = dir("kotlin/com/extractkit/app/$rel").readText()
 
     @Test
-    fun assetsCarryNoRetired98260Payloads() {
+    fun assetsCarryTheCurrent98260PayloadOnly() {
         val root = assetsRoot()
-        assertFalse("payload/ek98260 目录必须不存在", File(root, "payload/ek98260").exists())
-        assertFalse("payload/fam 目录必须不存在", File(root, "payload/fam").exists())
-        val stray = root.walkTopDown().filter { it.isFile }
-            .filter { it.name.startsWith("ek98260") }
-            .map { it.relativeTo(root).invariantSeparatorsPath }.toList()
-        assertTrue("不允许再随包带 98260 字节: $stray", stray.isEmpty())
-        val rows = File(root, "SHA256SUMS.txt").readLines()
-            .filter { it.isNotBlank() && it.contains("ek98260") }
-        assertTrue("清单里不该再有 ek98260 行: $rows", rows.isEmpty())
+        assertFalse("旧 payload/fam 目录必须不存在", File(root, "payload/fam").exists())
+        assertFalse("旧 payload/m6 目录必须不存在", File(root, "payload/m6").exists())
+        assertTrue("payload/ek98260 必须随包", File(root, "payload/ek98260/scripts/ek98260_chain.sh").isFile)
+        val rows = File(root, "SHA256SUMS.txt").readLines().filter { it.isNotBlank() && it.contains("ek98260") }
+        assertTrue("新 98260 资产必须在清单里: $rows", rows.isNotEmpty())
     }
 
     @Test
@@ -82,7 +78,7 @@ class SinglePayloadTest {
         }
         val gate = source("ChainGate.kt")
         assertFalse("ChainKind.UID0 已删", gate.contains("ChainKind.UID0"))
-        assertEquals("门口已含六条链", 6, ChainKind.values().size)
+        assertEquals("门口已含五条链（99490 已删除）", 5, ChainKind.values().size)
         assertTrue(gate.contains("ChainKind.EK99491 ->"))
         assertTrue(gate.contains("ChainKind.EK143204 ->"))
     }

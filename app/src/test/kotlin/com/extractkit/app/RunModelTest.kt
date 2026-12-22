@@ -161,35 +161,28 @@ class RunModelTest {
     }
 
     @Test
-    fun everyRunningChainUsesOnlyTheLiveKsudModuleAsItsVerdict() {
+    fun everyRunningChainUsesOnlyItsOwnStrongEvidenceVerdict() {
         val src = java.io.File("src/main/kotlin/com/extractkit/app/RunModel.kt").readText()
         assertFalse(src.contains("moduleLoadedNow"))
         assertFalse(src.contains("= awaitKsudModuleLoaded"))
-        // One preflight read, one probe in the shared helper; every branch uses that helper.
-        // 三处 + 门口那一次（preflight 里判「模块已在，不需要管理器」）
-        assertEquals(4, Regex("moduleObservation\\(").findAll(src).count())
-        assertTrue(src.contains("if (moduleObservation() == ModuleObservation.LOADED)"))
-        // 一个定义 + 四个调用（三条链 + 门口那次「模块已在」早退）。
-        // 98937、CALIB 两条链删除后各少一个调用点。
-        // 9.682：第五条链（EK-143204）多一处调用点，5 → 6。
-        assertEquals(7, Regex("settleOnModule\\(").findAll(src).count())
-        // 每条链把自己的 Outcome 交给同一个裁决点：失败原因以链路自身为准。
-        assertEquals(6, Regex("settleOnModule\\(managerPkg, ").findAll(src).count())
+        // 用户口径：最终成功只看 /proc/modules 或本轮命中的 ksu ready 标记；仍不得跳过用户所选链。
+        assertTrue(src.contains("val success = moduleLoaded || markerReady"))
+        assertTrue(src.contains("val markerReady = sawKsuReady"))
+        assertFalse(src.contains("if (moduleObservation() == ModuleObservation.LOADED)"))
+        // 每次落定都会探一次模块作为诊断：1 定义 + 1 在 settleOnModule 内。
+        assertEquals(2, Regex("moduleObservation\\(").findAll(src).count())
+        // 一个定义 + 每处链裁决调用 settleOnModule(managerPkg, outcome)。
         assertEquals(5, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
         assertTrue(src.contains("failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)"))
-        assertTrue(src.contains("managerNotRegisteredText()"))
-        assertTrue(src.contains("moduleUnknownText()"))
         // 99491 tracefs raw 已固定禁用：RunModel 不再读取旧的 raw 开关，也不再有 raw 分支。
         assertFalse(src.contains("useEk99491TracefsRaw"))
         assertFalse(src.contains("runEk99491TracefsRaw"))
         assertFalse(src.contains("ChainKind.EK98937"))
         assertFalse(src.contains("settleOnModule(managerPkg = null)"))
-        // 9.693（用户 m13945）：模块列表读得到就以它为准；只有读不到（UNKNOWN）时才允许链自己的
-        // ksu ready 顶上 —— 真机上 Shizuku 中途掉线，99491 明明 late_load=true 却被判失败。
-        assertTrue(src.contains("val success = loaded || chainReady"))
-        assertFalse(src.contains("state == ModuleObservation.UNKNOWN && chainReady"))
+        // 最终裁决只由实时模块读数或本轮 ready 标记给出；失败链结果不能覆盖正向证据。
+        assertTrue(src.contains("val success = moduleLoaded || markerReady"))
         assertTrue(src.contains("rooted = success"))
-        assertTrue(src.contains("val state = moduleObservation(waitMs)"))
+        assertTrue(src.contains("val state = moduleObservation(0L)"))
         assertFalse(src.contains("rooted = outcome.ok"))
         assertFalse(src.contains("rootedNow"))
         assertFalse(src.contains("if (outcome.ok) moduleObservation"))
@@ -206,21 +199,26 @@ class RunModelTest {
     fun startRoutingOrderMatchesBackendLabelPriority() {
         val src = java.io.File("src/main/kotlin/com/extractkit/app/RunModel.kt").readText()
         val sel = src.substringAfter("private fun selectedChain(").substringBefore("private suspend fun beginRun")
-        val i53361 = sel.indexOf("ChainKind.EK53361")
-        val i99235 = sel.indexOf("ChainKind.EK99235")
-        val i99491 = sel.indexOf("ChainKind.EK99491")
-        // 53361 > 99235 > 99491 > 默认 uid0，与 backendOf() 的标签序一致；
-        // 标定链（ChainKind.CALIB）已整条删除，路由里不许再有它的分支。
-        assertFalse(sel.contains("ChainKind.CALIB"))
-        assertTrue(i53361 >= 0 && i99235 > i53361 && i99491 > i99235)
+        assertTrue(sel.contains("return selectedChainKind("))
+        assertTrue(sel.contains("b.getBoolean(\"useEk98260\", false)"))
+        val shared = src.substringAfter("internal fun selectedChainKind(").substringBefore("internal fun backendOf(")
+        assertFalse(shared.contains("ChainKind.CALIB"))
+        assertTrue(shared.indexOf("ChainKind.EK98260") < shared.indexOf("ChainKind.EK143204"))
+        assertTrue(shared.indexOf("ChainKind.EK143204") < shared.indexOf("ChainKind.EK53361"))
+        assertTrue(shared.indexOf("ChainKind.EK53361") < shared.indexOf("ChainKind.EK99235"))
+        assertTrue(shared.indexOf("ChainKind.EK99235") < shared.indexOf("ChainKind.EK99491"))
+        assertEquals(ChainKind.EK53361, selectedChainKind(ek = true, ek99235 = true))
+        assertEquals(ChainKind.EK99491, selectedChainKind())
+        assertEquals(ChainKind.EK99491, selectedChainKind(wacom = true))
         // 门口（用户 m01283 第 1/7 条）：Shizuku 三态 → 可跑判据 → 才 beginRun。
         val pre = src.substringAfter("private suspend fun preflight(").substringBefore("private fun selectedChain(")
         // 9.673（用户第 1 条）：授权不再是起跑门 —— 门口没有 ABSENT / NO_PERM 的拒绝分支了，
         // 没授权也照样把文件推上去，失败原因由链自己报（比门口一句「未授权」更好诊断）。
         assertFalse(pre.contains("ShellState.ABSENT"))
         assertFalse(pre.contains("ShellState.NO_PERM"))
-        // 已授权但服务还没连上时只做一次 best-effort 连接，连不上也不拦。
-        assertTrue(pre.contains("runCatching { engine.ensureShell() }"))
+        // 新口径（m01483）：门口不读授权、不连接 Shizuku；可点击即直接三步骤。
+        assertFalse(pre.contains("ensureShell"))
+        assertFalse(pre.contains("Shell.granted"))
         // 读不到内核版本只记一行，不拦：链拿到空串会自己报错。
         val blankKernel = pre.substring(pre.indexOf("if (kernel.isBlank())"), pre.indexOf("ChainGate.block"))
         assertTrue(pre.contains("if (kernel.isBlank())"))
@@ -228,7 +226,6 @@ class RunModelTest {
         assertFalse(blankKernel.contains("return null"))
         assertTrue(pre.indexOf("if (kernel.isBlank())") < pre.indexOf("ChainGate.block"))
         assertTrue(pre.indexOf("Chain.alive()") < 0)  // 不是在门口再造一个探测层
-        assertTrue(pre.contains("shellStateOf(Shell.alive(), Shell.granted(), Shell.connected())"))
         val start = src.substringAfter("fun start(").substringBefore("private suspend fun preflight")
         assertTrue(start.indexOf("preflight(app, managerPkg)") < start.indexOf("beginRun(app, plan, managerPkg)"))
         // 管理器选择也是起跑前就该说清的事：判在 preflight 里，beginRun 里只留兜底。

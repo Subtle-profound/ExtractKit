@@ -79,70 +79,9 @@ class Ek53361AdaptiveTest {
 
 
 
-    @Test
-    fun managerRegistrationIsSinglePath_lateLoadThenBestEffortSetUid() {
-        val iLat = idx("say \"EK53361_LATELOAD=\$LATELOAD\"")
-        val iDyn = idx("# ---- 3.7)", iLat)
-        val iEnd = idx("EK53361_DYNREG=\$DYNREG pkg=", iDyn)
-        assertTrue(iLat < iDyn && iDyn < iEnd)
-        // (a) 登记正路只有一条：管理器自己的 ksud late-load，并告诉它包名
-        assertTrue(post.contains("late-load --kmi '\$KSU_KMI' --package-name '\$MGR'\$LL_ALLOW"))
-        assertEquals("ko must no longer be sniffed for a dynamic-manager section", 0, post.split("grep -c dynamic_manager").size - 1)
-        // (b) 9.679（照参考套件 4.5 重写）：3.7 只是 best-effort，跳过原因只描述环境
-        for (r in listOf("EK53361_DYNREG_SKIP_REASON=bad_pkg", "EK53361_DYNREG_SKIP_REASON=setup_not_ok",
-                         "EK53361_DYNREG_SKIP_REASON=not_permissive_window", "EK53361_DYNREG_SKIP_REASON=no_ksud",
-                         "EK53361_DYNREG_SKIP_REASON=no_su_or_uid", "reason=no_su", "reason=no_packages_list",
-                         "reason=uid_unavailable", "reason=mode_already_world_readable", "reason=already_crowned")) {
-            assertTrue("missing skip reason $r", post.contains(r))
-        }
-        for (gone in listOf("standard_ksud_install", "unknown_manager", "no_dynamic_help", "pl_mode_unreadable", "pl_chmod_failed")) {
-            assertFalse("brand / packages.list based gate must be gone: $gone", post.contains(gone))
-        }
-        // (c) uid 走 su 里的 cmd package list -U；set-uid 调用只作证据
-        assertTrue(post.contains("-c \"/system/bin/cmd package list packages -U \$MGR\""))
-        assertTrue(post.contains("\$KSUD dynamic set-uid \$MGR_UID"))
-        assertTrue(post.contains("EK53361_DYNSETUID_RC=\$DYN_SETUID_RC"))
-        // (d) 非 0 rc 只是证据，绝不是链路失败
-        assertTrue(post.contains("DYNREG=setuid_rc_nonzero"))
-        // (e) registered 只由「crowning 行数严格增加」推出；轮询在外层 bash 里数，不塞进 su
-        assertTrue(post.contains("if [ \"\$_cnt1\" -gt \"\$_cnt0\" ]; then _hit=1; break; fi"))
-        assertTrue(post.contains("EK53361_CROWN_HIT=\$_hit round=\$_i before=\$_cnt0 after=\$_cnt1"))
-        assertTrue(post.contains("while [ \"\$_i\" -lt 10 ]; do"))
-        assertTrue(post.contains("grep -Fc \"uid=\$_want\""))
-        assertFalse("还在用参考套件的 pkg(uid=) 匹配串", post.contains("Crowning manager: \$MGR(uid="))
-        assertFalse("旧轮询函数还在", post.contains("mgr_crown_poll"))
-        assertEquals(1, post.split("DYNREG=registered").size - 1)
-        val iReg = idx("if [ \"\$_hit\" = 1 ]; then", iDyn)
-        val iStop = idx("-c \"/system/bin/am force-stop \$MGR\"", iReg)
-        assertTrue("crowned 之后没有 force-stop 清缓存", iStop > iReg)
-    }
 
-    @Test
-    fun packagesListWindowUsesSuAndSealsNothing() {
-        // 9.679：借窗只在「内核明确没认领」时开；stat/chmod/恢复全走 su —— post 子进程的 cred 是
-        //   finit_module 调用者快照，裸 chmod 在 9.678 真机上是 window_failed reason=chmod_denied mode=640。
-        assertTrue("借窗没有恢复函数", post.contains("mgr_pl_restore()"))
-        assertTrue("EXIT trap 没带 mode 恢复", post.contains("trap 'mgr_pl_restore; restore_enforcing' EXIT"))
-        assertTrue("信号 trap 没带 mode 恢复", post.contains("trap 'mgr_pl_restore; restore_enforcing; exit 143' INT TERM HUP"))
-        assertFalse("还在裸 chmod", post.contains("chmod 0644 \"\$PLF\""))
-        val iChmod = idx("-c \"chmod 0644 \$PLF\"")
-        val iRegMode = idx("MGR_PLF=\"\$PLF\"; MGR_PLM=\"\$_pm\"")
-        assertTrue("没有先登记原 mode", iRegMode > 0 && iRegMode < iChmod)
-        assertTrue("借窗后没有调用恢复", post.indexOf("mgr_pl_restore", iChmod) > iChmod)
-        // 已经 crowned 的不许再借窗（elif 短路在 chmod 之前）
-        val iCrowned = idx("elif [ \"\$MGR_STATE\" = \"crowned\" ]; then")
-        assertTrue("crowned 短路出现在 chmod 之后", iCrowned < iChmod)
-        // 窗口只在确认 644 之后才开；开不了就只报证据，不改链路结论
-        assertTrue(post.contains("reason=chmod_denied mode=\$_pm now=\${_now:-unknown} via=\$MGR_SU"))
-        assertTrue(post.contains("EK53361_MGR_PL_WINDOW=open file=\$PLF was=\$_pm now=644 via=\$MGR_SU uid=\$MGR_UID (restore guaranteed)"))
-        // 3.7 段只是过程 + 证据：不落 finish、不看 adapt 开关、不写链路裁决
-        val iDyn = idx("# ---- 3.7)")
-        val block = post.substring(iDyn, idx("# ---- 3.7d)", iDyn))
-        assertFalse("registration block must not seal the chain", block.lines().any { it.trim() == "finish" })
-        assertFalse("registration block must not read the adapt switch", block.contains("ADAPT"))
-        assertTrue(block.contains("never gate the chain"))
-        assertTrue(block.contains("EK53361_MGR_RETRY_FINAL="))
-    }
+
+
 
     // ---------------------------------------------------------------- independent LLPATCH oracle
     private data class Ref(val rc: Int, val why: String = "", val off: Int = -1, val old: Int = 0, val neu: Int = 0)

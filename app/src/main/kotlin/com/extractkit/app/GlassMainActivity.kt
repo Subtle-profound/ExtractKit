@@ -78,7 +78,7 @@ internal fun parseSuUid(output: String): Boolean =
         line.contains("uid=0(") || line.trim().startsWith("uid=0 ")
     }
 
-private val MANAGERS = linkedMapOf(
+internal val MANAGERS = linkedMapOf(
     "com.sukisu.ultra" to "SukiSU",
     "io.milksu.manager" to "MilkSU",
     "com.milkcode" to "MilkSU",
@@ -180,13 +180,12 @@ class GlassMainActivity : ComponentActivity() {
             var backendEk99235 by remember { mutableStateOf(backendPrefs.getBoolean("useEk99235", false)) }
             var backendEk143204 by remember { mutableStateOf(backendPrefs.getBoolean("useEk143204", false)) }
             var backendEk98260 by remember { mutableStateOf(backendPrefs.getBoolean("useEk98260", false)) }
-            var backendEk99490 by remember { mutableStateOf(backendPrefs.getBoolean("useEk99490", false)) }
     var backendEk by remember { mutableStateOf(backendPrefs.getBoolean("useEk53361", false)) }
             var backendEk99491tracefsMode by remember {
                 mutableStateOf(backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs")
             }
-            val adapt = remember(backendEk99491tracefs, backendEk99235, backendEk, backendEk143204, backendEk98260, backendEk99490, kernel) {
-                adaptLabel(kernel, backendEk99491tracefs, backendEk, backendEk99235, backendEk143204, backendEk98260, backendEk99490)
+            val adapt = remember(backendEk99491tracefs, backendEk99235, backendEk, backendEk143204, backendEk98260, kernel) {
+                adaptLabel(kernel, backendEk99491tracefs, backendEk, backendEk99235, backendEk143204, backendEk98260)
             }
             val choice = remember(model.rooted, sheet) {
                 val ov = managerOverride()
@@ -198,11 +197,11 @@ class GlassMainActivity : ComponentActivity() {
             }
             // 9.66x（用户 m03701）：53361 链不再限制管理器品牌 —— 注册交给管理器自己的
             // ksud late-load，谁装了都能用；forEk53361 现在永不返回 null，所以不再需要 ?: choice。
-            val runChoice = remember(backendEk, backendEk143204, backendEk98260, backendEk99490, sheet, model.rooted) {
+            val runChoice = remember(backendEk, backendEk143204, backendEk98260, sheet, model.rooted) {
                 when {
                     // 143204 与 53361 一样要吃管理器包里的 ksud（libksud.so / ksud 二进制），
                     // 所以同样先按 KSU 家族排序。
-                    backendEk || backendEk143204 || backendEk98260 || backendEk99490 -> ManagerChooser.forEk53361(
+                    backendEk || backendEk143204 || backendEk98260 -> ManagerChooser.forEk53361(
                         installedPkgs(), MANAGERS.keys.toList(), MANAGERS, managerOverride(),
                     )
                     else -> choice
@@ -308,7 +307,6 @@ class GlassMainActivity : ComponentActivity() {
                 backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235,
                 ek143204 = backendEk143204,
                 ek98260 = backendEk98260,
-                ek99490 = backendEk99490,
             ),
                 adaptLabel = adapt,
                 banner = model.banner,
@@ -324,30 +322,14 @@ class GlassMainActivity : ComponentActivity() {
                 onBanner = { handleBanner(model.banner.action) },
                 // 真跳 Shizuku（没装就跳商店），授权回来后按钮自动变回长形态再起跑。
                 // 授权正常时仍不看授权，起跑交给链自己的门口判据（9.673 用户第 1 条）。
-                onRun = {
-                    if (needsAuth) {
-                        model.log("! 环境受限：先完成 Shizuku 授权再开始提权")
-                        if (authAction == BannerAction.INSTALL_SHIZUKU) {
-                            launchShizuku()
-                        } else {
-                            model.requestPermission()
-                            model.openShizuku()
-                        }
-                    } else {
-                        model.start(runChoice.pkg)
-                    }
-                },
+                onRun = { model.start(runChoice.pkg) },
                 onBackend = { UiStore.openSheet(UiSheet.BACKEND) },
                 onManager = { UiStore.openSheet(UiSheet.MANAGER) },
                 onSupport = { UiStore.openSheet(UiSheet.SUPPORT) },
                 onKernel = { UiStore.openSheet(UiSheet.KERNEL) },
-                loaderLabel = when {
-                    backendEk99490 -> "仅 kopatch（固定）"
-                    loaderMode == "lateload" -> "ksud late-load"
-                    else -> "kopatch → finit_module"
-                },
-                loaderLocked = backendEk99490,
-                onLoader = { if (!backendEk99490) UiStore.openSheet(UiSheet.LOADER) },
+                loaderLabel = if (loaderMode == "lateload") "ksud late-load" else "kopatch → finit_module",
+                loaderLocked = false,
+                onLoader = { UiStore.openSheet(UiSheet.LOADER) },
             )
 
             // 关闭时保留最后一帧内容做「收下去」动画：sheet 变 null 但 held 还记着是谁
@@ -438,24 +420,24 @@ class GlassMainActivity : ComponentActivity() {
                         backendEk99235 = backendPrefs.getBoolean("useEk99235", false)
                         backendEk143204 = backendPrefs.getBoolean("useEk143204", false)
                         backendEk98260 = backendPrefs.getBoolean("useEk98260", false)
-                        backendEk99490 = backendPrefs.getBoolean("useEk99490", false)
             backendEk = backendPrefs.getBoolean("useEk53361", false)
                         backendEk99491tracefsMode = backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs"
                         loaderMode = backendPrefs.getString("loaderMode", "kopatch") ?: "kopatch"
                     })
                     SheetKind.MANAGER -> ManagerSheet(
-                        ek = backendEk || backendEk143204 || backendEk98260 || backendEk99490,
+                        ek = backendEk || backendEk143204 || backendEk98260,
                         onClose = { UiStore.closeSheet(); model.refresh() },
                     )
                     SheetKind.LOG -> LogSheet(onClose = { UiStore.closeSheet() }, memory = model.logs)
                     SheetKind.SUPPORT -> SupportSheet(onClose = { UiStore.closeSheet() })
                     SheetKind.KERNEL -> KernelSheet(
-                        wacom = backendEk99491tracefs,
-                        ek = backendEk,
-                        ek99235 = backendEk99235,
-                        ek143204 = backendEk143204,
-                        ek98260 = backendEk98260,
-                        ek99490 = backendEk99490,
+                        selected = selectedChainKind(
+                            wacom = backendEk99491tracefs,
+                            ek = backendEk,
+                            ek99235 = backendEk99235,
+                            ek143204 = backendEk143204,
+                            ek98260 = backendEk98260,
+                        ),
                         onClose = { UiStore.closeSheet() },
                     )
                     SheetKind.LOADER -> LoaderSheet(
@@ -468,62 +450,6 @@ class GlassMainActivity : ComponentActivity() {
                         },
                     )
                     null -> Unit
-                }
-            }
-            // ── 网页 #toast 玻璃提示层 ──
-            // 文案与 1800ms 停留时钟都在 ui-rust（show_toast / tick），这里只画进出过渡：
-            // opacity .22s ease + transform .28s cubic-bezier(.34,1.4,.5,1)，起点 translateY(14dp) scale(.96)。
-            val heldToast = remember { mutableStateOf("") }
-            SideEffect { if (ui.toast.isNotEmpty()) heldToast.value = ui.toast }
-            val toastDensity = LocalDensity.current
-            val toastPx = with(toastDensity) { 16.dp.toPx() }
-            val toastShape = remember(toastPx) { RoundedRectShape(toastPx) }
-            val toastOffset = with(toastDensity) { 18.dp.roundToPx() }
-            // 改成整层 alpha 恒为 1，只走缩放 + 上浮，颜色全程一致。退场仍淡出（走掉了就无所谓）。
-            val toastEnter = if (reducedMotion) {
-                androidx.compose.animation.EnterTransition.None
-            } else {
-                androidx.compose.animation.scaleIn(initialScale = 0.96f, animationSpec = GlassMotion.toastIn()) +
-                    androidx.compose.animation.slideInVertically(
-                        initialOffsetY = { toastOffset },
-                        animationSpec = tween<androidx.compose.ui.unit.IntOffset>(GlassMotion.TOAST_ENTER_MS, easing = GlassMotion.EASE_OUT),
-                    )
-            }
-            val toastExit = if (reducedMotion) {
-                androidx.compose.animation.fadeOut(animationSpec = tween(140, easing = GlassMotion.EASE_OUT))
-            } else {
-                androidx.compose.animation.fadeOut(animationSpec = tween(GlassMotion.TOAST_EXIT_MS, easing = GlassMotion.EASE_OUT)) +
-                    androidx.compose.animation.scaleOut(targetScale = 0.985f, animationSpec = GlassMotion.toastOut()) +
-                    androidx.compose.animation.slideOutVertically(
-                        targetOffsetY = { toastOffset },
-                        animationSpec = tween<androidx.compose.ui.unit.IntOffset>(GlassMotion.TOAST_EXIT_MS, easing = GlassMotion.EASE_OUT),
-                    )
-            }
-            val toastBottomPad = tabBarBottomPadding() + TAB_BAR_HEIGHT_DP.dp
-            Box(
-                Modifier.fillMaxSize().padding(bottom = toastBottomPad).clipToBounds(),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = ui.toast.isNotEmpty(),
-                    enter = toastEnter,
-                    exit = toastExit,
-                ) {
-                    val pal = paletteFor(EkTheme.mixCoarse)
-                    Box(
-                        Modifier.padding(bottom = 10.dp).glassSheet(
-                            pageBackdrop, toastShape, EkTheme.dark, static = false,
-                            castShadow = false,
-                        ).padding(horizontal = 18.dp, vertical = 12.dp),
-                    ) {
-                        Text(
-                            heldToast.value,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = pal.ink,
-                            maxLines = 2,
-                        )
-                    }
                 }
             }
             }
@@ -555,7 +481,6 @@ class GlassMainActivity : ComponentActivity() {
         ek99235: Boolean = false,
         ek143204: Boolean = false,
         ek98260: Boolean = false,
-        ek99490: Boolean = false,
     ): String = "已适配"
 
 
@@ -568,11 +493,11 @@ class GlassMainActivity : ComponentActivity() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
         }.getOrDefault(pkg)
 
-    private fun installedPkgs(): Set<String> =
+    internal fun installedPkgs(): Set<String> =
         packageManager.getInstalledPackages(0).map { it.packageName }.toSet()
 
     /** 手动指定的管理器：只要还装着就用它（选谁是用户的事，这里只清理「已卸载」的残留）。 */
-    private fun managerOverride(): String? {
+    internal fun managerOverride(): String? {
         val prefs = getSharedPreferences("manager", MODE_PRIVATE)
         val pkg = prefs.getString("pkg", null)?.takeIf { it.isNotBlank() } ?: return null
         val installed = runCatching { packageManager.getApplicationInfo(pkg, 0) }.isSuccess
@@ -828,7 +753,7 @@ private fun GlassHomeContent(
                 ) {
                     // 一左一右相向而来，碰一下再弹开：胶囊从左边、日志钮从右边
                     Box(Modifier.collideEnter(fromLeft = true, skip = entered)) {
-                        // 没授权时这颗是圆钮：onDenied 让它抖一下，并顺手把横幅那个动作做掉（去装 / 去授权）。
+                    // 没授权时这颗是圆钮：onDenied 只触发图标震动，不跳转、不申请权限、不写错误日志。
                         GlassMorphButton(
                             expanded = authorized,
                             glyph = MorphGlyph.BOLT,
@@ -837,7 +762,7 @@ private fun GlassHomeContent(
                             backdrop = backdrop,
                             enabled = !busy,
                             onClick = onRun,
-                            onDenied = onBanner,
+                            onDenied = {},
                         )
                     }
                     Spacer(Modifier.width(10.dp))

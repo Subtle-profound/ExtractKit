@@ -28,7 +28,7 @@ class EkKsymsSharedTest {
     fun theSharedDirectoryIsTheOnlyTableSource() {
         val dir = File(assetsRoot(), EkKsyms.ASSET_DIR)
         val files = dir.listFiles { f -> f.name.endsWith(".ksyms") }.orEmpty()
-        assertEquals(28, files.size)
+        assertEquals(30, files.size)
         for (f in files) {
             assertTrue(f.name, f.name.matches(Regex("ek-g[0-9a-f]{12}[.]ksyms")))
             assertTrue(f.name, f.length() > 4_000)
@@ -53,13 +53,11 @@ class EkKsymsSharedTest {
     fun kopatchCarriesTableAndSlideIntoFinalize() {
         val chain99235 = asset("payload/ek99235/ek99235_chain.sh")
         assertTrue(chain99235.contains("EXTRACTKIT_SLIDE"))
-        val post143204 = asset("payload/ek143204/ek143204_post.sh")
-        assertTrue(post143204.contains("EXTRACTKIT_SYMS"))
-        assertTrue(post143204.contains("EXTRACTKIT_SLIDE"))
-        assertTrue(post143204.contains("slide *= *0x[0-9a-f]*"))
+        // 143204 的链内 post 已删：驱动只透传符号表/管理器给统一 finalizer，由它抓 slide。
         val run143204 = asset("payload/ek143204/ek143204_run.sh")
         assertTrue(run143204.contains("EXTRACTKIT_SYMS"))
         assertTrue(run143204.contains("export EXTRACTKIT_MGR"))
+        assertTrue(run143204.contains("export EXTRACTKIT_FIN_DIR"))
         val fin = asset("stage/ek_finalize.sh")
         assertTrue(fin.contains("fail no_syms 12"))
         assertTrue(fin.contains("fail no_slide 13"))

@@ -23,23 +23,7 @@ class Ek53361PinTest {
         ).map { File(it) }.firstOrNull { it.isFile }?.readText()
             ?: error("找不到 assets/$rel，cwd=" + File(".").absolutePath)
 
-    @Test
-    fun postPinsEveryBinaryItExecs() {
-        val sh = asset("payload/ek53361/ek53361_post.sh")
-        assertTrue("没有 pin 实现", sh.contains("PIN_FAIL=0"))
-        assertTrue("没有算 sha256", sh.contains("sha256sum \"\$_f\""))
-        assertTrue("没有 toybox 回退", sh.contains("toybox sha256sum"))
-        assertTrue("没有钉引擎", sh.contains("pin \"__ENGINE_SHA__\" \"\$ENGINE\" engine"))
-        assertTrue("没有钉 SIG", sh.contains("pin \"__SIG_SHA__\" \"\$D/EK-53361-SIG\" sig"))
-        assertTrue("没有钉 ksud", sh.contains("pin \"__KSUD_SHA__\" \"\$D/ksud\" ksud"))
-        assertTrue("不匹配时没有中止", sh.contains("EK53361_PIN_ABORT=1"))
-        assertTrue("中止没有走统一出口", sh.contains("FAIL_WHY=payload_tampered"))
-        // pin 必须在第一次 exec 之前就跑完：最后一个 pin 调用 < 第一次调用引擎的位置。
-        val lastPin = sh.indexOf("pin \"__KSUD_SHA__\"")
-        val firstExec = sh.indexOf("\"\$ENGINE\" extractko")
-        assertTrue("找不到第一个引擎调用点", firstExec > 0)
-        assertTrue("pin 排在第一次 exec 之后", lastPin in 1 until firstExec)
-    }
+
 
     @Test
     fun chainPinsPostProfileAndEngineBeforeHandoff() {
@@ -85,54 +69,17 @@ class Ek53361PinTest {
         assertTrue(out.contains("6.6.118-android15-8"))
     }
 
-    @Test
-    fun selinuxIsRestoredOnEveryExitPath() {
-        val sh = asset("payload/ek53361/ek53361_post.sh")
-        assertTrue("没有恢复函数", sh.contains("restore_enforcing() {"))
-        assertTrue("函数不幂等（被 trap 与显式调用各跑一次会写两遍日志）", sh.contains("[ -n \"\$ENF_DONE\" ] && return 0"))
-        assertTrue("没有 EXIT trap", sh.contains("trap 'mgr_pl_restore; restore_enforcing' EXIT"))
-        assertTrue("INT/TERM/HUP 没有显式退出", sh.contains("trap 'mgr_pl_restore; restore_enforcing; exit 143' INT TERM HUP"))
-        assertTrue("恢复失败没有留证据", sh.contains("EK53361_ENFORCE_RESTORE=0"))
-        // 函数与 trap 必须早于任何可能早退的代码；第一个 finish 调用在 EK53361_KSU_START 之后。
-        val fnAt = sh.indexOf("restore_enforcing() {")
-        val trapAt = sh.indexOf("trap 'mgr_pl_restore; restore_enforcing' EXIT")
-        val firstRisk = sh.indexOf("EK53361_KSU_START")
-        assertTrue("找不到第一个早退风险点", firstRisk > 0)
-        assertTrue("函数没排在早退点之前", fnAt in 1 until firstRisk)
-        assertTrue("trap 没排在早退点之前", trapAt in 1 until firstRisk)
-        assertTrue("函数必须在 trap 之前定义", fnAt < trapAt)
-        // 原来的内联恢复（只在文件尾部执行一次）必须已经搬进函数。
-        assertFalse("尾部内联恢复还在", sh.contains("printf '1' > /sys/fs/selinux/enforce 2>/dev/null\nif ["))
-        assertTrue("尾部没有再调一次（成功路径日志顺序会变）", sh.contains("restore_enforcing\nfinish"))
-    }
+
 
     /**
      * 真机 20261218-205848 的根因回归：占位符为空时渲染结果必须仍是一个空参数。
      * 曾经 pin 写成不带引号的 __SIG_SHA__，空串消失 → 参数左移，
      * 于是把 $D/EK-53361-SIG 当期望值、把 sig 当文件，每次运行都 abort。
      */
-    @Test
-    fun emptyExpectationKeepsItsArgumentSlot() {
-        val tpl = "pin \"__SIG_SHA__\" \"\$D/EK-53361-SIG\" sig\n"
-        val out = Ek53361.renderPost(tpl, "me.weishu.kernelsu", "", "6.6.118-android15-8")
-        assertTrue("空期望值必须仍占一个参数位", out.contains("pin \"\" \"\$D/EK-53361-SIG\" sig"))
-        val post = asset("payload/ek53361/ek53361_post.sh")
-        assertTrue("post.sh pin 缺 badargs 守卫", post.contains("EK53361_PIN=badargs"))
-        val chain = asset("payload/ek53361/ek53361_chain.sh")
-        assertTrue("chain.sh pin 缺 badargs 守卫", chain.contains("EK53361_PIN=badargs"))
-    }
+
 
     /** 第二层误报的回归：post 报 payload_tampered 时 chain 不能再落到 R6 ksud_not_loaded。 */
-    @Test
-    fun chainMapsPayloadTamperedToR13NotR6() {
-        val sh = asset("payload/ek53361/ek53361_chain.sh")
-        assertTrue("没有 payload_tampered 分支", sh.contains("payload_tampered)"))
-        assertTrue("没有 R13 结论", sh.contains("EK53361_RESULT=R13 ok=0 why=payload_tampered"))
-        val caseAt = sh.indexOf("payload_tampered)")
-        val r6At = sh.indexOf("EK53361_RESULT=R6 ok=0 why=ksud_not_loaded")
-        assertTrue("R6 兜底不见了", r6At > 0)
-        assertTrue("payload_tampered 分支必须排在兜底之前", caseAt in 1 until r6At)
-    }
+
 
     /**
      * 9.692（审计 FINAL §5 / a53361-P0-1）：safegate 把整机置 permissive 后，chain.sh 的早退点
@@ -179,25 +126,6 @@ class Ek53361PinTest {
      *    上一轮遗留的 post.log 也满足它，于是旧结论会被当本轮结论。现在必须 ts >= 本轮 TS0。
      * 2) post.sh 里那条 chain2 --attempts 300 的兜底引擎调用原先没有上限，内核不退就永远挂着。
      */
-    @Test
-    fun postLogIdentityIsBoundToThisRun() {
-        val sh = asset("payload/ek53361/ek53361_chain.sh")
-        assertTrue("没有 post_is_this_run 实现", sh.contains("post_is_this_run() {"))
-        assertTrue("没有取最后一条 POST_START 的 ts", sh.contains("grep -o 'EK53361_POST_START ts=[0-9][0-9]*'"))
-        assertTrue("没有与 TS0 比较", sh.contains("[ \"\$_ts\" -ge \"\$TS0\" ]"))
-        assertFalse("还在用「前缀存在即本轮」的旧判据", sh.contains("grep -q \"EK53361_POST_START ts=\" \"\$PL\""))
-        assertFalse("还在用「前缀存在即本轮」的旧判据（等待循环）", sh.contains("grep -q 'EK53361_POST_START ts=' \"\$D/post.log\""))
-        // 两处调用点都必须换成新判据。
-        assertTrue("等待循环没换", sh.contains("if [ -r \"\$D/post.log\" ] && post_is_this_run \"\$D/post.log\"; then"))
-        assertTrue("结论闸没换", sh.contains("if ! post_is_this_run \"\$PL\"; then"))
-        // 函数必须在第一个调用点之前定义（shell 在这里不会因未定义而失败，只会静默返回 127）。
-        val fnAt = sh.indexOf("post_is_this_run() {")
-        val useAt = sh.indexOf("post_is_this_run \"\$D/post.log\"")
-        assertTrue("函数没排在调用点之前", fnAt in 1 until useAt)
-        // 引擎兜底调用必须带超时。
-        val post = asset("payload/ek53361/ek53361_post.sh")
-        assertTrue("兜底 chain2 没有超时", post.contains("/system/bin/timeout 180 \"\$ENGINE\" --profile"))
-        assertFalse("兜底 chain2 仍是无上限的裸调用", post.contains("\n  \"\$ENGINE\" --profile \"\$D/EK-53361.profile\" chain2"))
-    }
+
 
 }

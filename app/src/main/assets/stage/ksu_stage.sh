@@ -18,14 +18,10 @@
 echo "[ksu] start uid=$(id -u) selinux=$(getenforce)"
 grep -E '^(Cap|Seccomp|Uid|Gid)' /proc/self/status
 
-# 提前失败的分支都必须先把自己造成的全局状态还原，再退出——否则一次失败就把
-# 手机留在 Permissive，用户看到的是「装完什么都不对，只能重启」。
+# 统一退出助手。注意：ksu_stage.sh 自己不再写 /sys/fs/selinux/enforce —— enforce 的恢复与复验
+# 只归唯一收尾入口 ek_finalize.sh 做（先注册、后恢复、再复读确认 ==1），这里只记录当前值供诊断。
 leave() {
-  _e=$(cat /sys/fs/selinux/enforce 2>/dev/null)
-  if [ "$_e" = "0" ]; then
-    echo 1 > /sys/fs/selinux/enforce 2>/dev/null
-    echo "[ksu] selinux restored: enforce=$_e -> $(cat /sys/fs/selinux/enforce 2>/dev/null)"
-  fi
+  echo "[ksu] leave rc=$1; enforce=$(cat /sys/fs/selinux/enforce 2>/dev/null) left for ek_finalize to restore"
   exit "$1"
 }
 
@@ -59,6 +55,34 @@ KON=${EXTRACTKIT_KO_NAME:-kernelsu}
 case "$KON" in *.ko) KON=${KON%.ko} ;; esac
 [ -n "$KON" ] || KON=kernelsu
 echo "[ksu] mgr=$MGR app_root=$APP_ROOT dryrun=$DRYRUN register_only=$REGISTER_ONLY probe_only=$PROBE_ONLY mgr_uid=${MGR_UID_ENV:-?} ko=$KON"
+
+# ---- 注册强证据解析（唯一允许判定“已注册”的地方） ---------------------------------
+# 1) appid_confirmed <输出>：ksud 自己打印的 "set manager appid" 行，取箭头右侧（无箭头取冒号后），
+#    必须严格等于 $MGR 或数字 uid $MGR_UID_ENV；命中时输出该 appid 并返回 0。
+#    只认等值，不认子串/最后字段/rc=0/模块存在/upstream loaded 字样。
+# 2) kernel_appid_confirmed：回读内核模块参数 package_name / manager_package_name /
+#    manager_appid，严格等于 $MGR 或 $MGR_UID_ENV 时输出该值并返回 0。
+#    内核模块已把当前包名/uid 绑定到所选目标时，register-only 无需再 late-load；
+#    若已经明确打印了另一个 appid，则绝不拿内核旧值掩盖冲突。
+appid_confirmed() {
+  _ac_line=$(printf '%s\n' "$1" | tr -d '\r' | grep -i 'set manager appid' | tail -n 1)
+  [ -n "$_ac_line" ] || return 1
+  _ac=$(printf '%s\n' "$_ac_line" | sed 's/.*-> *//; s/^[^:=]*set manager appid[^:=]*[:=]* *//; s/[[:space:]]*$//')
+  [ -n "$_ac" ] || return 1
+  if [ "$_ac" = "$MGR" ]; then printf '%s\n' "$_ac"; return 0; fi
+  if [ -n "$MGR_UID_ENV" ] && [ "$_ac" = "$MGR_UID_ENV" ]; then printf '%s\n' "$_ac"; return 0; fi
+  return 1
+}
+kernel_appid_confirmed() {
+  for _kp in "/sys/module/$KON/parameters/package_name" "/sys/module/$KON/parameters/manager_package_name" "/sys/module/$KON/parameters/manager_appid" /sys/module/kernelsu/parameters/package_name /sys/module/kernelsu/parameters/manager_package_name /sys/module/kernelsu/parameters/manager_appid; do
+    [ -r "$_kp" ] || continue
+    _kv=$(cat "$_kp" 2>/dev/null | tr -d ' \t\r\n')
+    [ -n "$_kv" ] || continue
+    if [ "$_kv" = "$MGR" ]; then printf '%s\n' "$_kv"; return 0; fi
+    if [ -n "$MGR_UID_ENV" ] && [ "$_kv" = "$MGR_UID_ENV" ]; then printf '%s\n' "$_kv"; return 0; fi
+  done
+  return 1
+}
 
 # 能不能读 APP_ROOT：shell 域读不了 /data/app，只有 root 能，必须报出来，
 # 否则 App 自检会把"没权限"误显示成"缺 ksud"。
@@ -554,7 +578,8 @@ ksu_unload() {
 
 # 8b) 9.289：只改管理器 appid，不再 insmod。
 #     前提：payload 已经 load 了 kernelsu.ko，模块在位但 appid 指向它自己认的包名。
-#     判据：管理器自己的 ksud 输出 "set manager appid" 或 rc=0；成功写 mgr_registered 供 verify 读。
+#     判据：管理器自己的 ksud 输出严格的 "set manager appid" 等值行（包名或 uid）；rc=0 不算。
+#     成功后写 mgr_registered 并输出 EK_STAGE_REGISTERED 强证据行；enforce 留给 ek_finalize.sh。
 if [ "$REGISTER_ONLY" = "1" ]; then
   echo "[ksu] register-only: kernelsu already in /proc/modules (count=$(grep -c "^$KON " /proc/modules))"
   echo "[ksu] register-only: target manager $MGR uid=${MGR_UID_ENV:-?(unknown)}"
@@ -563,9 +588,19 @@ if [ "$REGISTER_ONLY" = "1" ]; then
   UNLOAD_TRIED=0
   REG_N=0
   REG_OK=0
+  REG_OK_EV=ksud_appid
   REG_HITS=0
   LAST_APPID=""
   UNVER=0
+  # 已加载模块可能本来就把 appid 绑定到所选管理器（例如 payload 已写入目标包名）。
+  # 此时 late-load 会静默返回 rc=0；先回读内核参数，严格等值即可直接确认，避免无谓 unload。
+  _initial_appid=$(kernel_appid_confirmed)
+  if [ -n "$_initial_appid" ]; then
+    REG_OK=1
+    REG_OK_APPID=$_initial_appid
+    REG_OK_EV=kernel_param
+    echo "[ksu] register: module already bound to target $MGR (kernel_param=$_initial_appid); no late-load needed"
+  fi
   # 第二次起直接报 budget 耗尽 —— 9.255/9.291 的多 flag 阶梯等于不存在，
   # 第一组 flag 不对就永远注册不上。现在预算覆盖一整条阶梯（默认 8 次），
   # 可用 EXTRACTKIT_REG_MAX 覆盖；耗尽后仍然硬停，避免无限重试。
@@ -592,45 +627,41 @@ if [ "$REGISTER_ONLY" = "1" ]; then
     echo "[ksu] register try $REG_N rc=$_rc"
     _first=$(printf '%s\n' "$_out" | sed -n '1p')
     [ -n "$_first" ] && echo "[ksu] register try $REG_N first: $_first"
-    _line=$(printf '%s\n' "$_out" | grep -i 'set manager appid' | tail -n 1)
+    _appid=$(appid_confirmed "$_out")
+    _line=$(printf '%s\n' "$_out" | tr -d '\r' | grep -i 'set manager appid' | tail -n 1)
     if [ -n "$_line" ]; then
       REG_HITS=$((REG_HITS + 1))
       echo "[ksu] register try $REG_N appid: $_line"
-      _tgt=$(printf '%s\n' "$_line" | sed 's/.*-> *//; s/ *$//')
-      # 有的构建只打 "set manager appid: <pkg>"（没有箭头），那时 _tgt 是整行，
-      # 严格相等直接把它判成 rejected —— 于是明明注册成功却继续换 flag 重试。
-      # 这里再取一次「最后一个字段」（按空格/冒号切），两种形态都能命中；
-      # 仍然只做等值比较，绝不靠子串，免得把 "requested <pkg>" 当成成功。
-      _last=$(printf '%s\n' "$_line" | sed 's/.*[ :]//; s/[ ,;].*$//')
-      LAST_APPID=$_tgt
-      if [ "$_tgt" = "$MGR" ] || [ "$_last" = "$MGR" ]; then
-        return 0
-      fi
-      if [ -n "$MGR_UID_ENV" ] && { [ "$_tgt" = "$MGR_UID_ENV" ] || [ "$_last" = "$MGR_UID_ENV" ]; }; then
-        return 0
-      fi
-      echo "[ksu] register try $REG_N rejected: appid=$_tgt is not $MGR"
-      return 1
+      LAST_APPID="$_line"
     fi
-    # manager is recognised by the kernel (throne_tracker + apk signature),
-    # and late_load.rs only reports "kernelsu.ko loaded successfully!" or
-    # "KernelSU already loaded, skip loading ko".  Accept those two strings
-    # when the module is really listed in /proc/modules, instead of demanding
-    # a line that build never prints.
-    _up=$(printf '%s\n' "$_out" | grep -iE 'kernelsu\.ko loaded successfully|KernelSU already loaded, skip loading ko' | tail -n 1)
-    if [ -n "$_up" ]; then
-      echo "[ksu] register try $REG_N upstream: $_up"
-      if grep -q "^$KON " /proc/modules; then
-        LAST_APPID="$MGR (upstream late-load, kernel-side manager tracking)"
-        return 0
-      fi
-      echo "[ksu] register try $REG_N upstream said loaded but /proc/modules has no kernelsu"
-    fi
-    if [ "$_rc" = 0 ] && grep -q "^$KON " /proc/modules; then
-      # ksud 不同版本对 set manager 成功不打印 appid 行；模块在 /proc/modules 即成功，appid 仅诊断
-      LAST_APPID="$MGR (rc=0 + module_live; appid string absent)"
-      echo "[ksu] register try $REG_N rc=0 module_live=1 appid=diagnostic-only"
+    if [ -n "$_appid" ]; then
+      # 唯一强判据：ksud 自己的 appid 确认行严格等于目标管理器（包名或 uid）。
+      REG_OK_APPID=$_appid
+      echo "[ksu] register try $REG_N confirmed appid=$_appid (ksud_appid, rc=$_rc)"
       return 0
+    fi
+    # 静默 rc=0 的新版 ksud 不再打印确认行：只接受内核参数对目标的严格回读；
+    # 若输出明确指向另一个管理器则保持拒绝，不用旧参数覆盖冲突证据。
+    if [ -z "$_line" ]; then
+      _kernel_appid=$(kernel_appid_confirmed)
+      if [ -n "$_kernel_appid" ]; then
+        REG_OK_APPID=$_kernel_appid
+        REG_OK_EV=kernel_param
+        echo "[ksu] register try $REG_N confirmed appid=$_kernel_appid (kernel_param readback, rc=$_rc)"
+        return 0
+      fi
+    fi
+    if [ -n "$_line" ]; then
+      echo "[ksu] register try $REG_N rejected: appid line is not $MGR (${MGR_UID_ENV:-?})"
+    fi
+    # 以下一律不算注册成功（/proc/modules 只说明模块在内核里）：
+    #   - ksud 打印 "set manager appid" 但目标不是 $MGR / $MGR_UID_ENV
+    #   - upstream 字样 "kernelsu.ko loaded successfully" / "KernelSU already loaded, skip loading ko"
+    #   - rc=0 但没有任何 appid 确认行
+    # rc=0 且无确认只说明“可能覆盖了但无法证明”，记 UNVER，最终 exit=6。
+    if [ "$_rc" = 0 ]; then
+      UNVER=1
+      echo "[ksu] register try $REG_N rc=0 without confirmed appid -> NOT accepted as registered"
     fi
     return 1
   }
@@ -658,17 +689,13 @@ if [ "$REGISTER_ONLY" = "1" ]; then
     if [ "$_pn" = 1 ]; then
       reg_call "$_b" late-load --package-name "$MGR"; _rr=$?
       [ "$_rr" = 0 ] && return 0
-      [ "$_rr" = 2 ] && _r=2
     fi
     if [ "$_as" = 1 ]; then
       reg_call "$_b" late-load --allow-shell; _rr=$?
       [ "$_rr" = 0 ] && return 0
-      [ "$_rr" = 2 ] && _r=2
     fi
     reg_call "$_b" late-load; _rr=$?
     [ "$_rr" = 0 ] && return 0
-    [ "$_rr" = 2 ] && _r=2
-    [ "$_r" = 2 ] && UNVER=1
     return 1
   }
   CAND_LIST="$KSUD"
@@ -685,6 +712,7 @@ if [ "$REGISTER_ONLY" = "1" ]; then
   echo "[ksu] register: $(printf '%s\n' $CAND_LIST | grep -c .) candidate(s) queued (best first)"
   REG_IDX=0
   for _c in $CAND_LIST; do
+    [ "$REG_OK" = 1 ] && break
     REG_IDX=$((REG_IDX + 1))
     if [ -f "$_c" ] && cp "$_c" "$BIN_DIR/cand$REG_IDX.new" 2>/dev/null && chmod 755 "$BIN_DIR/cand$REG_IDX.new" 2>/dev/null && mv -f "$BIN_DIR/cand$REG_IDX.new" "$BIN_DIR/cand$REG_IDX" 2>/dev/null && is_bin "$BIN_DIR/cand$REG_IDX"; then
       _run="$BIN_DIR/cand$REG_IDX"
@@ -699,13 +727,7 @@ if [ "$REGISTER_ONLY" = "1" ]; then
       break
     fi
   done
-  # 最终判据只看 /proc/modules：ksud 各版本对 set manager 的回包/退出码各不相同，
-  # 只要模块在内核里就当作已注册，appid 字符串与 register rc 仅作诊断。
-  if [ "$REG_OK" = 0 ] && grep -q "^$KON " /proc/modules; then
-    REG_OK=1
-    LAST_APPID="$MGR (module_live; appid string diagnostic-only)"
-    echo "[ksu] register: module live in /proc/modules; treat as registered"
-  fi
+  # 没有任何“模块活着就补记成功”的兜底：REG_OK=1 只来自 ksud appid 行或内核参数严格等值。
   if [ "$REG_OK" = 0 ] && [ "$UNVER" = 1 ]; then
     echo "[ksu] register: rc=0 seen but no verifiable appid line; cannot prove the override"
     echo "[ksu] exit=6 (appid unverified)"
@@ -722,11 +744,11 @@ if [ "$REGISTER_ONLY" = "1" ]; then
   mkdir -p "$PROBE_DIR" 2>/dev/null
   printf '%s:%s\n' "$MGR" "${MGR_UID_ENV:-?}" > "$PROBE_DIR/mgr_registered" 2>/dev/null
   chmod 0666 "$PROBE_DIR/mgr_registered" 2>/dev/null
-  echo "[ksu] manager appid now: ${LAST_APPID:-?} (requested $MGR; payload default replaced by our late-load)"
+  echo "[ksu] manager appid now: ${REG_OK_APPID:-?} (requested $MGR; evidence=$REG_OK_EV)"
   echo "[ksu] manager registered: $MGR (${MGR_UID_ENV:-?}) via $(basename "$KSUD")"
-  echo 1 > /sys/fs/selinux/enforce 2>/dev/null
-  echo "[ksu] enforce=$(getenforce)"
-  exit 0
+  # 机器可读强证据行（由 ek_finalize.sh 复核后消费）；enforce 由 finalize 统一恢复并复验。
+  echo "EK_STAGE_REGISTERED mgr=$MGR appid=${REG_OK_APPID:-$MGR} evidence=$REG_OK_EV"
+  leave 0
 fi
 
 # 8) 已加载就别重复 late-load（包名在加载时定死，换管理器要重启）
@@ -735,14 +757,21 @@ if grep -q "^$KON " /proc/modules; then
   repair_adb_tree
   if [ -n "$KSUD" ] && [ -x "$KSUD" ] && ksu_unload "$KSUD"; then
     echo "[ksu] unloaded the preloaded module; re-loading with our manager"
-    _r1=$("$KSUD" late-load --package-name "$MGR" --allow-shell 2>&1); _rc1=$?
+    if [ -n "$RUNTO" ]; then _r1=$($RUNTO "$KSUD" late-load --package-name "$MGR" --allow-shell 2>&1); else _r1=$("$KSUD" late-load --package-name "$MGR" --allow-shell 2>&1); fi
+    _rc1=$?
     printf '%s\n' "$_r1" | head -n 12 | sed 's/^/[ksu]   /'
     echo "[ksu] re-load rc=$_rc1 module_now=$(grep -c "^$KON " /proc/modules)"
     if grep -q "^$KON " /proc/modules; then
-      ksu_relabel /data/adb/ksud 2>/dev/null
-      echo 1 > /sys/fs/selinux/enforce 2>/dev/null
-      echo "[ksu] manager registered by re-load: $MGR (enforce=$(getenforce))"
-      exit 0
+      # 模块回来不等于注册成功：re-load 参数带了 --package-name $MGR，还必须有严格 appid 证据。
+      _re_appid=$(appid_confirmed "$_r1"); _re_ev=ksud_appid
+      if [ -z "$_re_appid" ]; then _re_appid=$(kernel_appid_confirmed); _re_ev=kernel_param; fi
+      if [ -n "$_re_appid" ]; then
+        ksu_relabel /data/adb/ksud 2>/dev/null
+        echo "[ksu] manager registered by re-load: $MGR (appid=$_re_appid evidence=$_re_ev)"
+        echo "EK_STAGE_REGISTERED mgr=$MGR appid=$_re_appid evidence=$_re_ev"
+        leave 0
+      fi
+      echo "[ksu] re-load left module live but no strict appid evidence; NOT registered"
     fi
   fi
   echo "[ksu] kernelsu already running; $MGR becomes registered only after reboot"
@@ -771,9 +800,15 @@ if [ -w "$SIGF" ]; then
     SIGV=""
   fi
 fi
-# 一次尝试：参数里已经带好 flag；成功标准是 /proc/modules 里真的出现 kernelsu
+# 一次尝试：参数里已经带好 flag；注册成功的唯一标准 = 模块在 /proc/modules 且拿到严格 appid 强证据：
+#   - ksud 本次输出 "set manager appid" 严格等于 $MGR / $MGR_UID_ENV（evidence=ksud_appid），或
+#   - fresh late-load（flags 必须含 --package-name $MGR）后内核参数回读严格等值（evidence=kernel_param）。
+# 模块出现但拿不到强证据 → unverified，绝不算成功。
 TRY_N=0
 LAST_RC=1
+TRY_UNVER=0
+VERIFY_APPID=""
+VERIFY_EV=""
 # 而这里每层最多 4 s（RUNTO）+ 0.9 s 轮询，8 层就能顶满；没有预算的话
 # 一个 hang 住的 ksud 会让 stage 永远不写 done，看起来像「内核不适配」。
 STAGE_T0=$(date +%s 2>/dev/null)
@@ -786,29 +821,53 @@ stage_elapsed() {
 }
 try_load() {
   TRY_N=$((TRY_N + 1))
+  VERIFY_APPID=""
+  VERIFY_EV=""
   _el=$(stage_elapsed)
   if [ "$_el" -ge 30 ]; then
     echo "[ksu] stage time budget spent ($_el s) -> stop the ladder at try=$TRY_N"
     return 1
   fi
-  echo "[ksu] late-load try=$TRY_N flags=$* (t+$_el s)"
+  _has_pn=0
+  case " $* " in *" --package-name $MGR "*) _has_pn=1 ;; esac
+  echo "[ksu] late-load try=$TRY_N flags=$* pn=$_has_pn (t+$_el s)"
   # 没有 PIPESTATUS，LAST_RC 会退化成 tail 的 0（假成功）。改成先取输出再取 rc。
   # 注释说的「每层最多 4 s」其实没生效，一个卡住的 ksud 会把 30 s 预算烧完才走。
   if [ -n "$RUNTO" ]; then _out=$($RUNTO "$KSUD" late-load "$@" 2>&1); else _out=$("$KSUD" late-load "$@" 2>&1); fi
   LAST_RC=$?
-  printf '%s\n' "$_out" | tail -n 6
+  printf '%s\n' "$_out" | tail -n 6 | sed 's/^/[ksu]   /'
   echo "[ksu] late-load try=$TRY_N rc=$LAST_RC"
   # 模块 init 有延迟：立刻 grep 往往还是空的（9.200 真机上就是这样，
   # 四条全报 rc=0 失败、结尾又打 KSU_LOADED）。这里等 0.3s，最多查 3 次。
   _i=0
   while [ $_i -lt 3 ]; do
-    if grep -q "^$KON " /proc/modules; then
-      echo "[ksu] try=$TRY_N ok (/proc/modules shows kernelsu)"
-      return 0
-    fi
+    grep -q "^$KON " /proc/modules && break
     _i=$((_i + 1))
     sleep 0.3
   done
+  if ! grep -q "^$KON " /proc/modules; then
+    echo "[ksu] try=$TRY_N module absent after late-load rc=$LAST_RC"
+    return 1
+  fi
+  echo "[ksu] try=$TRY_N module present in /proc/modules (not sufficient by itself)"
+  if [ "$_has_pn" != 1 ]; then
+    # 模块已在内核里但本次没带 --package-name $MGR：无法证明管理器注册。
+    TRY_UNVER=1
+    echo "[ksu] try=$TRY_N flags lack --package-name $MGR: module live but manager registration UNVERIFIED"
+    return 1
+  fi
+  _appid=$(appid_confirmed "$_out"); _ev=ksud_appid
+  if [ -z "$_appid" ]; then _appid=$(kernel_appid_confirmed); _ev=kernel_param; fi
+  if [ -n "$_appid" ]; then
+    VERIFY_APPID=$_appid
+    VERIFY_EV=$_ev
+    echo "[ksu] try=$TRY_N registered-verified appid=$_appid evidence=$_ev"
+    return 0
+  fi
+  # 模块已加载但 appid 未被严格证实：继续换 flag 不会重新加载（只会 already loaded），
+  # 只会烧时间并制造假成功；停梯，最终按 unverified 退出。
+  TRY_UNVER=1
+  echo "[ksu] try=$TRY_N module live but appid UNVERIFIED (no strict ksud line, kernel param != $MGR)"
   return 1
 }
 
@@ -850,6 +909,7 @@ TRY_OK=0
 TRY_WIN=""
 lvl() {
   [ "$TRY_OK" = 1 ] && return 0
+  [ "$TRY_UNVER" = 1 ] && return 0
   if try_load "$@"; then TRY_OK=1; TRY_WIN="$*"; fi
   return 0
 }
@@ -869,26 +929,29 @@ if [ "$TRY_OK" = 0 ] && [ "$CAP_AS" = 1 ]; then
 fi
 [ "$TRY_OK" = 0 ] && [ "$CAP_KMI" = 1 ] && lvl --kmi "$KMI"
 [ "$TRY_OK" = 0 ] && lvl
-echo "[ksu] late-load ladder ok=$TRY_OK winner=[$TRY_WIN] tries=$TRY_N"
-RC=$LAST_RC
-[ "$TRY_OK" = 1 ] && RC=0
-echo "[ksu] late-load rc=$RC tries=$TRY_N"
+echo "[ksu] late-load ladder ok=$TRY_OK winner=[$TRY_WIN] tries=$TRY_N unverified=$TRY_UNVER"
+VERDICT=missing
+if [ "$TRY_OK" = 1 ]; then
+  VERDICT=verified
+else
+  RC=$LAST_RC
+  echo "[ksu] late-load rc=$RC tries=$TRY_N"
+fi
 safe_restore
 if [ -n "$SIGV" ]; then
   echo "$SIGV" > "$SIGF" 2>/dev/null && echo "[ksu] sig_enforce restored=$SIGV"
 fi
-if [ "$RC" != 0 ]; then
+if [ "$TRY_OK" != 1 ] && [ "$RC" != 0 ]; then
   KO=$KO_PICK
   if [ -n "$KO" ]; then
-    echo "[ksu] fallback=insmod $KO"
+    echo "[ksu] fallback=insmod $KO (diagnostic load only; bare insmod cannot register the manager appid)"
     insmod "$KO" 2>&1 | tail -n 3
   fi
   if ! grep -q "^$KON " /proc/modules; then
-    safe_restore
     echo "[ksu] FATAL: late-load failed rc=$RC (no ladder level worked; this ksud rejects every flag set we detected)"
     leave 3
   fi
-  echo "[ksu] insmod ok; waiting for module ready"
+  echo "[ksu] module is live via fallback/insmod; manager registration still unverified"
 fi
 i=0
 while [ $i -lt 50 ]; do
@@ -896,9 +959,18 @@ while [ $i -lt 50 ]; do
   i=$((i+1))
   sleep 0.1
 done
-if grep -q "^$KON " /proc/modules; then echo KSU_LOADED; else echo KSU_MISSING; fi
-echo 1 > /sys/fs/selinux/enforce 2>/dev/null
-echo "[ksu] enforce=$(getenforce)"
+if grep -q "^$KON " /proc/modules; then
+  echo KSU_LOADED
+  [ "$VERDICT" = verified ] || VERDICT=unverified
+else
+  echo KSU_MISSING
+  VERDICT=missing
+fi
+if [ "$VERDICT" = missing ]; then
+  safe_restore
+  echo "[ksu] FATAL: $KON not present after late-load; manager $MGR not registered"
+  leave 3
+fi
 
 # ---- zero panic_on_oops / panic_on_warn inside this boot ----
 # An Android userspace reboot SIGKILLs every userspace process. Our parked fake-cred
@@ -917,3 +989,13 @@ for _k in panic_on_oops panic_on_warn; do
   timeout 3 su -c "echo 0 > $_p" 2>/dev/null || echo 0 > "$_p" 2>/dev/null
   echo "[ksu] $_k=$(cat "$_p" 2>/dev/null) (was ${_v:-unreadable})"
 done
+
+# ---- 唯一注册成功出口：强证据证明行 + rc=0；enforce 恢复交给 ek_finalize.sh ----
+case "$VERIFY_EV" in ksud_appid|kernel_param) ;; *) VERIFY_EV="" ;; esac
+if [ "$VERDICT" = verified ] && [ "$TRY_OK" = 1 ] && [ -n "$VERIFY_APPID" ] && [ -n "$VERIFY_EV" ]; then
+  echo "[ksu] manager registered: $MGR (${MGR_UID_ENV:-?}) evidence=$VERIFY_EV appid=$VERIFY_APPID"
+  echo "EK_STAGE_REGISTERED mgr=$MGR appid=$VERIFY_APPID evidence=$VERIFY_EV"
+  leave 0
+fi
+echo "[ksu] exit=6 (module live but manager appid unverified; enforce left for ek_finalize)"
+leave 6

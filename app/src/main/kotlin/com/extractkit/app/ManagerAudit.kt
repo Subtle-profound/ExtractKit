@@ -58,21 +58,41 @@ object ManagerAudit {
             ?: return@withContext false
         val finBytes = runCatching { ctx.assets.open(FINALIZE_ASSET).use { it.readBytes() } }.getOrNull()
             ?: return@withContext false
+        // 两个资产必须都来自 assets/stage/ 且非空：空脚本会让 finalize 的 stage_missing/装载全部失联。
+        if (stageBytes.isEmpty() || finBytes.isEmpty()) {
+            android.util.Log.w(
+                "ExtractKit",
+                "stage deploy: empty asset (ksu_stage.sh=" + stageBytes.size +
+                    " bytes, ek_finalize.sh=" + finBytes.size + " bytes)",
+            )
+            return@withContext false
+        }
+        // 资产路径与运行时环境变量严格同名：SCRIPT 即 EXTRACTKIT_STAGE 缺省值，
+        // FINALIZE_SCRIPT 即 ek_finalize.sh 的默认下发路径；两者必须每次一起覆盖旧版本。
         Shell.exec("mkdir -p $DIR 2>/dev/null; rm -f " + StreamLifecycle.quote(SCRIPT) + " " + StreamLifecycle.quote(FINALIZE_SCRIPT) + " 2>/dev/null")
         val push = Shell.pushFile(SCRIPT, stageBytes, executable = true)
-        if (push.first == 0) {
-            val pf = Shell.pushFile(FINALIZE_SCRIPT, finBytes, executable = true)
-            if (pf.first != 0) return@withContext false
-        }
         if (push.first != 0) {
             android.util.Log.w(
                 "ExtractKit",
-                "stage deploy: push failed rc=" + push.first +
+                "stage deploy: ksu_stage.sh push failed rc=" + push.first +
                     " err=" + push.second + " info=" + Shell.lastPushInfo,
             )
             return@withContext false
         }
-        android.util.Log.i("ExtractKit", "stage deploy: pushed " + Shell.lastPushInfo)
+        val pf = Shell.pushFile(FINALIZE_SCRIPT, finBytes, executable = true)
+        if (pf.first != 0) {
+            android.util.Log.w(
+                "ExtractKit",
+                "stage deploy: ek_finalize.sh push failed rc=" + pf.first +
+                    " err=" + pf.second + " info=" + Shell.lastPushInfo,
+            )
+            return@withContext false
+        }
+        android.util.Log.i(
+            "ExtractKit",
+            "stage deploy: pushed ksu_stage.sh -> " + SCRIPT + " (" + stageBytes.size +
+                " bytes), ek_finalize.sh -> " + FINALIZE_SCRIPT + " (" + finBytes.size + " bytes); info=" + Shell.lastPushInfo,
+        )
         true
     }
 }

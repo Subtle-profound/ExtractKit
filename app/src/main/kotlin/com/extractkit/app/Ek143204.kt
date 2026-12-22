@@ -14,14 +14,17 @@ import kotlinx.coroutines.ensureActive
  * 的 `uar`（静态链接、无依赖、C 源）。它按 profile 里的 38 个字段干活，跑完并不退出
  * （拿到 uid0 后进 `for(;;) pause()`），所以这里不能像 53361 那样「等引擎自然结束」。
  *
- * 分工固定为：
- *   1. run.sh（uid 2000）钉四个 sha、起 `uar --profile`、轮询 /proc/modules；
- *   2. uar 打穿内核后 fork 出 post.sh（uid 0），post.sh 打开 permissive、跑 stage/ksu_stage.sh
- *      的 late-load 阶梯、写 post.result，最后 kill 掉永挂的 uar；
- *   3. run.sh 把 uar/post 的尾部日志转出来，按 /proc/modules 给 EK143204_RESULT。
+ * 分工固定为（全六链统一边界）：
+ *   1. run.sh（uid 2000）钉 uar/profile/stage/finalizer 四个 sha、起 `uar --profile`、转发日志；
+ *   2. uar 只做提权：写原语把内核打到 uid=0 且 SELinux permissive 实测成立即停手，
+ *      fork/exec 统一的 finalizer（ek_finalize.sh），自己在日志里等交接回执；
+ *   3. finalizer（uid 0 子进程）按所选装载器（kopatch / lateload）注册管理器、回读强证据、
+ *      恢复 enforcing 并复验，输出唯一一条 EK_FINALIZE=OK|FAIL；
+ *   4. run.sh 只凭 uar.log 里的四件套（窗口实测 / finalizer OK / 交接回执 / ksu ready）给
+ *      EK143204_RESULT，不读 /proc/modules、不看目录或字符串。
  *
- * 复用的是 99491/99235 那条现成的 ksu_stage.sh（946 行，late-load 阶梯 + 注册 + 恢复
- * enforcing），不在 143204 目录里再抄一份。
+ * 复用的是六链共用的 ksu_stage.sh（注册阶梯）与 ek_finalize.sh（装载/注册/enforce 回写），
+ * 143204 目录里不再有 post.sh，也不再有链内 ksu_late_load。
  *
  * 现阶段的已知边界（真机未验证）：
  *  - profile 全部是离线从 boot 镜像生成，tested=false、verified=0；
@@ -34,14 +37,12 @@ internal object Ek143204 {
 
     private const val UAR_ASSET = "payload/ek143204/uar"
     private const val RUN_ASSET = "payload/ek143204/ek143204_run.sh"
-    private const val POST_ASSET = "payload/ek143204/ek143204_post.sh"
     /** 与 99491/99235 共用同一份 stage（不复制，避免两处实现漂移）。 */
     private const val STAGE_ASSET = "stage/ksu_stage.sh"
 
     private const val UAR = "$DIR/uar"
     private const val PROFILE = "$DIR/profile.json"
     private const val RUN = "$DIR/ek143204_run.sh"
-    private const val POST = "$DIR/post.sh"
     private const val STAGE = "$DIR/ksu_stage.sh"
     private const val FINALIZE_ASSET = "stage/ek_finalize.sh"
     private const val FINALIZE = "$DIR/ek_finalize.sh"
@@ -50,7 +51,7 @@ internal object Ek143204 {
     private const val LOADER_ASSET = "payload/ek-loader/ek-loader"
     private const val LOADER = "$DIR/ek-loader"
 
-    /** 上游默认 1800 s 运行上限，这里留同样的窗口；真机上多数时间花在堆编排与 late-load 重试。 */
+    /** 上游默认 1800 s 运行上限，这里留同样的窗口；真机上多数时间花在堆编排与提权原语重试。 */
     private const val DEADLINE_SEC = 1800L
 
     private const val EOF = "<<ek143204-eof>>"
@@ -71,8 +72,6 @@ internal object Ek143204 {
             ?: return Outcome(false, "EK143204_NO_UAR", "apk 里缺少 $UAR_ASSET")
         val runTpl = asset(ctx, RUN_ASSET)
             ?: return Outcome(false, "EK143204_NO_RUN", "apk 里缺少 $RUN_ASSET")
-        val post = asset(ctx, POST_ASSET)
-            ?: return Outcome(false, "EK143204_NO_POST", "apk 里缺少 $POST_ASSET")
         val stage = asset(ctx, STAGE_ASSET)
             ?: return Outcome(false, "EK143204_NO_STAGE", "apk 里缺少 $STAGE_ASSET")
         val fin = asset(ctx, FINALIZE_ASSET)
@@ -118,13 +117,13 @@ internal object Ek143204 {
             String(runTpl, Charsets.UTF_8),
             uarSha = sha256Hex(uar),
             profileSha = sha256Hex(prof),
-            postSha = sha256Hex(post),
             stageSha = sha256Hex(stage),
+            finalizeSha = sha256Hex(fin),
         ).toByteArray(Charsets.UTF_8)
 
         log("· ek143204: 内核 $kernel → profile $profLabel")
-        log("· ek143204: uar ${uar.size} B / profile ${prof.size} B / run ${run.size} B / post ${post.size} B / stage ${stage.size} B")
-        log("· ek143204: 管理器 $managerPkg（late-load 走 stage/ksu_stage.sh，与 99491 同一份）")
+        log("· ek143204: uar ${uar.size} B / profile ${prof.size} B / run ${run.size} B / stage ${stage.size} B / finalizer ${fin.size} B")
+        log("· ek143204: 管理器 $managerPkg（装载器 $mode；注册走 stage/ksu_stage.sh，与其余五链同一份）")
         if (mode == "kopatch" && ksyms == null)
             log("! ek143204: 没有 " + ksToken + " 的共用符号表，kopatch 会因缺符号失败；先标定本机或切 lateload")
 
@@ -143,7 +142,6 @@ internal object Ek143204 {
             Triple(UAR, uar, true),
             Triple(PROFILE, prof, false),
             Triple(RUN, run, true),
-            Triple(POST, post, true),
             Triple(STAGE, stage, true),
             Triple(FINALIZE, fin, true),
         )
@@ -214,7 +212,7 @@ internal object Ek143204 {
                     line.startsWith("EK143204_RESULT=") -> result = line.removePrefix("EK143204_RESULT=")
                     line.startsWith("EK143204_") -> notes.appendLine(line)
                     line.startsWith("· 等待") -> onStage("143204 载荷运行中" + line.removePrefix("· 等待").substringBefore("："))
-                    line.startsWith("[post]") -> onStage("143204 装 ksud")
+                    line.contains("EK-FINAL") -> onStage("143204 统一收尾")
                 }
             }
         } finally {
@@ -248,12 +246,12 @@ internal object Ek143204 {
     }
 
     /** 只填四个 sha 占位符；模板里每一处都是 `VAR=__X_SHA__`，故只接受 64 位小写 hex。 */
-    internal fun renderRun(template: String, uarSha: String, profileSha: String, postSha: String, stageSha: String): String =
+    internal fun renderRun(template: String, uarSha: String, profileSha: String, stageSha: String, finalizeSha: String): String =
         template
             .replace("__UAR_SHA__", hashWord(uarSha))
             .replace("__PROFILE_SHA__", hashWord(profileSha))
-            .replace("__POST_SHA__", hashWord(postSha))
             .replace("__STAGE_SHA__", hashWord(stageSha))
+            .replace("__FINALIZE_SHA__", hashWord(finalizeSha))
 
     private fun hashWord(v: String): String =
         if (v.length == 64 && v.all { (it in '0'..'9') || (it in 'a'..'f') }) v else ""

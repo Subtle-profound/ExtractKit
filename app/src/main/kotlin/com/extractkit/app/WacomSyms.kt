@@ -27,6 +27,18 @@ internal object WacomSyms {
 
     fun templateAsset(family: String?): String = if (family == "6.12") ASSET_612 else ASSET_66
 
+    /** 9.716: all manager ko UND imports + loader anchors (435 names); runtime calibration
+     *  uses this instead of the 22–28-name family template so future ko_patch symbols
+     *  never force another app update. Emitted by tools/gen-full-syms.py. */
+    const val UNION_ASSET: String = "symlib/UND_UNION.txt"
+
+    /** Name list from the packaged union asset; blank when absent. */
+    fun unionNames(text: String): List<String> = text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") }
+        .distinct()
+        .toList()
+
     /** Name column of a ko-syms table (headers and blanks skipped). */
     fun names(text: String): List<String> = text.lineSequence()
         .map { it.trim() }
@@ -59,6 +71,26 @@ internal object WacomSyms {
             append("# kernel_release: ").append(release).append('\n')
             append("# symbol_count: ").append(rows.size).append('\n')
             append("# note: link-time VAs; ko_patch adds the boot slide\n")
+            for (r in rows) append(r).append('\n')
+        }
+        return Built(text, rows.size, missing)
+    }
+
+    /** 9.716: build the full superset table from the 435-name union and this kernel's kallsyms. */
+    fun buildUnion(unionText: String, release: String, addrs: Map<String, Long>): Built {
+        val rows = ArrayList<String>()
+        val missing = ArrayList<String>()
+        for (n in unionNames(unionText)) {
+            val a = addrs[n] ?: 0L
+            if (a == 0L) { missing.add(n); continue }
+            rows.add(n + " " + java.lang.Long.toHexString(a))
+        }
+        rows.sort()
+        val text = buildString {
+            append("# format: 1\n")
+            append("# kernel_release: ").append(release).append('\n')
+            append("# symbol_count: ").append(rows.size).append('\n')
+            append("# note: full UND-union superset; ko_patch adds the boot slide\n")
             for (r in rows) append(r).append('\n')
         }
         return Built(text, rows.size, missing)

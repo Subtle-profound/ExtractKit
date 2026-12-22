@@ -80,11 +80,12 @@ class RunLogPipelineTest {
 
     @Test
     fun moduleIsCheckedThreeTimesThenTheRunIsSettled() {
-        // 1 秒窗口、500ms 间隔 ⇒ 最多三次探测；成功即以本次提权成功收尾。
-        assertEquals(3L, MODULE_WAIT_MS / MODULE_POLL_MS + 1L)
+        // 用户口径：落定裁决看实时 /proc/modules 或本轮命中的 ksu ready 标记。
         val src = main("RunModel.kt")
-        assertTrue(src.contains("observeKsudModule(waitMs, MODULE_POLL_MS)"))
-        assertTrue(src.contains("waitMs: Long = MODULE_WAIT_MS,"))
+        assertTrue(src.contains("val success = moduleLoaded || markerReady"))
+        assertFalse(src.contains("val success = loaded || chainReady"))
+        assertTrue(src.contains("settleOnModule("))
+        assertTrue(src.contains("val markerReady = sawKsuReady"))
         // 用户第 5 条：成功后不再自动拉起管理器 —— 整条 openManager 通路都不许回来。
         assertFalse(src.contains("openManager"))
         val ui = main("GlassMainActivity.kt")
@@ -189,38 +190,31 @@ class RunLogPipelineTest {
         assertTrue(disk.contains("fun name(): String = file.name"))
         assertFalse(disk.contains("timeFmt"))
         assertFalse(disk.contains("SimpleDateFormat(\"HH:"))
-        // 9.693（用户 m13945）：链自己打回 ksu ready、/proc/modules 这次读不到时按链判成功，
-        // 不许再把「缺证据」写成「没注册」（真机 99491 就栽在这条）。
+        // 用户口径：最终成功只认 /proc/modules 或 ksu ready 标记，且仍不得跳过所选链。
         val run = main("RunModel.kt")
-        assertTrue(run.contains("val chainReady = sawKsuReady(chain)"))
-        assertTrue(run.contains("val success = loaded || chainReady"))
+        assertTrue(run.contains("val success = moduleLoaded || markerReady"))
+        assertTrue(run.contains("val markerReady = sawKsuReady"))
+        assertFalse(run.contains("val success = loaded || chainReady"))
+        assertFalse(run.contains("/proc/modules 已有 ksud，无需重跑链路"))
         assertTrue(run.contains("internal const val KSU_READY_MARKER = \"[+] ksu ready\""))
     }
 
     @Test
-    fun buttonsSwapShapeWithShizukuAuthorization() {
-        // 9.675（用户口径，恢复 9.671）：授权状态决定形态 —— 没授权时「开始提权」缩成闪电圆钮、
-        // 「日志」摊成长胶囊；授权后反过来。点圆钮先抖一下，再去做横幅那件事（去装 / 去授权）。
-        val ui = main("GlassMainActivity.kt")
-        assertTrue(ui.contains("val authorized = !needsAuth"))
-        assertTrue(ui.contains("expanded = authorized,"))
-        assertTrue(ui.contains("expanded = !authorized,"))
-        assertTrue(ui.contains("onDenied = onBanner,"))
-        assertTrue(ui.contains("label = if (busy) \"执行中…\" else \"开始提权\","))
-        // 文案不再跟授权走（9.674 那套被用户否掉）
-        assertFalse(ui.contains("runLabel"))
-        // 9.688（m11905）：受限时点开始钮不再无反应 —— 直接跳 Shizuku（没装退商店再退官网），
-        // 授权正常时仍不看授权，起跑交给链自己的门口判据。
-        assertTrue(ui.contains("onRun = {"))
-        assertTrue(ui.contains("if (needsAuth) {"))
-        assertTrue(ui.contains("model.openShizuku()"))
-        assertTrue("Shizuku 跳转入口在", ui.contains("val launchShizuku: () -> Unit = {"))
-        assertTrue("没装 Shizuku 时回落到商店", ui.contains("market://details?id="))
-        assertTrue("商店也起不来时退到官网", ui.contains("https://shizuku.rikka.app/"))
-        assertTrue("装了就直接起它的前台入口", ui.contains("getLaunchIntentForPackage(SHIZUKU_PKG)"))
-        assertFalse(ui.contains("if (needsAuth) handleBanner(authAction) else model.start"))
-        // 回到前台重探一次授权（用户原话：包括从后台返回到前台）
-        assertTrue(ui.contains("if (event == Lifecycle.Event.ON_RESUME) model.refresh()"))
+    fun runButtonStartsWithoutAuthorizationCheckAndIsHostedByRust() {
+        // 9.730：按钮形态与动效由 Rust scene 绘制；开始按钮不检查 Shizuku 授权，点击即 model.start。
+        val host = main("RustUiHost.kt")
+        assertTrue(host.contains("fun run() {"))
+        assertTrue(host.contains("if (model.busy) return"))
+        assertTrue(host.contains("model.start(managerChoice().pkg)"))
+        assertTrue(host.contains("id == \"run\" -> run()"))
+        assertTrue(host.contains("BannerAction.INSTALL_SHIZUKU -> model.openShizuku()"))
+        val scene = java.io.File("ui-rust/src/scene.rs").let { f ->
+            listOf(f, java.io.File("extract-kit/ui-rust/src/scene.rs"), java.io.File("../ui-rust/src/scene.rs")).firstOrNull { it.isFile }?.readText()
+                ?: error("missing ui-rust/src/scene.rs")
+        }
+        assertTrue(scene.contains("if busy { \"\" } else { \"run\" }"))
+        assertTrue(scene.contains("self.button(hits, p, \"sheet:log\""))
+        assertFalse(scene.contains("authorized"))
     }
     /**
      * 9.693a（真机日志 extract-20261220-010945.log）：工作目录里残留了一个 chmod 不动的文件，
@@ -249,14 +243,19 @@ class RunLogPipelineTest {
         listOf(
             "src/main/assets/payload/ek99235/ek99235_chain.sh",
             "src/main/assets/payload/ek53361/ek53361_chain.sh",
-            "src/main/assets/payload/ek143204/ek143204_run.sh",
         ).forEach { p ->
             assertTrue("$p 没在模块就绪时打 [+] ksu ready", src(p).contains("echo \"[+] ksu ready\""))
         }
+        // 9.719：第五条链的 ready 只由 uar 在 finalizer 强证据通过后打印；驱动脚本自己不再打标。
+        val run143 = src("src/main/assets/payload/ek143204/ek143204_run.sh")
+        assertFalse("驱动不得自己打 ready", run143.contains("echo \"[+] ksu ready\""))
+        val uarFile = listOf("src/main/assets/payload/ek143204/uar", "app/src/main/assets/payload/ek143204/uar").map { java.io.File(it) }.first { it.isFile }
+        val uarBytes = uarFile.readBytes().toString(Charsets.ISO_8859_1)
+        assertTrue("uar 缺 ready 标记", uarBytes.contains("[+] ksu ready"))
+        assertTrue("uar 缺交接回执", uarBytes.contains("[+] uid=0 enforce=0 handoff verified"))
         val verdict = src("src/main/kotlin/com/extractkit/app/RunModel.kt")
-        assertTrue(verdict.contains("\"[+] ksu ready · /proc/modules 里有 ksud"))
-        // 9.693（用户 m13945）：读不到 /proc/modules 时（Shizuku 掉线）也要说清是「按链判」而不是沉默。
-        assertTrue(verdict.contains("链已确认（模块这次读不到，Shizuku 掉线；不等于没注册）"))
+        assertTrue(verdict.contains("\"[+] ksu ready · 成功（判据："))
+        assertFalse("判定不得再按模块/日志宽匹成功", verdict.contains("val success = loaded || chainReady"))
         assertTrue(src("src/main/kotlin/com/extractkit/app/ExtractEngine.kt").contains("markers = listOf(\"[+] ksu ready\")"))
     }
 }

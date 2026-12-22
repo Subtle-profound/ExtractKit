@@ -189,6 +189,83 @@ static int kallsyms_fill(struct table *want)
     return lines > 0 && nonzero == 0;
 }
 
+/* 9.719：把 .modinfo 整段复制到 ko 尾部并追加新 vermagic（GROW），
+ * 与 ek99491/ko_patch.c 的 patch_vermagic 同源。原槽放不下新 release 时
+ * 旧逻辑 too_long 放弃、ko 保留错误 vermagic → finit_module EPERM。
+ * 返回 0；state 经 out_state 回传，magic 经 vmg_out 回传。 */
+static int patch_vermagic_grow(struct blob *b, const char *release,
+                               const char **out_state, char *vmg_out, size_t vmg_cap)
+{
+    *out_state = "absent";
+    if (!release || !*release) return 0;
+
+    int idx = find_section(b, ".modinfo");
+    if (idx < 0) return 0;
+    Elf64_Shdr *ms0 = shdr(b, idx);
+    if (!ms0 || ms0->sh_type == SHT_NOBITS) { *out_state = "modinfo_bounds"; return 0; }
+    uint64_t old_off = ms0->sh_offset;
+    size_t old_size = (size_t)ms0->sh_size;
+    if (!in_range(b, b->p + old_off, old_size) || old_size == 0) {
+        *out_state = "modinfo_bounds"; return 0;
+    }
+
+    unsigned char *old = b->p + old_off;
+    char suffix[256] = {0};
+    for (size_t i = 0; i + 9 <= old_size; i++) {
+        if (memcmp(old + i, "vermagic=", 9) == 0) {
+            const char *v = (const char *)(old + i + 9);
+            size_t max = old_size - (i + 9);
+            size_t vl = strnlen(v, max);
+            const char *sp = memchr(v, ' ', vl);
+            if (sp) {
+                size_t sl = (size_t)(v + vl - sp);
+                if (sl >= sizeof(suffix)) sl = sizeof(suffix) - 1;
+                memcpy(suffix, sp, sl);
+                suffix[sl] = 0;
+            }
+            break;
+        }
+    }
+
+    char magic[512];
+    if (snprintf(magic, sizeof(magic), "%s%s", release, suffix) >= (int)sizeof(magic)) {
+        *out_state = "vermagic_len"; return 0;
+    }
+    size_t magic_len = strlen(magic);
+
+    size_t new_size = old_size + 10 + magic_len;   /* "vermagic=" + magic + NUL */
+    unsigned char *blob = (unsigned char *)malloc(new_size);
+    if (!blob) { *out_state = "oom"; return 0; }
+    memcpy(blob, old, old_size);
+
+    /* 旧键改名保留（zermagic=），避免内核读到两个 vermagic= 产生歧义 */
+    for (size_t i = 0; i + 9 <= old_size; i++)
+        if (memcmp(blob + i, "vermagic=", 9) == 0)
+            memcpy(blob + i, "zermagic=", 9);
+
+    memcpy(blob + old_size, "vermagic=", 9);
+    memcpy(blob + old_size + 9, magic, magic_len);
+    blob[old_size + 9 + magic_len] = 0;
+
+    size_t new_off = b->n;
+    unsigned char *grown = (unsigned char *)realloc(b->p, new_off + new_size);
+    if (!grown) { free(blob); *out_state = "oom"; return 0; }
+    b->p = grown;
+    memcpy(b->p + new_off, blob, new_size);
+    free(blob);
+    b->n = new_off + new_size;
+
+    /* realloc 后所有旧指针失效：按新 b 重算段表项 */
+    Elf64_Shdr *ms = shdr(b, idx);
+    if (!ms) { *out_state = "modinfo_bounds"; return 0; }
+    ms->sh_offset = new_off;
+    ms->sh_size = new_size;
+
+    snprintf(vmg_out, vmg_cap, "%s", magic);
+    *out_state = "rewritten";
+    return 0;
+}
+
 static int patch_cmd(int argc, char **argv)
 {
     if (argc < 4) return EK_USAGE;
@@ -338,42 +415,11 @@ static int patch_cmd(int argc, char **argv)
         }
     }
 
-    /* vermagic：只换 release 前缀，flags 尾巴保留原样 */
+    /* vermagic：GROW（与 ek99491 patch_vermagic 同源，9.719） */
     char vmg_out[256] = {0};
     const char *vmg_state = "absent";
-    int imi = find_section(&b, ".modinfo");
-    if (imi >= 0) {
-        Elf64_Shdr *ms = shdr(&b, imi);
-        if (ms && in_range(&b, b.p + ms->sh_offset, ms->sh_size)) {
-            char *p = (char *)(b.p + ms->sh_offset);
-            char *end = p + ms->sh_size;
-            while (p < end && *p) {
-                size_t len = strnlen(p, (size_t)(end - p));
-                if (len >= 9 && !strncmp(p, "vermagic=", 9)) {
-                    const char *old = p + 9;
-                    const char *sp = strchr(old, ' ');
-                    if (release && *release) {
-                        char tmp[256];
-                        if (sp) snprintf(tmp, sizeof(tmp), "%s%s", release, sp);
-                        else snprintf(tmp, sizeof(tmp), "%s", release);
-                        if (strlen(tmp) > len - 9) {
-                            vmg_state = "too_long";
-                        } else {
-                            memset(p + 9, 0, len - 9);
-                            memcpy(p + 9, tmp, strlen(tmp));
-                            snprintf(vmg_out, sizeof(vmg_out), "%s", tmp);
-                            vmg_state = "rewritten";
-                        }
-                    } else {
-                        snprintf(vmg_out, sizeof(vmg_out), "%s", old);
-                        vmg_state = "kept";
-                    }
-                    break;
-                }
-                p += len + 1;
-            }
-        }
-    }
+    if (patch_vermagic_grow(&b, release, &vmg_state, vmg_out, sizeof(vmg_out)) != 0)
+        vmg_state = "vermagic_failed";
 
     int versions_stripped = 0;
     if (strip_versions) {

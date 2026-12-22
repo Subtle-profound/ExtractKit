@@ -31,25 +31,30 @@ class PayloadChainRegressionTest {
         assertTrue(wrapper.contains("EK99235_RESULT=FAIL why=no_kernel_release"))
     }
 
-    @Test fun liveModuleAloneCertifies99235WithoutRootCmdOrRegistration() {
+    @Test fun liveModuleAloneNeverCertifies99235AndOnlyTheUnifiedFinalizerDoes() {
         val wrapper = text("assets/payload/ek99235/ek99235_chain.sh")
-        // The shell predicate has the same ksud/kernelsu module names as the Kotlin verdict.
-        assertTrue(wrapper.contains("module_live() { grep -Eq '^(kernelsu|ksu|ksud|kernelsu_lkm|kernelsu_[^ ]+|ksu_[^ ]+) ' /proc/modules 2>/dev/null; }"))
-        // A module already present is enough even before kaslr, harness or manager work.
-        assertTrue(wrapper.contains("if module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules already_live=1\""))
-        val verdict = wrapper
-        assertTrue("成功只看 /proc/modules 模块在位", verdict.contains("if module_live; then\n  echo \"EK99235_RESULT=OK module_live=1 via=proc_modules harness_rc=\$HRC\""))
-        assertTrue(verdict.contains("EK99235_RESULT=FAIL module_live=0 harness_rc=\$HRC"))
-        assertTrue(wrapper.contains("export EXTRACTKIT_LOADER="))
-        assertTrue(wrapper.contains("ek_finalize.sh"))
-        // The explanatory comment may name retired markers; no command may still gate on them.
-        assertFalse(verdict.contains("^KSU_LOADED$"))
-        assertTrue("管理器的包名只作为参数传入收尾", wrapper.contains("export EXTRACTKIT_MGR=\"\${EK99235_MGR:-com.sukisu.ultra}\""))
-        assertFalse(verdict.contains("grep -c"))
+        val code = wrapper.lineSequence().filterNot { it.trimStart().startsWith("#") }.joinToString("\n")
+        // m01483 最终口径：/proc/modules 有管理器模块或命中 [+] ksu ready 即成功；
+        // 但单凭 already_live/旧标记不短路三步骤，模块观测只可作为最后一步的补充证据。
+        assertFalse(code.contains("module_live"))
+        assertFalse(code.contains("already_live"))
+        assertTrue(code.contains("grep -qE '^(kernelsu|ksu|ksud|kernelsu_lkm|ksu_)"))
+
+        assertTrue(wrapper.contains("export EXTRACTKIT_LOADER=\"\${EK99235_LOADER:-lateload}\""))
+        assertTrue("loader 只允许 kopatch|lateload", wrapper.contains("kopatch|lateload) ;; *) echo \"EK99235_RESULT=FAIL why=bad_loader\""))
+        assertTrue(wrapper.contains("export EK_FINALIZE_SH=\"\$STAGE\""))
+        assertTrue("注册开关只由 finalizer 设置", wrapper.contains("unset EXTRACTKIT_REGISTER_ONLY EXTRACTKIT_ENFORCE_PATH EXTRACTKIT_PROBE_ONLY"))
+        assertTrue(wrapper.contains("export CVE99235_CMD=\"sh \$STAGE\""))
+        assertTrue("根窗口证据：harness 在 uid0+permissive 下 exec CMD", wrapper.contains("grep -qE '^exec /system/bin/sh as uid 0 \\(SELinux permissive\\)' \"\$D/harness.log\""))
+        assertTrue("注册证据：finalizer 唯一 OK 行逐字匹配", wrapper.contains("grep -qxF \"EK_FINALIZE=OK mode=\$LOADER mgr=\$MGR enforce=1 registered=verified\" \"\$D/harness.log\""))
+        assertTrue("只有两条证据同时成立才 OK", wrapper.contains("if [ \"\$_root\" = 1 ] && [ \"\$_fin\" = 1 ]; then"))
+        assertTrue(wrapper.contains("echo \"EK99235_RESULT=OK ok=1 uid=0 enforce=1 registered=verified loader=\$LOADER mgr=\$MGR harness_rc=\$HRC\""))
+        assertTrue(wrapper.contains("echo \"EK99235_RESULT=FAIL ok=0 why=strong_evidence_missing root=\$_root finalize=\$_fin module=\$_mod harness_rc=\$HRC\""))
         assertFalse(wrapper.contains("uid=0 euid=0 (fake cred active)"))
         assertFalse(wrapper.contains("cmd status=Ok"))
         assertFalse(wrapper.contains("mgr_registered"))
-        // The display parser may describe an older harness line; it is not the run verdict.
+        assertTrue("管理器的包名只作为参数传入收尾", wrapper.contains("export EXTRACTKIT_MGR=\"\${EK99235_MGR:-com.sukisu.ultra}\""))
+        // 展示层解析器仍须拒绝 root=0 的自报，不得把 mgr_loaded 当注册。
         val layers = ChainVerdict.parse("OK mgr_loaded=1 root=0 mgr=unverified reg= via=ksu_stage")
         assertFalse(layers.root)
     }

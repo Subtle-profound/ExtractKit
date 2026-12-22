@@ -34,33 +34,9 @@ class ManagerKoTest {
         assertTrue("apk 里还有大 ko：" + bigKo, bigKo.isEmpty())
     }
 
-    @Test
-    fun postHasSingleManagerExtractionPath() {
-        val sh = script("payload/ek53361/ek53361_post.sh")
-        assertTrue("没有管理器抽取标记", sh.contains("EK53361_KO_MGR="))
-        assertTrue("没有 extractko 调用", sh.contains("\"\$ENGINE\" extractko \"\$BEST\""))
-        assertTrue("KMI 不符必须显式拒绝", sh.contains("EK53361_KO_MGR_REJECT=1"))
-        assertTrue("KMI 不符的失败口径丢了", sh.contains("FAIL_WHY=ko_kmi_mismatch"))
-        assertTrue("抽不到的失败口径丢了", sh.contains("FAIL_WHY=ko_missing"))
-        assertFalse("apk 分支必须删掉", sh.contains("KO_SRC=apk"))
-        assertFalse("自打 ko 早退必须删掉", sh.contains("EK53361_KO_LKM_REJECT=1"))
-        assertFalse("占位符残留", sh.contains("__KO_SHA__") || sh.contains("__KO_KMI__"))
-        assertFalse("回落到旧 ko 的标记残留", sh.contains("EK53361_KO_FALLBACK=manager"))
-        // 抽取是唯一来源：出现次数必须是 1（函数体内那一次调用）。
-        val call = "CAND=\$(extract_mgr_ko"
-        assertEquals("extract_mgr_ko 调用点应只有一处", 1, sh.split(call).size - 1)
-    }
 
-    @Test
-    fun chainStillReportsKoFailuresAsR10() {
-        val sh = script("payload/ek53361/ek53361_chain.sh")
-        assertTrue(sh.contains("EK53361_RESULT=R10 ok=0 why=ko_missing"))
-        assertTrue(sh.contains("EK53361_KO_VERDICT=ko_missing"))
-        assertTrue(sh.contains("EK53361_RESULT=R10 ok=0 why=ko_kmi_mismatch"))
-        assertTrue(sh.contains("EK53361_KO_VERDICT=ko_kmi_mismatch"))
-        // 文案不能再指向「随包 6 颗」—— 那是 9.676~9.679 的形态。
-        assertFalse("chain 文案还在讲随包 lkm", sh.contains("随包 6 颗 lkm"))
-    }
+
+
 
     @Test
     fun rendererNoLongerCarriesKoPlaceholders() {

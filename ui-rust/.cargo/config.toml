@@ -5,8 +5,8 @@ replace-with = "vendored-sources"
 directory = "vendor"
 
 [target.aarch64-linux-android]
-linker = "D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android31-clang.cmd"
+linker = "D:/deepseek work/toolchain/ndk/android-ndk-r27b/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android31-clang.cmd"
 
 [env]
-AR_aarch64_linux_android = "D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
-CC_aarch64_linux_android = "D:/dsh tool/android-ndk-r30/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android31-clang.cmd"
+AR_aarch64_linux_android = "D:/deepseek work/toolchain/ndk/android-ndk-r27b/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-ar.exe"
+CC_aarch64_linux_android = "D:/deepseek work/toolchain/ndk/android-ndk-r27b/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android31-clang.cmd"

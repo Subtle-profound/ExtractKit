@@ -20,7 +20,7 @@ SRC_DIR="$ROOT/payload/src/ek143204"
 OUT="${1:-$ROOT/app/src/main/assets/payload/ek143204/uar}"
 NDK="${NDK:-${ANDROID_NDK_HOME:-}}"
 
-for f in uar.c profile.c stageb.inc lateload.inc; do
+for f in uar.c profile.c stageb.inc window.inc; do
   if [[ ! -f "$SRC_DIR/$f" ]]; then
     echo "error: 找不到 $SRC_DIR/$f" >&2
     exit 1

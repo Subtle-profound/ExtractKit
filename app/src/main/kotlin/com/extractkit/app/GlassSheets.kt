@@ -174,7 +174,6 @@ internal fun BackendSheet(onClose: () -> Unit) {
     var useEk99235 by remember { mutableStateOf(prefs.getBoolean("useEk99235", false)) }
     var useEk143204 by remember { mutableStateOf(prefs.getBoolean("useEk143204", false)) }
     var useEk98260 by remember { mutableStateOf(prefs.getBoolean("useEk98260", false)) }
-    var useEk99490 by remember { mutableStateOf(prefs.getBoolean("useEk99490", false)) }
     var wacomMode by remember { mutableStateOf(prefs.getString("wacomMode", "tracefs") ?: "tracefs") }
 
     // 99491 tracefs 是默认（未选其它链时）。9.527（m21649）：99491 只保留 tracefs 一支。
@@ -185,7 +184,6 @@ internal fun BackendSheet(onClose: () -> Unit) {
         ek99235: Boolean = false,
         ek143204: Boolean = false,
         ek98260: Boolean = false,
-        ek99490: Boolean = false,
     ) {
         useEk99491tracefs = wacom
         wacomMode = mode
@@ -193,7 +191,6 @@ internal fun BackendSheet(onClose: () -> Unit) {
         useEk99235 = ek99235
         useEk143204 = ek143204
         useEk98260 = ek98260
-        useEk99490 = ek99490
         prefs.edit()
             .putBoolean("useEk99491tracefs", wacom)
             .putString("wacomMode", mode)
@@ -201,15 +198,13 @@ internal fun BackendSheet(onClose: () -> Unit) {
             .putBoolean("useEk99235", ek99235)
             .putBoolean("useEk143204", ek143204)
             .putBoolean("useEk98260", ek98260)
-            .putBoolean("useEk99490", ek99490)
-            .apply { if (ek99490) putString("loaderMode", "kopatch") }
             .apply()
         // instead of leaving the sheet open on top of the card it just changed.
         onClose()
     }
 
     Sheet("执行链路", onClose) {
-        val plain = !useEk53361 && !useEk99235 && !useEk143204 && !useEk98260 && !useEk99490
+        val plain = !useEk53361 && !useEk99235 && !useEk143204 && !useEk98260
         RowItem(
             "CVE-2026-53361 · 内核提权链",
             "AF_UNIX GC 越界写 · 改 cred 提权",
@@ -244,13 +239,6 @@ internal fun BackendSheet(onClose: () -> Unit) {
             "POSIX timer UAF · k_itimer 伪造 cred",
             if (useEk98260) SheetOk else SheetSub,
             { pick(ek98260 = true) },
-            null,
-        )
-        RowItem(
-            "CVE-2026-99490 · Wacom worktouch",
-            "Wacom worktouch UAF · 改写 cred caps",
-            if (useEk99490) SheetOk else SheetSub,
-            { pick(ek99490 = true) },
             null,
         )
     }
@@ -321,7 +309,6 @@ internal fun ManagerSheet(onClose: () -> Unit, ek: Boolean = false) {
         // 用户选谁就用谁，不再按「像不像管理器」替用户做决定
         override = pkg
         prefs.edit().putString("pkg", pkg).putBoolean("manual", true).apply()
-        UiStore.toast("已设为 $label")
         UiStore.setManagerPage(0)
         pending = null
         query = ""
@@ -482,7 +469,7 @@ private fun AppRow(
 }
 
 /** 读已安装应用（含图标位图），只在 IO 线程调用。 */
-private fun loadAppEntries(
+internal fun loadAppEntries(
     ctx: Context,
     iconPx: Int,
     onlyPkg: String? = null,
@@ -659,7 +646,7 @@ internal fun SupportSheet(onClose: () -> Unit) {
 }
 
 /** 长按赞赏码 → 存到相册（Pictures/ExtractKit）。 */
-private fun saveQrToGallery(ctx: android.content.Context) {
+internal fun saveQrToGallery(ctx: android.content.Context) {
     var uri: android.net.Uri? = null
     runCatching {
         val bmp = android.graphics.BitmapFactory.decodeResource(ctx.resources, R.drawable.donate_qr)
@@ -684,7 +671,6 @@ private fun saveQrToGallery(ctx: android.content.Context) {
             }
             ctx.contentResolver.update(uri, done, null, null)
             uri = null
-            UiStore.toast("已保存到相册 · Pictures/ExtractKit")
         } finally {
             bmp.recycle()
         }
@@ -693,110 +679,67 @@ private fun saveQrToGallery(ctx: android.content.Context) {
         if (pending != null) {
             runCatching { ctx.contentResolver.delete(pending, null, null) }
         }
-        UiStore.toast("保存失败：${it.message}")
     }
 }
 
 /* ---------------- 已适配内核 ---------------- */
 
-/** D:/boot 全部 boot 逐镜像逆向清单（证据见 docs/m6-boot-adaptation.md）；98260/99490 内置表按此渲染，不再只列三台 6.1.157。 */
-private val M6_BOOT_KERNELS = listOf(
-    // 5.15（98260 可现算；99490 布局未放行）
-    "5.15.194-android13-8-gd1cdcc28f0f7",
-    "5.15.197-g6cd3806ca286-dirty",
-    // 6.1.128
-    "6.1.128-android14-11-g52c266270871",
-    "6.1.128-android14-11-gdb3dc12cc397",
-    // 6.1.157（geea 漏洞已修，98260 禁火；g84/g7db 为随包 profile）
-    "6.1.157-android14-11-g08de1e2b38ba",
-    "6.1.157-android14-11-g17aaa32c57d4",
-    "6.1.157-android14-11-g2646292297b1",
-    "6.1.157-android14-11-g3306a328b7be",
-    "6.1.157-android14-11-g84ffa64b710b",
-    "6.1.157-android14-11-g7db56fb8f741",
-    "6.1.157-android14-11-g8ad5c88ab453",
-    "6.1.157-android14-11-gaaa383620ebf",
-    "6.1.157-android14-11-gce4c681b9fb2",
-    "6.1.157-android14-11-gce4e205aeafb",
-    "6.1.157-android14-11-maybe-dirty",
-    "6.1.157-android14-11-geea2a15bc40e",
-    // 6.6
-    "6.6.30-android15-8-g1717db422626-abogki388572729-4k",
-    "6.6.30-android15-8-ge59d9bc7b81b-4k",
-    "6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k",
-    "6.6.118-android15-8-g0908354dac1b-ab16143355-4k",
-    "6.6.118-android15-8-ga812a1946391-abogki576098434-4k",
-    "6.6.118-android15-8-gf17133276a57-abogki518694926-4k",
-    "6.6.118-android15-8-g554929766a0d-abogki544555896-4k",
-    "6.6.118-android15-8-g893e848657cc-4k",
-    "6.6.139-android15-8-g160d27909d27-abogki586174352-4k",
-    // 6.12
-    "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k",
-    "6.12.58-android16-6-g42fcf008ff5c-abogki504518581-4k",
-    "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k",
-    "6.12.69-android16-6-g5fd39602326e-ab16372235-4k",
-    "6.12.81-android16-6-g890797cbdad4-abogki586174351-4k",
-)
+/** EK-98260 官方 timer 随包 kbuild（由 timer-extract 从 D:/boot 镜像生成，uname -r 整串匹配）。 */
+private val M6_BOOT_KERNELS = Ek98260Runner.SUPPORTED
+
+/** 链路展示名：与标定结果共用 CHAIN_NAMES，标题和列表都由此判定。 */
+internal fun chainDisplayName(kind: ChainKind): String = when (kind) {
+    ChainKind.EK53361 -> CHAIN_NAMES[0]
+    ChainKind.EK99235 -> CHAIN_NAMES[1]
+    ChainKind.EK99491 -> CHAIN_NAMES[2]
+    ChainKind.EK143204 -> CHAIN_NAMES[3]
+    ChainKind.EK98260 -> CHAIN_NAMES[4]
+}
+
+internal fun kernelSheetTitle(kind: ChainKind): String = chainDisplayName(kind) + " · 内置内核表"
 
 @Composable
 internal fun KernelSheet(
-    wacom: Boolean = false,
-    ek: Boolean = false,
-    ek99235: Boolean = false,
-    ek143204: Boolean = false,
-    ek98260: Boolean = false,
-    ek99490: Boolean = false,
+    selected: ChainKind = ChainKind.EK99491,
     onClose: () -> Unit,
 ) {
     val cur = remember { System.getProperty("os.version").orEmpty() }
-    val chain = when {
-        ek99490 -> "99490 Wacom-write"
-        ek98260 -> "98260 POSIX-timer"
-        ek143204 -> "143204 OOO-queue"
-        ek99235 -> "99235 tracefs"
-        ek -> "53361 AF_UNIX GC"
-        wacom -> "99491 Wacom"
-        else -> "当前链路"
-    }
-    val rows = when {
-        ek143204 -> Ek143204Table.ENTRIES.map { ent ->
+    val rows = when (selected) {
+        ChainKind.EK143204 -> Ek143204Table.ENTRIES.map { ent ->
             val rel = Ek143204Table.pretty(ent)
             val cut = rel.indexOf("-android")
             val ver = if (cut > 0) rel.substring(0, cut) else rel
             val rest = if (cut > 0) rel.substring(cut + 1) else ""
             Triple(ver, rest, ent.release == cur)
         }
-        ek99235 -> Ek99235Table.ENTRIES.map { ent ->
+        ChainKind.EK99235 -> Ek99235Table.ENTRIES.map { ent ->
             val rel = Ek99235Table.pretty(ent)
             val cut = rel.indexOf("-android")
             val ver = if (cut > 0) rel.substring(0, cut) else rel
             val rest = if (cut > 0) rel.substring(cut + 1) else ""
             Triple(ver, rest, Ek99235Table.forKernel(cur)?.token == ent.token)
         }
-        ek -> Ek53361Table.ENTRIES.map { ent ->
+        ChainKind.EK53361 -> Ek53361Table.ENTRIES.map { ent ->
             val rel = Ek53361Table.pretty(ent)
             val cut = rel.indexOf("-android")
             val ver = if (cut > 0) rel.substring(0, cut) else rel
             val rest = if (cut > 0) rel.substring(cut + 1) else ""
             Triple(ver, rest, Ek53361Table.forKernel(cur)?.token == ent.token)
         }
-        ek98260 || ek99490 -> M6_BOOT_KERNELS.map { rel ->
+        ChainKind.EK98260 -> M6_BOOT_KERNELS.map { rel ->
             val cut = rel.indexOf("-android")
             val ver = if (cut > 0) rel.substring(0, cut) else rel
             val rest = if (cut > 0) rel.substring(cut + 1) else ""
             Triple(ver, rest, rel == cur)
         }
-        wacom -> WacomBuiltin.ENTRIES.map { e ->
+        ChainKind.EK99491 -> WacomBuiltin.ENTRIES.map { e ->
             val cut = e.release.indexOf('-')
             val ver = if (cut > 0) e.release.substring(0, cut) else e.release
             val rest = if (cut > 0) e.release.substring(cut + 1) else ""
             Triple(ver, rest, RelMatch.same(e.release, cur))
         }
-        else -> ConfigGen.PROFILES.map { p ->
-            Triple(ConfigGen.prettyRelease(p.release), p.name, ConfigGen.sameKernel(p.release, cur))
-        }
     }
-    Sheet(cur + " 内置内核表", onClose) {
+    Sheet(kernelSheetTitle(selected), onClose) {
         RowItem("当前内核", cur, SheetInk)
         Spacer(Modifier.height(6.dp))
         rows.forEach { (ver, rest, hit) ->

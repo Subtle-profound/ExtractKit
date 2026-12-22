@@ -2,6 +2,7 @@
 //! Kotlin/Compose owns real I/O and pixels; Rust owns retained UI state and timing contracts.
 //! 9.600: toast / matching ring / result-card morph / reduced-motion / manager page all live here.
 use serde::{Deserialize, Serialize};
+mod scene;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_longlong};
 use std::sync::Mutex;
@@ -456,7 +457,7 @@ pub extern "C" fn extractkit_ui_global_call(method: *const c_char, args: *const 
     if method.is_null() { return std::ptr::null_mut(); }
     let method = unsafe { CStr::from_ptr(method) }.to_string_lossy().into_owned();
     let args = if args.is_null() { "{}".to_string() } else { unsafe { CStr::from_ptr(args) }.to_string_lossy().into_owned() };
-    let out = with_state(|s| invoke(s, &method, &args, now_ms.max(0) as u64));
+    let out = if method == "scene" { scene::call(&args, now_ms.max(0) as u64) } else { with_state(|s| invoke(s, &method, &args, now_ms.max(0) as u64)) };
     match CString::new(out) { Ok(v) => v.into_raw(), Err(_) => std::ptr::null_mut() }
 }
 

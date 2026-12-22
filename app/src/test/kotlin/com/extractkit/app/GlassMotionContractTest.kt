@@ -15,7 +15,7 @@ class GlassMotionContractTest {
         assertTrue("expected $expected but was $actual", abs(expected - actual) <= eps)
 
     private fun source(relative: String): String {
-        val roots = listOf(".", "app", "extract-kit", "extract-kit/app")
+        val roots = listOf(".", "..", "app", "extract-kit", "extract-kit/app")
         val found = roots.map { File(it, relative) }.firstOrNull { it.isFile }
         assertTrue("missing source $relative", found != null)
         return found!!.readText()
@@ -163,59 +163,13 @@ class GlassMotionContractTest {
         assertFalse(bar.contains("blur(20.dp.toPx())"))
     }
 
-    @Test fun productionCardsToastsSheetsAndGateShareLayeredMotion() {
+    @Test fun productionEntryIsOriginalComposeChrome() {
         val main = source("src/main/kotlin/com/extractkit/app/GlassMainActivity.kt")
-        assertTrue(main.contains("if (busy) {"))
-        assertTrue(main.contains("reducedMotion = reducedMotion,"))
-        assertTrue(main.contains("GlassMotion.SCRIM_ENTER_MS"))
-        val scrimBlock = main.substringAfter("val scrimAlpha").substringBefore("if (scrimAlpha.value")
-        assertFalse("closing must start fading the scrim on its first frame", scrimBlock.contains("delay("))
-        assertFalse("no hold phase may leave the backdrop darker after the sheet starts down", scrimBlock.contains("SCRIM_HOLD_MS"))
-        assertTrue(scrimBlock.contains("durationMillis = if (reducedMotion) 160 else GlassMotion.SCRIM_EXIT_MS"))
-        assertTrue(scrimBlock.contains("easing = androidx.compose.animation.core.LinearEasing"))
-        val normalEnter = main.substringAfter("val sheetEnter").substringBefore("val sheetExit").substringAfter("} else {")
-        assertTrue(normalEnter.contains("slideInVertically("))
-        assertTrue(normalEnter.contains("GlassMotion.SHEET_ENTER_MS"))
-        assertTrue(normalEnter.contains("easing = GlassMotion.EASE_DRAWER"))
-        assertTrue(normalEnter.contains("fadeIn(") && normalEnter.contains("GlassMotion.SHEET_FADE_IN_MS"))
-        assertTrue(normalEnter.contains("easing = GlassMotion.EASE_OUT"))
-        val normalExit = main.substringAfter("val sheetExit").substringBefore("androidx.compose.animation.AnimatedVisibility(").substringAfter("} else {")
-        assertTrue(normalExit.contains("slideOutVertically("))
-        assertTrue(normalExit.contains("GlassMotion.SHEET_EXIT_MS") && normalExit.contains("GlassMotion.SHEET_FADE_OUT_MS"))
-        assertTrue("the original exit fades while sliding out", normalExit.contains("fadeOut("))
-        assertFalse("the active sheet host has no elastic path", main.contains("sheetLift") || main.contains("sheetDrop"))
-        assertFalse("the active sheet host does not construct a spring", main.contains("spring<"))
-        assertTrue(main.contains("GlassMotion.toastIn()"))
-        assertTrue(main.contains("GlassMotion.toastOut()"))
-        assertTrue(main.contains("else GlassMotion.buttonLift()"))
-        assertTrue(main.contains("else GlassMotion.cardLift()"))
-        assertTrue(main.contains("else GlassMotion.collideFade()"))
-        assertTrue(main.contains("fromLeft -> -GlassMotion.COLLIDE_TRAVEL_DP"))
-        assertTrue(main.contains("else -> GlassMotion.COLLIDE_TRAVEL_DP"))
-        assertTrue(main.contains("translationX = travel.dp.toPx()"))
-        assertTrue(main.contains("translationY = (1f - lift) * GlassMotion.CARD_TRAVEL_DP.dp.toPx()"))
-        assertFalse("shadows must not have a delayed clock after expansion", main.contains("SHADOW_MS"))
-        assertFalse(main.contains("GlassMotion.EASE_IN"))
-        val press = source("src/main/kotlin/com/extractkit/app/GlassPress.kt")
-        assertTrue(press.contains("GlassMotion.pressDown()")); assertTrue(press.contains("GlassMotion.pressUp()"))
-        assertTrue(press.contains("LocalGlassReducedMotion.current")); assertTrue(press.contains("if (reduce) 1f"))
-        val sheets = source("src/main/kotlin/com/extractkit/app/GlassSheets.kt")
-        assertTrue(sheets.contains("visible = confirming,")); assertTrue(sheets.contains("expandVertically("))
-        assertFalse(sheets.contains("GlassMotion.EASE_IN"))
-        assertTrue(sheets.contains("SheetAction(\"取消\",")); assertTrue(sheets.contains("glassClickable(enabled = enabled"))
-        assertTrue(sheets.contains("onLongClick = { saveQrToGallery(ctx) }"))
-        val tabs = source("src/main/kotlin/com/extractkit/app/KitTabs.kt")
-        assertTrue(tabs.contains("GlassMotion.enter()")); assertTrue(tabs.contains("GlassMotion.exit()"))
-        assertTrue(tabs.contains("tween(GlassMotion.STATE_MS, easing = GlassMotion.EASE_STATE)"))
-        assertTrue(tabs.contains("colorFilter = ColorFilter.tint(tint)")); assertTrue(tabs.contains("color = tint"))
-        assertFalse(tabs.contains("indication = null, interactionSource = remember")); assertFalse(tabs.contains("GlassMotion.EASE_IN"))
-        val gate = source("src/main/kotlin/com/extractkit/app/DisclaimerGate.kt")
-        assertTrue(gate.contains("offset.snapTo(maxTravelPx)")); assertTrue(gate.contains("val nudge = if (reducedMotion)"))
-        assertTrue(gate.contains("animationSpec = returnSpec")); assertTrue(gate.contains("animationSpec = if (reducedMotion) androidx.compose.animation.core.snap()"))
-        assertTrue(gate.contains("scaleOut(targetScale = 0.985f, animationSpec = GlassMotion.exit())"))
-        assertTrue(gate.contains("else GlassMotion.state(),"))
-        assertFalse(gate.contains("GlassMotion.EASE_IN"))
-        assertTrue(main.contains("LocalGlassReducedMotion provides reducedMotion"))
+        assertTrue(main.contains("setContent {"))
+        assertFalse("生产入口必须回到原版 Compose，而不是 Rust 场景", main.contains("RustAppRoot("))
+        assertTrue(main.contains("GlassHome(") && main.contains("FloatingTabBar(") && main.contains("DisclaimerGate("))
+        assertTrue(main.contains("rememberReducedMotion()"))
+        assertFalse("底部 toast 浮层不得回流", main.contains("heldToast") || main.contains("GlassMotion.toastIn("))
     }
 
     @Test fun glassShadowsRideTheSurfaceInsteadOfWaitingForEnterToFinish() {
@@ -234,9 +188,6 @@ class GlassMotionContractTest {
         assertTrue(flat.contains("alpha = if (EkTheme.dark) 0.9f else 0.7f"))
         assertTrue(sheet.contains("color = Color.Black.copy(alpha = shadowAlpha)"))
         assertTrue("sheets keep their original shadow defaults", sheet.contains("shadowAlpha: Float = 0.28f"))
-        assertFalse("toast must not blink from flat paint to live glass as its enter finishes", main.contains("static = toastAnimating"))
-        assertTrue("toast samples live glass from the first frame to the last", main.contains("pageBackdrop, toastShape, EkTheme.dark, static = false,"))
-        assertTrue("toast is the only surface that opts out of the projection", main.contains("castShadow = false,"))
         assertTrue(sheet.contains("castShadow: Boolean = true,"))
         val tabs = source("src/main/kotlin/com/extractkit/app/KitTabs.kt")
         // 9.650：找包形变和下载胶囊入场全程保留实时采样，不再按进度临时抽掉 blur/lens。
@@ -284,6 +235,23 @@ class GlassMotionContractTest {
         assertFalse("the settled shape must not keep the old always-on cap layer", tabs.contains("translationY = (1f - cap)"))
     }
 
+    @Test fun floatingTabBarEntranceKeepsShadowInsidePaddedLayer() {
+        // 根因回归：底栏弹出时 .alpha 只按底栏布局尺寸生成离屏图层，
+        // glassBar 的 36dp 投影 + 14dp 下偏在动画期间被直边裁掉；静止时 alpha=1 撤层所以正常。
+        val tabs = source("src/main/kotlin/com/extractkit/app/KitTabs.kt")
+        val code = compact(tabs)
+        assertTrue(
+            "bar enters through a shadow-safe layer",
+            code.contains(".offset(y=barOffset).then(if(barAnimating)Modifier.shadowSafeLayer(margin=96.dp){alpha=barAlpha}elseModifier)")
+        )
+        assertTrue(
+            "bar drops the offscreen layer once settled",
+            code.contains("valbarAnimatingbyremember{derivedStateOf{barOffset!=0.dp||barAlpha!=1f}}")
+        )
+        assertFalse("bar must not alpha-composite in its tight layout bounds", code.contains(".offset(y=barOffset).alpha(barAlpha)"))
+        assertTrue("padding clears the full 36dp shadow radius and its 14dp downward offset", 96 >= 36 * 2 + 14)
+    }
+
     @Test fun paddedLayerKeepsLayoutButGrowsOnlyOffscreenTexture() {
         // 图层每边多 m，布局仍报告原宽高；内容反向移 -m，故视觉位置和手势范围不变。
         val safe = compact(source("src/main/kotlin/com/extractkit/app/ShadowSafeLayer.kt").replace(Regex("//[^\\n]*"), ""))
@@ -326,38 +294,21 @@ class GlassMotionContractTest {
         assertTrue("core intensity shares the halo phase", glow.contains("val core = lerp(low, high, breath.value)"))
     }
 
-    @Test fun sheetHasOnlyTheOriginalTimedPathAndBackdropStillLeavesFromFrameOne() {
+    @Test fun sheetTimingLivesInTheRustSceneEngine() {
         val gm = compact(source("src/main/kotlin/com/extractkit/app/GlassMotion.kt"))
         assertTrue(gm.contains("constvalSHEET_ENTER_MS=420"))
         assertTrue(gm.contains("constvalSHEET_EXIT_MS=280"))
-        assertTrue(gm.contains("constvalSHEET_FADE_IN_MS=300"))
-        assertTrue(gm.contains("constvalSHEET_FADE_OUT_MS=240"))
-        assertTrue(gm.contains("constvalSCRIM_EXIT_MS=SHEET_EXIT_MS"))
-        // 弹性参数和入口必须从源文件彻底消失，避免再被误接回任何宿主。
         for (removed in listOf("sheetLift", "sheetDrop", "SHEET_OPEN_DAMPING", "SHEET_CLOSE_DAMPING", "SHEET_OPEN_STIFFNESS", "SHEET_CLOSE_STIFFNESS")) {
             assertFalse("deleted sheet spring residue: $removed", gm.contains(removed))
         }
         val main = compact(source("src/main/kotlin/com/extractkit/app/GlassMainActivity.kt"))
-        assertFalse("the sheet host must not build any spring", main.contains("spring<"))
-        // Kotlin 允许调用尾逗号；去掉它们再比对接线，避免格式差异被误判为行为变化。
-        val calls = main.split(",)").joinToString(")")
-        val enter = calls.substringAfter("valsheetEnter=").substringBefore("valsheetExit=").substringAfter("}else{")
-        assertTrue(enter.contains("slideInVertically(initialOffsetY={it},animationSpec=androidx.compose.animation.core.tween(GlassMotion.SHEET_ENTER_MS,easing=GlassMotion.EASE_DRAWER))"))
-        assertTrue(enter.contains("+androidx.compose.animation.fadeIn(animationSpec=androidx.compose.animation.core.tween(GlassMotion.SHEET_FADE_IN_MS,easing=GlassMotion.EASE_OUT))"))
-        val exit = calls.substringAfter("valsheetExit=").substringBefore("androidx.compose.animation.AnimatedVisibility(").substringAfter("}else{")
-        assertTrue(exit.contains("slideOutVertically(targetOffsetY={it},animationSpec=androidx.compose.animation.core.tween(GlassMotion.SHEET_EXIT_MS,easing=GlassMotion.EASE_OUT))"))
-        assertTrue(exit.contains("+androidx.compose.animation.fadeOut(animationSpec=androidx.compose.animation.core.tween(GlassMotion.SHEET_FADE_OUT_MS,easing=GlassMotion.EASE_OUT))"))
-        // 保留此前单独要求的遮罩退出：关闭首帧启动，线性淡尽，不等待面板先消失。
-        val scrim = main.substringAfter("valscrimAlpha=").substringBefore("if(scrimAlpha.value").substringAfter("}else{")
-        assertTrue(scrim.contains("durationMillis=if(reducedMotion)160elseGlassMotion.SCRIM_EXIT_MS"))
-        assertTrue(scrim.contains("easing=androidx.compose.animation.core.LinearEasing"))
-        assertFalse(scrim.contains("delay("))
-        assertFalse(scrim.contains("EASE_OUT"))
-        // 面板只能有一个活跃宿主；以前留在 UiStore 的另一套时间线不得回流。
+        assertTrue(main.contains("setContent{"))
+        assertFalse("入口不再委托 Rust 场景", main.contains("RustAppRoot("))
+        assertTrue("原版 Compose 面板入退场动画已恢复", main.contains("AnimatedVisibility(visible=sheet!=null,") && main.contains("enter=sheetEnter,") && main.contains("exit=sheetExit,"))
+        assertTrue(main.contains("GlassMotion.SHEET_ENTER_MS") && main.contains("GlassMotion.SHEET_EXIT_MS"))
         val store = compact(source("src/main/kotlin/com/extractkit/app/UiStore.kt"))
         for (removed in listOf("funsheetExit", "funsheetEnter", "SHEET_EXIT_MS", "SHEET_SPRING_", "SCRIM_EXIT_MS")) {
             assertFalse("retired timing residue: $removed", store.contains(removed))
         }
-        assertEquals("one active sheet visibility host", 1, count(main, "AnimatedVisibility(visible=sheet!=null"))
     }
 }

@@ -17,7 +17,7 @@ import org.json.JSONObject
  * Compose 只读 [UiStore.view]，所有交互走 [UiStore.dispatch]。
  * so 缺失时落到 [LocalUiCore]（与 Rust 同语义、同常量的纯 Kotlin 实现），
  * 行为与动效时间线完全一致，保证 JVM 单测与缺库设备也能跑。
- * 9.600 — 补 toast / 匹配环形 / 结果卡 morph / reduced-motion / 管理器二级页。
+ * 9.600 — 补匹配环形 / 结果卡 morph / reduced-motion / 管理器二级页。
  */
 
 // ───────────────────────── 视图模型 ─────────────────────────
@@ -81,8 +81,6 @@ internal data class UiView(
     val sheet: UiSheet? = null,
     val sheetHeld: UiSheet? = null,
     val managerPage: Int = 0,
-    val toast: String = "",
-    val toastSeq: Long = 0L,
     val interactionSeq: Long = 0L,
     val download: DownloadView = DownloadView(),
 )
@@ -110,8 +108,6 @@ internal object UiTiming {
     const val MATCHING_MS = 1250L
     const val RESULT_MORPH_MS = 580
     const val PROGRESS_BAR_MS = 250
-    const val TOAST_HOLD_MS = 1800L
-    const val MATCH_TOAST = "已匹配到 PPG-AN00 全量包"
 
     fun easing(id: Int): Easing = when (id) {
         EASE_INDICATOR -> CubicBezierEasing(0.34f, 1.4f, 0.5f, 1f)
@@ -164,9 +160,6 @@ internal class LocalUiCore : UiCore {
         state.put("sheet_held", JSONObject.NULL)
         state.put("manager_page", 0)
         state.put("download", freshDownload())
-        state.put("toast", "")
-        state.put("toast_at_ms", JSONObject.NULL)
-        state.put("toast_seq", 0L)
         state.put("interaction_seq", 0L)
     }
 
@@ -196,15 +189,6 @@ internal class LocalUiCore : UiCore {
     private fun seq() { state.put("interaction_seq", state.optLong("interaction_seq", 0L) + 1L) }
 
     private fun optStr(o: JSONObject, key: String): String? = if (o.isNull(key)) null else o.optString(key, "").ifEmpty { null }
-
-    private fun showToast(text: String, nowMs: Long): String? {
-        if (text.trim().isEmpty()) return "toast text is required"
-        seq()
-        state.put("toast", text)
-        state.put("toast_at_ms", nowMs)
-        state.put("toast_seq", state.optLong("toast_seq", 0L) + 1L)
-        return null
-    }
 
     override fun snapshot(): JSONObject = runCatching { JSONObject(state.toString()) }.getOrElse { state }
 
@@ -282,9 +266,6 @@ internal class LocalUiCore : UiCore {
                 seq()
                 state.put("download", freshDownload())
             }
-            "toast" -> {
-                showToast(args.optString("text", ""), nowMs)?.let { return fail(it) }
-            }
             "manager_page" -> {
                 val page = args.optInt("page", -1)
                 if (page !in 0..1) return fail("unknown manager page")
@@ -302,15 +283,6 @@ internal class LocalUiCore : UiCore {
                         d.put("matching", false)
                         d.put("match_started_at_ms", JSONObject.NULL)
                         d.put("matched", true)
-                        seq()
-                        showToast(UiTiming.MATCH_TOAST, nowMs)
-                    }
-                }
-                if (state.optString("toast", "").isNotEmpty()) {
-                    val at = state.optLong("toast_at_ms", nowMs)
-                    if (nowMs - at >= UiTiming.TOAST_HOLD_MS) {
-                        state.put("toast", "")
-                        state.put("toast_at_ms", JSONObject.NULL)
                         seq()
                     }
                 }
@@ -397,8 +369,6 @@ internal object UiStore {
             sheet = if (o.isNull("sheet")) null else UiSheet.of(o.optString("sheet", "")),
             sheetHeld = if (o.isNull("sheet_held")) null else UiSheet.of(o.optString("sheet_held", "")),
             managerPage = o.optInt("manager_page", 0),
-            toast = o.optString("toast", ""),
-            toastSeq = o.optLong("toast_seq", 0L),
             interactionSeq = o.optLong("interaction_seq", 0L),
             download = DownloadView(
                 phase = d.optString("phase", "idle"),
@@ -446,8 +416,6 @@ internal object UiStore {
     fun setDark(dark: Boolean) { dispatch("set_dark", JSONObject().put("dark", dark)) }
     fun setSafeMode(safe: Boolean) { dispatch("set_safe_mode", JSONObject().put("safe", safe)) }
 
-    /** 网页 #toast：玻璃弹窗，1800ms 后由 Rust tick 自动收起。 */
-    fun toast(text: String) { dispatch("toast", JSONObject().put("text", text)) }
 
     fun setReducedMotion(reduced: Boolean) { dispatch("set_reduced_motion", JSONObject().put("reduced", reduced)) }
 

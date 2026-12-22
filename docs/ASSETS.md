@@ -42,7 +42,7 @@ app/src/main/assets/
    ├─ ek99235/{ek99235_harness, ek99235_chain.sh, profiles/}
    ├─ ek99491tracefs/ek99491tracefs-6.6
    ├─ ek143204/{...}
-   └─ m6/{bin, scripts, profiles, syms}   M6+Forge 上游链（98260 / 99490）
+   └─ ek98260/{bin, scripts}   EK-98260 官方 timer 链（bin/ek98260 + ek98260prep；kopatch/lateload 交 ek_finalize.sh）
 ```
 
 命名规则：
@@ -54,7 +54,7 @@ app/src/main/assets/
 
 ## 3. 新增一颗内核（标准流程）
 
-1. `analysis/symtool.py <raw Image 或 boot.img> -o analysis/boot-adapt-<date>/out/sym/<name>/`，产出 `profile`、`ksyms`、`report.txt`。
+1. `tools/symtool.py <raw Image 或 boot.img> -o analysis/boot-adapt-<date>/out/sym/<name>/`，产出 `profile`、`ksyms`、`report.txt`。
 2. 把 `ek53361-g<token>.profile`、`ek99235-g<token>.profile`（同 token）拷进对应资产目录，`ksyms` 放共用目录 `payload/ksyms/ek-g<token>.ksyms`。
 3. 在 `Ek53361Table.ENTRIES` 与 `Ek99235Table.ENTRIES` 各追加一条（release 必须与 profile 内 `release=` 逐字一致；`tested=false`、`bindMiss=null`）。
 4. `python tools/gen-sums.py --write` 重写 `assets/SHA256SUMS.txt`。
@@ -70,7 +70,7 @@ app/src/main/assets/
 | `python tools/check-comments.py` | 禁止源码里出现旧版本号/历史注释 |
 | `python tools/check-kotlin.py` | Kotlin 结构与命名粗检 |
 | `python tools/check-artifacts.py` | 载荷产物与 PROVENANCE 对账 |
-| `sh tools/rebuild-98260.sh` | NDK r30 逐字节重建 98260 动态二进制（libmagicroot.so / exploit-98260-dyn） |
+| `sh tools/rebuild-98260.sh` | NDK r27b 重建 98260 官方 timer（payload/src/ek98260，输出 bin/ek98260）；两次构建哈希一致 |
 
 构建（Windows，离线）：
 

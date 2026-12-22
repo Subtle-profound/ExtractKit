@@ -60,6 +60,9 @@ rm -f /data/local/tmp/credinfo "$CHILD"_* /data/local/tmp/credchild_go_*
 MGR=${EK53361_MGR:-}
 if [ -z "$MGR" ]; then echo "EK53361_RESULT=R9 ok=0 why=no_manager"; exit 9; fi
 echo "EK53361_MGR=$MGR"
+LOADER=${EK53361_LOADER:-lateload}
+case "$LOADER" in kopatch|lateload) ;; *) echo "EK53361_RESULT=R9 ok=0 why=bad_loader"; exit 9 ;; esac
+echo "EK53361_LOADER=$LOADER"
 # ---- 9.487 precheck：先看这颗内核允不允许装模块，避免白烧一次 fire 名额 ----
 #   硬拦（必然失败，且继续跑只会弄脏 kmalloc 状态）：modules_disabled=1、lockdown 非 none。
 #   只警告（会影响成功率但不至于装不上）：init_on_alloc/init_on_free、slab_nomerge、页大小。
@@ -390,38 +393,28 @@ if [ -s "$CHF" ]; then
         echo "EK53361_SLIDE_FILE=$D/slide late $SL"
       else echo "EK53361_SLIDE_FILE=none"; fi
     fi
-echo "EK53361_STAGE=ksud"
+    echo "EK53361_STAGE=finalize"
     k=0
     stall=0
     last=-1
-    #        或者 post.log 连续 30 s 没有新字节（说明它卡住或已死）。
-    while [ "$k" -lt 1800 ]; do
+    while [ "$k" -lt 18000 ]; do
       [ -f "$D/ksu.done" ] && break
-      # 9.73x：post.log 是 post.sh（uid0）写的，落 ksu.done 之前一直是 0600 —— 直接重定向
-      #   会让 shell 打一串 "can't open …: Permission denied"（2026-12-17 23:59 真机日志里 24 行）。
-      #   用 -r 先判可读，读不到就当本轮还没产出。
-      if [ -r "$D/post.log" ] && post_is_this_run "$D/post.log"; then
-        grep -q 'EK53361_KSU_RESULT=' "$D/post.log" 2>/dev/null && break
+      if [ -r "$D/post.log" ]; then
+        grep -q '^EK_FINALIZE=' "$D/post.log" 2>/dev/null && break
         sz=$(wc -c < "$D/post.log" 2>/dev/null)
       else
         sz=0
       fi
       [ -n "$sz" ] || sz=0
-      if [ "$sz" = "$last" ]; then
-        stall=$((stall+1))
-      else
-        stall=0
-        last=$sz
-      fi
-      if [ "$stall" -ge 900 ]; then   # 9.74: 90 s；post.sh 的 late-load 单步就有 60 s，30 s 会误杀慢但正常的一轮
+      if [ "$sz" = "$last" ]; then stall=$((stall+1)); else stall=0; last=$sz; fi
+      if [ "$stall" -ge 1500 ]; then
         echo "EK53361_POSTLOG_STALL_STOP=$stall ticks size=$sz"
         break
       fi
       sleep 0.1
       k=$((k+1))
     done
-    # 分不清是 post.sh 没执行、还是执行了但 ksud 起不来。
-    echo "EK53361_KSU_WAIT_TICKS=$k"
+    echo "EK53361_FINALIZE_WAIT_TICKS=$k"
     EP="/data/local/tmp/execprobe_$TOKEN.txt"
     if [ -f "$EP" ]; then
       echo "-- execprobe --"
@@ -448,7 +441,6 @@ echo "EK53361_STAGE=ksud"
       if [ -r "$PL" ]; then tail -n 160 "$PL"; else echo "EK53361_POSTLOG_UNREADABLE=$(stat -c '%u %a' "$PL" 2>/dev/null)"; fi
     else
       echo "EK53361_POSTLOG=missing"
-      echo "EK53361_LOGPATH=$(cat /data/local/tmp/ek53361_logpath 2>/dev/null)"
     fi
     if [ -z "$PL" ] && [ -f "$PE" ]; then
       echo "EK53361_RESULT=R8 ok=0 why=post_exec_failed"
@@ -458,92 +450,28 @@ echo "EK53361_STAGE=ksud"
       echo "EK53361_RESULT=R7 ok=0 why=post_never_ran"
       exit 1
     fi
-    # 9.74：跨轮假 OK 的最后一道闸 —— 认不到本轮的身份行，就不许把任何 KSU_RESULT 当本轮结论。
     if ! post_is_this_run "$PL"; then
       echo "EK53361_POSTLOG_STALE=1 pl=$PL ts0=${TS0:-none}"
       echo "EK53361_RESULT=R13 ok=0 why=postlog_not_from_this_run"
       exit 1
     fi
-    KRES=$(grep -h 'EK53361_KSU_RESULT=' "$PL" 2>/dev/null | tail -n 1)
-    echo "EK53361_KSU_VERDICT=$KRES"
-    # ---- 9.678：管理器认领不再是字面量 ----
-    #   恰恰是 su 可用、管理器 UI 显示未安装。现在只认 post.sh 落盘的 dmesg 证据
-    #   （EK53361_MGR_STATE=，最后一次为准）：
-    #     crowned   → 内核打出本 pkg 的 "Crowning manager: <pkg>(uid=<uid>)"，registered
-    #     denied13  → 内核明确报 packages.list 打不开（-13）：这是 su 能用却认不到的原因
-    #     其它/缺失 → 仍报 unverified，但带证据名，不再假装也从不假装已注册
-    MGR_F=unverified
-    MGR_EV=no_post_evidence
-    MGR_U=""
-    if [ -n "$PL" ]; then
-      MGRI=$(grep -h 'EK53361_MGR_STATE=' "$PL" 2>/dev/null | tail -n 1)
-      case "$MGRI" in
-        *"EK53361_MGR_STATE=crowned"*)
-          MGR_F=registered; MGR_EV=crowning_dmesg
-          MGR_U=$(printf '%s' "$MGRI" | sed -n 's/.* uid=\([0-9][0-9]*\).*/\1/p') ;;
-        *"EK53361_MGR_STATE=denied13"*) MGR_F=unverified; MGR_EV=packages_list_denied13 ;;
-        *"EK53361_MGR_STATE="*)
-          MGR_EV=$(printf '%s' "$MGRI" | sed -n 's/.*EK53361_MGR_STATE=\([A-Za-z0-9_]*\).*/\1/p')
-          [ -n "$MGR_EV" ] || MGR_EV=unknown_state ;;
-      esac
-    fi
-    MGRX="mgr=$MGR_F mgr_evidence=$MGR_EV"
-    [ -n "$MGR_U" ] && MGRX="$MGRX mgr_uid=$MGR_U"
-    echo "EK53361_MGR_VERDICT=$MGR_F evidence=$MGR_EV"
-    case "$KRES" in
-      *"=OK"*) echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=1 $MGRX what=root_caps+ksu"; echo "[+] ksu ready"; exit 0 ;;
-    esac
-    #   让 App 显示具体是“签名强制/ lockdown”而不是笼统的 ksud_not_loaded。
-    KWHY=$(printf '%s' "$KRES" | sed -n 's/.*why=\([a-z0-9_]*\).*/\1/p')
-    case "$KWHY" in
-      ko_missing)
-        echo "EK53361_RESULT=R10 ok=0 why=ko_missing"
-        echo "EK53361_KO_VERDICT=ko_missing"
-        echo "[!] 管理器 .so 里没抽到本机 KMI（$(uname -r)）的 ko（引擎 extractko 失败或产物为空），本轮没装模块。"
-        echo "[!] uid=0 已经拿到；换一个自带该 KMI ko 的管理器版本再跑（9.680 起 ko 只从管理器内抽）。"
-        exit 7 ;;
-      ko_kmi_mismatch)
-        echo "EK53361_RESULT=R10 ok=0 why=ko_kmi_mismatch"
-        echo "EK53361_KO_VERDICT=ko_kmi_mismatch"
-        echo "[!] 管理器 .so 里那颗 ko 的主.次 与本机内核（$(uname -r)）不符（见 EK53361_KO_MGR_REJECT），本轮没装模块。"
-        echo "[!] uid=0 已经拿到；等一个匹配本机 KMI 的管理器版本再跑。"
-        exit 7 ;;
-      payload_tampered)
-        echo "EK53361_RESULT=R13 ok=0 why=payload_tampered"
-        echo "EK53361_TAMPER_VERDICT=payload_tampered"
-        echo "[!] $D 里待 exec 的字节与本轮下发的不一致（或 pin 参数错位），已按 fail-closed 拒跑 —— 这不是内核拒绝。"
-        echo "[!] uid=0 已经拿到；清空 $D 再推一次即可重试。"
-        exit 13 ;;
-      kmi_unknown)
-        echo "EK53361_RESULT=R10 ok=0 why=kmi_unknown"
-        echo "EK53361_KO_VERDICT=kmi_unknown"
-        echo "[!] uname -r 没有 androidN 段、ro.build.version.sdk 也拿不到，无法确定 KMI，未装模块。"
-        exit 7 ;;
-      sig_force*|lockdown_module_sig|sig_rejected_by_kernel|sig_primitive_failed)
-        echo "EK53361_RESULT=R7 ok=0 why=$KWHY"
-        echo "EK53361_SIGN_VERDICT=$KWHY"
-        echo "[!] 装载前置判定：sig_enforce/lockdown 这一关就停了（$KWHY），未签名 ko 进不去。"
-        echo "[!] sig_primitive_failed = 原语没把 sig_enforce 清零（或 profile 没带锚点）：换重签 ko，或只用 uid0。"
-        echo "[!] uid=0 已经拿到（credchild 自证），只是 KSU 模块装不上：重签 ko / 刷内置 KSU 内核 / 只用 uid0。"
-        exit 7 ;;
-    esac
-    KON=$(sed -n 's/^ksu_module_name=//p' "$P" 2>/dev/null | head -n 1)
-    [ -n "$KON" ] || KON=kernelsu
-    case "$KON" in *.ko) KON=${KON%.ko} ;; esac
-    # 9.7xx（审查 G1-03）：与 post.sh 同口径 —— profile 可写，模块名只接受 [A-Za-z0-9_]。
-    case "$KON" in
-      *[!A-Za-z0-9_]*) echo "EK53361_KON_REJECT=$KON (not [A-Za-z0-9_]; falling back to kernelsu)"; KON=kernelsu ;;
-    esac
-# 成功判据：模块名宽匹配（真实 ko 可能是 ksu/kernelsu/ksud 或 profile 给的名字），不再精确等于 KON。
-MOD=$(grep -Ec '^(kernelsu|ksu|ksud|kernelsu_lkm|'"$KON"'[^ ]*) ' /proc/modules 2>/dev/null)
-[ -n "$MOD" ] || MOD=0
-    echo "EK53361_MODULE_COUNT=$MOD"
-    if [ "${MOD:-0}" -gt 0 ] 2>/dev/null; then
-      echo "EK53361_RESULT=OK ok=1 uid=0 ksud=1 root=0 $MGRX what=module_live"
+    ROOT_OK=0
+    grep -qxF 'EK53361_ROOT_VERIFY uid=0 enforce=0' "$PL" 2>/dev/null && ROOT_OK=1
+    FIN_OK=0
+    FIN_COUNT=$(grep -c '^EK_FINALIZE=' "$PL" 2>/dev/null)
+    [ -n "$FIN_COUNT" ] || FIN_COUNT=0
+    if [ "$FIN_COUNT" = "1" ] && grep -qxF "EK_FINALIZE=OK mode=$LOADER mgr=$MGR enforce=1 registered=verified" "$PL" 2>/dev/null; then FIN_OK=1; fi
+    FIN_LINE=$(grep '^EK_FINALIZE=' "$PL" 2>/dev/null | tail -n 1)
+    echo "EK53361_FINAL_VERDICT=${FIN_LINE:-missing}"
+    echo "EK53361_FINAL_COUNT=$FIN_COUNT"
+    ENF_AFTER=$(cat /sys/fs/selinux/enforce 2>/dev/null | tr -d ' \r\n')
+    echo "EK53361_STRONG_EVIDENCE root=$ROOT_OK finalize=$FIN_OK enforce_after=${ENF_AFTER:-unknown} mode=$LOADER mgr=$MGR"
+    if [ "$ROOT_OK" = 1 ] && [ "$FIN_OK" = 1 ] && [ "$ENF_AFTER" = 1 ]; then
+      echo "EK53361_RESULT=OK ok=1 uid=0 enforce=1 registered=verified loader=$LOADER mgr=$MGR what=root_caps+manager_registration"
       echo "[+] ksu ready"
       exit 0
     fi
-    echo "EK53361_RESULT=R6 ok=0 why=ksud_not_loaded"
+    echo "EK53361_RESULT=R14 ok=0 why=finalize_failed_or_unverified mode=$LOADER mgr=$MGR root=$ROOT_OK finalize=$FIN_OK enforce=${ENF_AFTER:-unknown}"
     exit 1
   fi
   echo "EK53361_RESULT=R4 ok=0 why=child_not_uid0"

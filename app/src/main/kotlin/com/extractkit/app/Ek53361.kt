@@ -65,6 +65,9 @@ internal object Ek53361 {
         /** 9.694：装载器路线 —— "kopatch"（默认，ek-loader patch + finit_module）/ "lateload"（ksud late-load）。 */
         loaderMode: String = "kopatch",
     ): Outcome {
+        if (loaderMode != "kopatch" && loaderMode != "lateload") {
+            return Outcome(false, "EK53361_BAD_LOADER", "unknown loader mode: $loaderMode")
+        }
         val engine = asset(ctx, ENGINE_ASSET)
             ?: return Outcome(false, "EK53361_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET")
         val ekLoader = asset(ctx, LOADER_ASSET)
@@ -175,7 +178,7 @@ internal object Ek53361 {
         if (ksyms != null) {
             Shell.exec("mkdir -p $KSYMS_DIR")
             pushes.add(Triple("$KSYMS_DIR/$ksFile", ksyms, false))
-            log("· ek53361: ksyms " + ksyms.size + " B（" + ksSrc + "）-> $KSYMS_DIR/$ksFile（bindko 绑未定义符号）")
+            log("· ek53361: ksyms " + ksyms.size + " B（" + ksSrc + "）-> $KSYMS_DIR/$ksFile（通用 kopatch 绑未定义符号）")
         } else {
             log("! ek53361: 没有可用符号表（本机未标定，apk 也没有 " + (EkKsyms.assetPath(tok) ?: EkKsyms.ASSET_DIR) + "）。先在「标定」里导入本机 boot.img 生成符号表，否则 ek-loader 绑不上符号、模块多半 ENOENT")
         }
@@ -216,7 +219,7 @@ internal object Ek53361 {
 
         // POSIX 前缀赋值：脚本与它 fork 的引擎都能读到 EK53361_MGR
         onPhase?.invoke(RunPhase.EXEC)
-        val session = Shell.stream("EK53361_MGR=" + shellWord(managerPkg) + " sh $SCRIPT", tracked = true)
+        val session = Shell.stream("EK53361_MGR=" + shellWord(managerPkg) + " EK53361_LOADER=" + shellWord(loaderMode) + " sh $SCRIPT", tracked = true)
             ?: return Outcome(false, "EK53361_NO_SHELL", Shell.error() ?: "UserService 未连接")
 
         val queue = LinkedBlockingQueue<String>()

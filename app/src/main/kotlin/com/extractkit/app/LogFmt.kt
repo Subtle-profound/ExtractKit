@@ -1,7 +1,7 @@
 package com.extractkit.app
 
 /**
- * 日志排版的唯一出口（纯函数）。规范来源：analysis/ek-chain-20261218/logspec.md（LS-1…LS-9）。
+ * 日志排版的唯一出口（纯函数）。规范：docs/LOGS.md；落盘全量，屏幕只显示结论/标记。
  *
  * 只用 2 列 gutter，语义固定、不许再发明新的：
  *   `$ ` 命令行、`> ` 结果行、`| ` 输出正文。
@@ -83,11 +83,11 @@ internal object LogFmt {
         if (t.startsWith("$ ")) return false
         if (t.startsWith("> ")) return !t.contains(" rc=0")
         if (t.startsWith("| ")) return t.contains("[")
-        if (t.startsWith("·")) {
-            // ksud profile、tracefs 可写性）—— 那是「这条链凭什么这么跑」的唯一线索，
-            // 一条成功的链没这几行时整段只剩 4 行。①③ 里仍是逐步骤噪声，丢掉。
-            return phase == RunPhase.EXEC
-        }
+        if (t.startsWith("·")) return phase == RunPhase.EXEC
+        // 屏幕只保留结论与 payload 的方括号标记。原始 EK*_STAGE/PRECHECK/TICK/ENF0/SLIDE
+        // 是落盘诊断字段，不是用户结论；它们上屏会伪装成失败/误报。RESULT 行保留。
+        if (t.startsWith("EK") && t.contains("_RESULT=")) return true
+        if (t.startsWith("EK") && t.matches(Regex("EK[0-9A-Za-z]+_[A-Z0-9_]+=.*"))) return false
         return true
     }
 }

@@ -75,9 +75,11 @@ class KsuStageSourceTest {
         assertTrue("appid 严格比对保留为可选诊断", sh.contains("is not \$MGR"))
         assertTrue("register 失败退出码保留为诊断", sh.contains("exit=4"))
         assertTrue("统一退出助手仍在", sh.contains("leave() {"))
-        // 9.317：所有提前退出现在都走 leave()，它先把 SELinux 恢复成 Enforcing。
+        // 唯一收尾入口整改：ksu_stage.sh 的 leave() 不再写 enforce（先注册后恢复 + 复验只归 ek_finalize.sh）；
+        // 它只记录当前值，供 finalizer 统一恢复并复读确认。
         assertTrue("没有统一退出助手", sh.contains("leave() {"))
-        assertTrue("提前退出没恢复 SELinux", sh.contains("selinux restored: enforce="))
+        assertFalse("stage 仍在写 SELinux enforce", sh.contains("echo 1 > /sys/fs/selinux/enforce"))
+        assertTrue("leave() 应把 enforce 留给 finalizer", sh.contains("left for ek_finalize to restore"))
     }
 
     @Test

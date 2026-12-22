@@ -1,13 +1,11 @@
 # ExtractKit
 
-Android 端内核提权研究与验证工具集：环境探测 → 选链 → 下发资产 → 漏洞提权到 uid=0 → 统一收尾（装载 + 注册管理器 + 还原 enforcing）。Compose 单 Activity，包名 `com.extractkit.app`，minSdk 31 / targetSdk 35，arm64-v8a。
+Android 端内核提权研究与验证工具集：环境探测 → 选链 → 下发资产 → 漏洞提权到 uid=0 → 统一收尾（装载 + 注册管理器 + 还原 enforcing）。界面为原版 Kotlin Compose + glass 玻璃动效（9.731 已完整还原，含首次启动免责声明；`ui-rust` 仅保留 JNI 核心与实验场景代码，不参与生产界面绘制），包名 `com.extractkit.app`，minSdk 31 / targetSdk 35，arm64-v8a。
 
 | 项 | 值 |
 | --- | --- |
-| 当前版本 | 9.715（904） |
-| 交付 APK | D:/deepseek work/ExtractKit-9.715.apk |
-| 源码 | `D:/deepseek work/extract-kit` |
-| 状态台账 | `D:/deepseek work/EXTRACTKIT-STATE.md` |
+| 当前版本 | 9.731（920） |
+| 发布 APK | [ExtractKit-9.731.apk](https://github.com/Subtle-profound/ExtractKit/releases/tag/v9.731)（与本地 Release 产物同哈希） |
 | 维护手册 | `docs/ASSETS.md`（目录/命名/加内核流程/校验闸门） |
 
 仅用于自有设备/固件的本地安全研究。
@@ -16,31 +14,31 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 
 | 后端 | 入口 | 内核支持 | 装载方式 |
 | --- | --- | --- | --- |
-| CVE-2026-53361 | `Ek53361.kt` + `ek53361_chain.sh` / `ek53361_post.sh` | `Ek53361Table` 内置档 + 标定 | `kopatch → finit_module` 或 `ksud late-load` |
+| CVE-2026-53361 | `Ek53361.kt` + `ek53361_chain.sh` / 薄 `ek53361_post.sh` | `Ek53361Table` 内置档 + 标定 | uid=0 且 permissive 后移交 `ek_finalize.sh` |
 | CVE-2026-99235 | `Ek99235.kt` + `ek99235_chain.sh` | `Ek99235Table` | 同上（`ek_finalize.sh` 统一收尾） |
 | CVE-2026-99491 | `ExtractEngine.kt` + `ek99491tracefs-6.6`（源码 `payload/src/ek99491`） | `WacomBuiltin` + 标定 | 载荷到 uid0 + permissive 后调用 `ek_finalize.sh`，两种模式均可 |
-| CVE-2026-143204 | `Ek143204.kt` + `ek143204_run.sh` / `ek143204_post.sh` | `Ek143204Table` + 自定义标定 | 同上 |
-| CVE-2026-98260 | `M6Runner.kt` + `payload/m6`（上游 M6+Forge 原生链） | 随包 6.1.157 `g84ffa64b710b` / `g7db56fb8f741`；标定的其他内核由 `M6Calib.generate98260` 现算 profile + `exploit-98260-dyn` 装载（`geea2a15bc40e` 已修复） | `kopatch → finit_module` 或 `ksud late-load` |
-| CVE-2026-99490 | `M6Runner.kt` + `payload/m6` | 随包 6.1.157 `g84ffa` / `g7db56fb8f741` / `geea2a15bc40e`；标定的 6.1/6.6/6.12 内核由 `M6Calib.generate99490` 按布局现算 profile（`wacom_hid_str` 继承模板） | 仅 `kopatch`（credload 内建 `finit_module`，无法拆成 ksud late-load） |
+| CVE-2026-143204 | `Ek143204.kt` + `ek143204_run.sh`（无 post 脚本） | `Ek143204Table` + 自定义标定 | 同上 |
+| CVE-2026-98260 | `Ek98260Runner.kt` + `payload/ek98260`（官方 timer `bin/ek98260` + `ek98260_chain.sh`） | 支持 `D:/boot` 中官方 timer 已编译的 22 个 release 整串；21 个有随包全符号表可 kopatch，`6.1.157-android14-11-maybe-dirty` 仅 lateload | 官方 timer 提权到 uid=0 + Permissive 后交 `ek_finalize.sh`；kopatch/lateload 均由 finalizer 执行 |
 
-成功判据：`/proc/modules` 出现 kernelsu 系模块；M6 链还要求注册证据（kopatch `@@OK|crown|`，lateload `EK_FINALIZE=OK`）。
+成功判据（m01483 最终口径）：`/proc/modules` 存在管理器模块，或本轮日志命中 `[+] ksu ready`，二者任一即成功。三步骤仍严格顺序执行：推所选链文件（同路径直接替换）→ 提权到 uid=0 且 SELinux Permissive → 唯一 `ek_finalize.sh` 按所选装载器注册管理器并恢复 enforcing。屏幕只显示结论与标记，完整原始诊断仅落盘。
 
 ## 更换装载器
 
 主页「更换装载器」可选：
-- `kopatch → finit_module`：从已安装管理器 APK 现场抽 `manager.ko`/`ksud`，`ek-loader`（或 M6 自带 `kopatch`）按本次开机符号与 slide 重定位修补，再由 `finit_module` 装载主模块。
+- `kopatch → finit_module`：从已安装管理器 APK 现场抽 `manager.ko`/`ksud`，`ek-loader`（98260 已不内置装载器）按本次开机符号与 slide 重定位修补，再由 `finit_module` 装载主模块。
 - `ksud late-load`：不修补、不直接装载主 KO；提权到 uid=0 且 permissive 窗口仍在时交 `ek_finalize.sh` → `ksu_stage.sh` 走管理器 `ksud late-load` 阶梯并注册。
 
-选择写入 SharedPreferences `backend.loaderMode`，对 53361 / 99235 / 99491 / 143204 / 98260 生效；99490 仅支持 kopatch。
+选择写入 SharedPreferences `backend.loaderMode`，对 53361 / 99235 / 99491 / 143204 / 98260 五链生效。两种模式均只由 `ek_finalize.sh` 装载、注册、恢复 enforcing。
 
 ## 目录
 
-- `app/src/main/kotlin/com/extractkit/app/`：全部 Kotlin（`RunModel` 编排判定、`ChainGate` 内核门禁、`GlassMainActivity` + `GlassSheets` 界面、`M6Runner` M6 编排、各链 runner/标定）。
-- `app/src/main/assets/stage/`：`ksu_stage.sh`（统一收尾/注册/回滚 enforcing）、`ek_finalize.sh`（uid0 后统一入口）。
-- `app/src/main/assets/payload/`：`ek53361`、`ek99235`、`ek99491tracefs`、`ek143204`、`ek-loader`、`m6/{bin,scripts,profiles,syms}`。
-- `payload/src/`：可读/可重建源码（`ek-loader` C、`ek99491` C、`ek143204` C）。
+- `app/src/main/kotlin/com/extractkit/app/`：全部 Kotlin（`RunModel` 编排判定、`ChainGate` 内核门禁、`GlassMainActivity` + `GlassSheets` 界面、`Ek98260Runner` 98260 编排、各链 runner/标定）。
+- `app/src/main/assets/stage/`：`ek_finalize.sh`（唯一收尾入口：前置 uid0+permissive、按模式装载、校验注册强证据、唯一恢复 enforcing）、`ksu_stage.sh`（注册阶梯与 `EK_STAGE_REGISTERED` 证据）。
+- `app/src/main/assets/payload/`：`ek53361`、`ek99235`、`ek99491tracefs`、`ek143204`、`ek-loader`、`ek98260/{bin,scripts}`（`bin/ek98260` 官方 timer + `bin/ek98260prep` 管理器抽取，脚本 `ek98260_common.sh` / `ek98260_chain.sh`）。
+- `payload/src/`：可读/可重建源码（`ek-loader` C、`ek99491` C、`ek143204` C、`ek98260` 官方 MIT timer C 与 kbuilds）。
 - `docs/ASSETS.md`：资产与目录规范 —— 新增内核、改路径、加资产之前先读。
 - `payload/PROVENANCE.md`：每个出厂字节来源与可重建性。
+- `tools/symtool.py <raw Image> -o OUT`：一次解析新内核完整 kallsyms（`kallsyms_<release>.txt` 与 `symbols/symbols-<release>.json`）并生成 53361/99235 profile、kaslr、ksyms、ko_syms；兼容 legacy/6.4/modern 格式，BTF 由镜像内嵌或 `--btf` 提供。
 - `ui-rust/`、`glass/`：界面相关 Rust/glass 辅助代码。
 
 ## 构建与验证
@@ -48,16 +46,25 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 无在线设备/模拟器，Android 侧结论仅到编译、单测与产物静态检查；真机行为未验证。
 
 ```bash
-# 离线单测 + Release（Windows 下用批处理保证含空格 classpath 不被拆开）
-cmd /c "D:\deepseek work\analysis\build-ek694.bat"
+# JDK 21，离线 Gradle
+sh ./gradlew --offline -q testDebugUnitTest
+sh ./gradlew --offline -q assembleRelease
 # 资产汇总与指纹校验
 python tools/gen-sums.py --write
-python tools/check-artifacts.py
+python tools/check-artifacts.py --write
 python tools/check-comments.py
 python tools/check-kotlin.py
 python tools/gen-ksu-stage.py --check
-# 98260 动态二进制（NDK r30，逐字节可复现）
+# 98260 官方 timer（NDK r27b，静态 aarch64，输出 bin/ek98260；双次构建哈希一致）
 sh tools/rebuild-98260.sh
 ```
 
-构建条件：JDK 21、Gradle wrapper 离线缓存；`ek-loader`/`ek99491` 源码可用 NDK r30 重编。
+已知未收尾：真机验收。CVE-2026-99490 已从五链产品中删除；CVE-2026-98260 改用 YuKongA/CVE-2026-98260 官方 timer 至 uid=0+Permissive，注册与装载仍只由 `ek_finalize.sh` 执行。98260 只编译支持 `D:/boot` 中 22 个 release（`Ek98260Runner.SUPPORTED` 与 vendored kbuilds 一致），不再使用动态 JSON profile、`Ek98260Calib` 生成或旧 M6 资产。
+
+## 界面约定（9.726）
+
+- 底部 toast 提示层整体移除：`UiStore.toast`、状态字段与所有调用已删除，不再渲染任何 toast 浮层。
+- 找包页的下载入口未开始时并排显示「下载全量包」与「下载 boot.img」；点击任一下载后只保留当前任务按钮并居中（下载中、结果、失败重试、退场全过程），另一按钮隐藏；任务状态清空后恢复双入口。
+- 后端设置、管理器、日志、内核、装载器等真正需要操作的底部面板保持不变。
+
+- 内置内核表顶部标题显示当前选中的链路（如「98260 POSIX-timer · 内置内核表」），不再显示本机内核版本；标题与列表行共用同一个链路判定，默认 99491 也正确显示 Wacom/tracefs 表。

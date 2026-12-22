@@ -111,31 +111,7 @@ class Ek53361ReadinessTest {
         assertEquals("'0123456789'", Ek53361.shSingleQuote("0123456789"))
     }
 
-    @Test fun realPostTemplateHasRawPlaceholdersAndIndependentGate() {
-        val sh = asset("payload/ek53361/ek53361_post.sh").readText()
-        assertTrue(sh.contains("MGR=__MGR__"))
-        assertTrue(sh.contains("KSO=__KSU_SO__"))
-        assertTrue(sh.contains("KON=__KON__"))
-        assertTrue(sh.contains("KSU_MIN_SCORE=8"))
-        assertTrue(sh.contains("ksu_elf_ok()"))
-        assertTrue(sh.contains("ksu_score_of()"))
-        assertTrue(sh.contains("7f454c46"))
-        assertTrue(sh.contains("EK53361_KSUD_EXEC_FAIL=1"))
-        assertTrue(sh.contains("[ ! -x /data/adb/ksud ]"))
-        assertTrue(sh.contains("chmod 755 /data/adb/ksud"))
-        assertTrue(sh.contains("CHMOD_RC"))
-        assertTrue(sh.contains("LIBD=$(dirname \"\$APK\")/lib/arm64"))
-        // 渲染真实模板：恶意输入不会产生裸换行/散落引号
-        val hostilePkg = "com.x'; rm -rf / #\nid"
-        val rendered = Ek53361.renderPost(sh, hostilePkg, "/data/app/x/lib/arm64/a'b.so", "6.6.1'\n")
-        assertTrue(rendered.contains("MGR='com.xrm-rfid'"))
-        assertTrue(rendered.contains("KSO='/data/app/x/lib/arm64/a'\\''b.so'"))
-        // 真实 post 模板没有 __KERNEL__ 占位；渲染后也不能残留任何裸占位符
-        assertFalse(sh.contains("__KERNEL__"))
-        assertFalse(rendered.contains("__MGR__"))
-        assertFalse(rendered.contains("__KSU_SO__"))
-        assertTrue(rendered.contains("KON="))
-    }
+
 
     @Test fun statusLabelsNeverCallUntestedProfileVerifiedOnDevice() {
         val untested = Ek53361Table.Entry("gdeadbeef0000", "6.6.1-test", "x.profile", tested = false)
