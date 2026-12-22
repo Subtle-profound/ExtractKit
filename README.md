@@ -18,7 +18,7 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 | CVE-2026-99235 | `Ek99235.kt` + `ek99235_chain.sh` | `Ek99235Table` | 同上（`ek_finalize.sh` 统一收尾） |
 | CVE-2026-99491 | `ExtractEngine.kt` + `ek99491tracefs-6.6`（源码 `payload/src/ek99491`） | `WacomBuiltin` + 标定 | 载荷到 uid0 + permissive 后调用 `ek_finalize.sh`，两种模式均可 |
 | CVE-2026-143204 | `Ek143204.kt` + `ek143204_run.sh`（无 post 脚本） | `Ek143204Table` + 自定义标定 | 同上 |
-| CVE-2026-98260 | `Ek98260Runner.kt` + `payload/ek98260`（官方 timer `bin/ek98260` + `ek98260_chain.sh`） | 支持 `D:/boot` 中官方 timer 已编译的 22 个 release 整串；21 个有随包全符号表可 kopatch，`6.1.157-android14-11-maybe-dirty` 仅 lateload | 官方 timer 提权到 uid=0 + Permissive 后交 `ek_finalize.sh`；kopatch/lateload 均由 finalizer 执行 |
+| CVE-2026-98260 | `Ek98260Runner.kt` + `payload/ek98260`（官方 timer `bin/ek98260` + `ek98260_chain.sh`） | 支持随包官方 timer 已编译的 22 个 release（与 vendored kbuilds 一致）；21 个有随包全符号表可 kopatch，`6.1.157-android14-11-maybe-dirty` 仅 lateload | 官方 timer 提权到 uid=0 + Permissive 后交 `ek_finalize.sh`；kopatch/lateload 均由 finalizer 执行 |
 
 成功判据（m01483 最终口径）：`/proc/modules` 存在管理器模块，或本轮日志命中 `[+] ksu ready`，二者任一即成功。三步骤仍严格顺序执行：推所选链文件（同路径直接替换）→ 提权到 uid=0 且 SELinux Permissive → 唯一 `ek_finalize.sh` 按所选装载器注册管理器并恢复 enforcing。屏幕只显示结论与标记，完整原始诊断仅落盘。
 
@@ -43,8 +43,6 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 
 ## 构建与验证
 
-无在线设备/模拟器，Android 侧结论仅到编译、单测与产物静态检查；真机行为未验证。
-
 ```bash
 # JDK 21，离线 Gradle
 sh ./gradlew --offline -q testDebugUnitTest
@@ -59,8 +57,6 @@ python tools/gen-ksu-stage.py --check
 sh tools/rebuild-98260.sh
 ```
 
-已知未收尾：真机验收。CVE-2026-99490 已从五链产品中删除；CVE-2026-98260 改用 YuKongA/CVE-2026-98260 官方 timer 至 uid=0+Permissive，注册与装载仍只由 `ek_finalize.sh` 执行。98260 只编译支持 `D:/boot` 中 22 个 release（`Ek98260Runner.SUPPORTED` 与 vendored kbuilds 一致），不再使用动态 JSON profile、`Ek98260Calib` 生成或旧 M6 资产。
-
 ## 界面约定（9.726）
 
 - 底部 toast 提示层整体移除：`UiStore.toast`、状态字段与所有调用已删除，不再渲染任何 toast 浮层。
@@ -68,3 +64,25 @@ sh tools/rebuild-98260.sh
 - 后端设置、管理器、日志、内核、装载器等真正需要操作的底部面板保持不变。
 
 - 内置内核表顶部标题显示当前选中的链路（如「98260 POSIX-timer · 内置内核表」），不再显示本机内核版本；标题与列表行共用同一个链路判定，默认 99491 也正确显示 Wacom/tracefs 表。
+
+## 许可
+
+本仓库自有代码采用 [MIT License](LICENSE)。第三方上游代码、二进制和参考快照继续遵循各自的原始许可，根目录 MIT 不覆盖这些部分；随包/移植组件的逐项归属、许可与可重建性见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 上游致谢
+
+感谢以下开源研究与工具的作者；完整许可文本保留在各随仓快照或源码目录中。
+
+| 上游 | 许可 | ExtractKit 中的使用 |
+| --- | --- | --- |
+| [YuKongA/CVE-2026-98260](https://github.com/YuKongA/CVE-2026-98260) | MIT | EK-98260 官方 timer 载荷（`payload/src/ek98260`、`payload/ek98260/bin/ek98260`） |
+| [woshigenm/CVE-2026-98260](https://github.com/woshigenm/CVE-2026-98260) | MIT | 98260 timer 的基础研究与共同版权署名（`upstream/woshigenm-98260`） |
+| [AwesomeHyper/CVE-2026-143204](https://github.com/AwesomeHyper/CVE-2026-143204) | GPL-2.0 | EK-143204 引擎与标定源码（`payload/src/ek143204`） |
+| [woshigenm/CVE-2026-99491](https://github.com/woshigenm/CVE-2026-99491) | GPL-2.0 | 99491 manager 集成、补丁与装载参考（`upstream` 与 `payload/src/ek99491`） |
+| FANXIAOCHAO / CVE-2026-99491（随仓快照 `upstream/fanxiaochao-99491`） | GPL-2.0 | 99491 tracefs rss_stat 链原型（`payload/src/ek99491/exp.c` 祖先） |
+| [AwesomeHyper/CVE-2026-53361](https://github.com/AwesomeHyper/CVE-2026-53361)（原 Aoki-Shinshi） | GPL-2.0-only（另有 MPL-2.0） | 53361 harness 参考（`upstream/aoki-53361`） |
+| [woshigenm/CVE-2026-53361](https://github.com/woshigenm/CVE-2026-53361) | 随仓快照为 MPL-2.0，NOTICE 署名 Aoki-Shinshi | 53361 Rust harness 与 KernelSU 模块链参考（`upstream/woshigenm-53361`） |
+| [AwesomeHyper/CVE-2026-99235](https://github.com/AwesomeHyper/CVE-2026-99235)（原 Aoki-Shinshi） | MPL-2.0 | 99235 shell-only 引擎与标定参考（`upstream/aoki-99235`） |
+| M6+Forge 1.2.19 | 上游未随包提供构建源 | `ek98260prep`（仅从已安装管理器 APK 抽取 `manager.ko` / `ksud` / meta，不参与提权与装载） |
+
+App 内「致谢」页同样保留上游仓库入口及 testers、AI 辅助致谢。

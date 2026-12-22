@@ -4,7 +4,7 @@
 - 完整还原原版 Kotlin Compose + glass 玻璃界面、底栏与底部面板动效及首次启动免责声明；移除底部 toast 浮层，Rust 实验场景不参与生产界面
 - 五链统一为：推所选链文件 → 漏洞提权到 uid=0 且 SELinux Permissive → 唯一 ek_finalize.sh 按所选装载器注册管理器并恢复 enforcing；移除 99490
 - EK-98260 使用官方 timer 载荷 ek98260 + ek98260_chain.sh；找包页下载选中后单按钮居中；内置内核表标题跟随所选链路；标签栏入场阴影不再被离屏层裁切
-- 成功判据为 /proc/modules 存在管理器模块或本轮命中 ksu ready；资产、文档、审计与 symtool 同步
+- 成功判据为 /proc/modules 存在管理器模块或本轮命中 ksu ready；资产、文档、审计与 symtool 同步；补充 MIT 许可说明、第三方许可清单与上游致谢
 
 ## 9.61
 - `fam/*` payload 统一为同一支（含 5.10 的 `req@+16 / alloc@+20` 嗅探修正、`[slab] task_struct objsize` 诊断、pipe 页级 reclaim 覆盖零写阶段）
