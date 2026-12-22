@@ -30,6 +30,59 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 
 选择写入 SharedPreferences `backend.loaderMode`，对 53361 / 99235 / 99491 / 143204 / 98260 五链生效。两种模式均只由 `ek_finalize.sh` 装载、注册、恢复 enforcing。
 
+## 标定（预计算各链参数）
+
+标定页只读取镜像并计算参数，**不执行提权，不需要 root，也不会下发文件到设备**。运行链仍在主页点「开始提权」；标定只是提前知道这台内核哪几条链有可用参数。
+
+**操作步骤**
+
+1. 点「导入 boot.img」，选择**与当前系统对应的 boot.img**（`boot.img` 或内核 raw Image，App 能识别的压缩容器会自动解开）。不要去选 OTA 整包 zip，也不要选 recovery/vendor_boot。文件选择器用系统文档界面，无需存储权限。
+2. 等待解析。解析日志框会显示内核 release、符号表、偏移和跳过原因，内容可上下滚动。解析失败时日志会写明原因（例如不是 boot/内核镜像、缺少 BTF、缺少 kallsyms）。
+3. 看「链路可用性」。未解析时五行都是「未标定」；解析后每行给出结论：行首 **● + 行内 `✓`** 表示该链有可用参数，**○** 表示该链缺输入或不适配，行尾就是具体原因。至少一条链为 ● 时，下方会汇总「✓ 本机有 N/5 条链拿到了可用参数」。
+
+**五行分别代表什么**
+
+| 链路 | 标定检查的输入 | 拿到 ✓ 的含义 |
+| --- | --- | --- |
+| 53361 AF_UNIX GC | kallsyms 符号表与相对基址 | 能算出本机 53361 所需的动态锚点/符号参数 |
+| 99235 tracefs | 镜像内嵌 BTF | BTF 能提供 99235 的 25 个字段与 cred 槽 |
+| 99491 Wacom | BTF + kallsyms | 已生成 99491 的扁平 JSON profile 并保存 |
+| 143204 OOO-queue | KMI 5.15/6.1/6.6/6.12/6.18 + BTF + 5 个符号 | BTF 几何自检通过并保存 143204 profile |
+| 98260 POSIX-timer | 编译期 kbuild 的 release 列表 | 本机 kernel release 整串命中官方 timer 已编译版本 |
+
+98260 只认随包官方 timer 已编译的 22 个 release，标定不会为它动态生成或保存 JSON profile；release 不在列表里时显示「官方 timer 未编译此 release」。标定只是可用性结论，不代表每次运行都成功：漏洞窗口、SELinux enforcing、授权和所选装载器仍会影响实际提权。
+
+**产物保存在哪里 / 怎么复用**
+
+- 99491、143204 的链专用 profile 在解析成功时由 App 自动保存到应用内部存储，后续运行按当前内核 release 自动读取，无需手动点「保存 profile」。
+- 只有通用 profile 通过评估并找到调用点时，页面底部才出现「保存 profile」「分享」，同时自动把本机 `device_config.h` / `device.cfg` 写到 App 专属外部目录的 `config/`，并标记下次运行重新探测；这些文件只留在本机，不会被下发到设备。
+- 「保存 profile」把可分享的 `.profile` 存进 App 内部 profile 库；「分享」通过系统分享面板发送 text/plain 文件。
+- 「导入 profile」读取此前保存/分享的 `.profile`，校验后存入 profile 库并触发重新探测；**它不解析 boot.img**。如果文件对应的内核 release 与本机不同，页面会给出「与本机不同」的警示；要用于另一台设备时，应使用与该设备内核 release 相同的 profile。
+
+## 找包（匹配荣耀全量包并下载）
+
+找包页把本机 `Build.MANUFACTURER` / `Build.MODEL` 与内核 `os.version` 对照随包内核索引，找到对应的荣耀官方 OTA 条目，再从官方 CDN 下载 boot 分区或整包。需要联网；不需要 root，也不需要先标定。
+
+**操作步骤**
+
+1. 进「找包」，在「本机 · 设备与内核」核对机型与内核字符串（内核取自系统实际运行的 `os.version`，不需要手输）。
+2. 点「匹配全量包」。匹配后同一颗玻璃胶囊会展开成「匹配结果」卡，显示机型码（`<机型码>-AN00`）、系统版本、`version_id`、patch/SP 号、包大小，以及 boot.img 会保存到 `Download/ExtractKit`。
+3. 匹配卡下方出现两个下载入口：「下载 boot.img」只取 boot 分区并还原成可标定的完整 boot.img；「下载全量包」取完整 OTA zip（可能数 GB）。任选一个，不要同时点另一个。
+
+**下载区别与保存位置**
+
+| 入口 | 做什么 | 产物 |
+| --- | --- | --- |
+| 下载 boot.img | 用 HTTP Range 只拉 boot 分区数据段（约 12MB），本地解 bz2/xz 并拼出完整 boot.img，不下载整包 | `Download/ExtractKit/<内核 release>.img`（取不到 release 名时回退为 `boot_boot_v<version_id>.img`），可回到标定页导入 |
+| 下载全量包 | 先探测总长，再按 HTTP 200 流式写盘，不经过内存，上限 10 GiB，可取消 | `Download/ExtractKit/<原始 OTA zip 文件名>.zip`，是完整 OTA 包，不是 boot.img；上传到标定页前需先解出 boot.img |
+
+**匹配规则与失败处理**
+
+- 匹配以内核 release 全串为第一依据，再用机型码、SP 号、系统版本前三位加权；同分取 `version_id` 更大的条目。索引随 APK 打包（`assets/symlib/linux_kernel_index.tsv`），无法联网查新表；新机型需要更新索引后重新打包。
+- 如果当前内核不在索引里，页面仍会展示选中结果，但点下载时不会发起网络请求，会明确显示「未找到匹配的内核包，请更新内核索引」。
+- 下载中进度条显示百分比、速度与当前阶段。只有当前任务的入口保留并居中，另一个入口隐藏；切换页面不会丢任务。
+- 失败时错误原因显示在下载区域：boot 入口变「重试下载」，全量包变「重试全量包」，重试会重新发起当前任务的下载；任务退出/清空后恢复两个入口。官方 CDN 对非荣耀包、下架包或网络异常会报错，按提示重试或更新索引。
+
 ## 目录
 
 - `app/src/main/kotlin/com/extractkit/app/`：全部 Kotlin（`RunModel` 编排判定、`ChainGate` 内核门禁、`GlassMainActivity` + `GlassSheets` 界面、`Ek98260Runner` 98260 编排、各链 runner/标定）。
