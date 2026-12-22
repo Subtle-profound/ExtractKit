@@ -1923,7 +1923,7 @@ private fun Modifier.glassSwitch(
     shadow = null,
     innerShadow = null,
     onDrawSurface = { drawRect(paletteFor(EkTheme.mixCoarse).glass) },
-    onDrawFront = { glassEdge(shape) },
+    onDrawFront = null,
 )
 
 /** 选中格（网页 .theme .knob）：background:var(--glass2) + box-shadow:0 4px 12px rgba(0,0,0,.3) + inset 0 1px 0 rgba(255,255,255,.4)。 */

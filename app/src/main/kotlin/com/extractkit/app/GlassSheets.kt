@@ -796,11 +796,9 @@ internal fun KernelSheet(
             Triple(ConfigGen.prettyRelease(p.release), p.name, ConfigGen.sameKernel(p.release, cur))
         }
     }
-    Sheet(chain + " 内置内核表", onClose) {
-        RowItem("当前链路", chain, SheetInk)
+    Sheet(cur + " 内置内核表", onClose) {
         RowItem("当前内核", cur, SheetInk)
         Spacer(Modifier.height(6.dp))
-        RowItem("已适配内核", "", SheetSub)
         rows.forEach { (ver, rest, hit) ->
             RowItem(ver, rest, if (hit) SheetOk else SheetSub, trailing = if (hit) "本机" else null)
         }

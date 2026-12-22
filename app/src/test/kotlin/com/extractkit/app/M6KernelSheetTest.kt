@@ -40,9 +40,8 @@ class M6KernelSheetTest {
 
     @Test fun `kernel rows keep only the kernel version and local marker`() {
         val body = sheet().substringAfter("internal fun KernelSheet(")
-        assertTrue(body.contains("RowItem(\"当前链路\", chain, SheetInk)"))
         assertTrue(body.contains("RowItem(\"当前内核\", cur, SheetInk)"))
-        assertTrue(body.contains("RowItem(\"已适配内核\", \"\", SheetSub)"))
+        assertTrue(body.contains("Sheet(cur + \" 内置内核表\", onClose)"))
         assertTrue(body.contains("if (hit) \"本机\" else null"))
         for (noise in listOf("已内置", "需标定", "漏洞已修复", "本机可跑", "★ 本机", "当前内核不在表内")) {
             assertFalse("noise removed: $noise", body.contains(noise))

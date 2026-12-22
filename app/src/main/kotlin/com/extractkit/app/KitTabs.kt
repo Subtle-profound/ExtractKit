@@ -929,12 +929,32 @@ internal fun FloatingTabBar(
     val entries = MainTab.entries
     val count = entries.size.coerceAtLeast(1)
     val indColor = if (TabPal.night) Color(0x1AFFFFFF) else Color(0x1A000000)
+    // 进软件后先等 1s，底栏再从屏幕底部弹到当前位置。
+    val reduceBar = LocalGlassReducedMotion.current
+    var barReady by remember { mutableStateOf(reduceBar) }
+    LaunchedEffect(Unit) {
+        if (!barReady) { kotlinx.coroutines.delay(1000); barReady = true }
+    }
+    val barOffset by animateDpAsState(
+        targetValue = if (barReady) 0.dp else (TAB_BAR_HEIGHT_DP + 40).dp,
+        animationSpec = if (reduceBar) androidx.compose.animation.core.snap<androidx.compose.ui.unit.Dp>()
+            else tween(480, easing = GlassMotion.EASE_OUT),
+        label = "barEnterOffset",
+    )
+    val barAlpha by animateFloatAsState(
+        targetValue = if (barReady) 1f else 0f,
+        animationSpec = if (reduceBar) androidx.compose.animation.core.snap<Float>()
+            else tween(360, easing = GlassMotion.EASE_OUT),
+        label = "barEnterAlpha",
+    )
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 28.dp, end = 28.dp, bottom = bottomPad),
+                .padding(start = 28.dp, end = 28.dp, bottom = bottomPad)
+                .offset(y = barOffset)
+                .alpha(barAlpha),
         ) {
             BoxWithConstraints(
                 Modifier
