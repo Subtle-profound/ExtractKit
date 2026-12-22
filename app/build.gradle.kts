@@ -18,8 +18,8 @@ android {
         applicationId = "com.extractkit.app"
         minSdk = 31
         targetSdk = 35
-    versionCode = 901
-    versionName = "9.712"
+    versionCode = 902
+    versionName = "9.713"
         // 9.651：所有运行链路只认 /proc/modules 中是否存有 ksud/kernelsu 模块。
         // 9.668：修复第 23 行注释吞掉换行导致资源语言限定失效的问题。
 
@@ -93,9 +93,6 @@ dependencies {
 
  // local liquid-glass module (Kyant backdrop, see :glass)
     implementation(project(":glass"))
-    // 9.710: KernelSU同源 Miuix 渐进毛玻璃顶栏（0.9.5-rc06）
-    implementation(files("libs/miuix-blur-0.9.5-rc06.aar"))
-    implementation(files("libs/miuix-material-0.9.5-rc06.aar"))
     implementation("androidx.compose.ui:ui:1.9.0")
     implementation("androidx.compose.foundation:foundation:1.9.0")
     implementation("com.google.android.material:material:1.12.0")
@@ -114,5 +111,3 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// Miuix 0.9.5-rc06 AAR declares minCompileSdk=37 (target runtime API>=33 only); our compileSdk=35 suffices.
-tasks.matching { it.name.contains("AarMetadata") }.configureEach { enabled = false }

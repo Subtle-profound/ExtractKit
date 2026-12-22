@@ -1,9 +1,6 @@
 package com.extractkit.app
 
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.Dp
@@ -55,7 +52,6 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -251,8 +247,6 @@ class GlassMainActivity : ComponentActivity() {
             val safeMode = ui.safeMode
             LaunchedEffect(Unit) { UiStore.setSafeMode(runPrefs.getBoolean("safe_mode", false)) }
             val pageBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
-            val barBackdropForHome = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
-            val headerBackdropForHome = top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(backgroundColor = paletteFor(EkTheme.mixCoarse).card)
             val reducedMotion = rememberReducedMotion()
             // 没授权时左边的「开始提权」缩成小闪电圆钮、右边的「日志」摊成图标加文字的长胶囊，两者来回互换；
             // 点那颗闪电圆钮会抖一下（表示此刻点不动），并顺手执行横幅那个动作（去装 / 去授权）。
@@ -354,8 +348,6 @@ class GlassMainActivity : ComponentActivity() {
                 },
                 loaderLocked = backendEk99490,
                 onLoader = { if (!backendEk99490) UiStore.openSheet(UiSheet.LOADER) },
-                barBackdrop = barBackdropForHome,
-                headerBackdrop = headerBackdropForHome,
             )
 
             // 关闭时保留最后一帧内容做「收下去」动画：sheet 变 null 但 held 还记着是谁
@@ -712,8 +704,6 @@ private fun GlassHome(
     loaderLabel: String,
     onLoader: () -> Unit,
     loaderLocked: Boolean,
-    barBackdrop: com.kyant.backdrop.Backdrop,
-    headerBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val calibVm: CalibrationModel = androidx.lifecycle.viewmodel.compose.viewModel {
@@ -736,7 +726,6 @@ private fun GlassHome(
     // （网页 backdrop-filter 取的是底栏背后的一切）。pageBackdrop 仍只录背景层，专供卡片玻璃，
     // 两者分开可避免卡片在录制自身时递归取景。
     val barBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
-    val headerBackdrop = top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(backgroundColor = paletteFor(EkTheme.mixCoarse).card)
     val tab = UiStore.view.tab.toMainTab()
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(barBackdrop)) {
@@ -751,20 +740,34 @@ private fun GlassHome(
                 entered, onTheme, device, kernel, manager, managerLocked, backendLabel, adaptLabel,
                 banner, busy, warn, authorized, safeMode, onSafeMode, onBanner, onRun, onLog,
                 onBackend, onManager, onSupport, onKernel, pageBackdrop,
-                loaderLabel, onLoader, loaderLocked, barBackdrop = barBackdrop, headerBackdrop = headerBackdrop,
+                loaderLabel, onLoader, loaderLocked,
             )
-            MainTab.CALIB -> {
-                Column(Modifier.fillMaxSize()) {
-                    TabCalibration(pageBackdrop, headerBackdrop,
-                        { pickBoot.launch(arrayOf("*/*")) }, { pickProfile.launch(arrayOf("*/*")) },
+             MainTab.CALIB -> {
+                 Column(
+                     Modifier.fillMaxSize()
+                         .windowInsetsPadding(WindowInsets.statusBars)
+                          // 滚动视口必须一路通到屏幕底：去掉 navigationBars inset 后，
+                          // 页内内容才会滚到底栏背后，底栏玻璃才取得到景；
+                          // 底部留白改由页内滚动内容的 120dp padding 负责。
+                          .padding(start = 18.dp, end = 18.dp, top = 12.dp),
+                 ) {
+                    TabCalibration(pageBackdrop, { pickBoot.launch(arrayOf("*/*")) }, { pickProfile.launch(arrayOf("*/*")) },
                         { calibVm.saveProfile() }, { calibVm.shareProfile() }, calibVm)
                 }
             }
-            MainTab.FIND -> {
-                Column(Modifier.fillMaxSize()) { TabFind(pageBackdrop, headerBackdrop, device, kernel) }
+             MainTab.FIND -> {
+                 Column(
+                     Modifier.fillMaxSize()
+                         .windowInsetsPadding(WindowInsets.statusBars)
+                          .padding(start = 18.dp, end = 18.dp, top = 12.dp),
+                 ) { TabFind(pageBackdrop, device, kernel) }
             }
-            MainTab.THANKS -> {
-                Column(Modifier.fillMaxSize()) { TabThanks(pageBackdrop, headerBackdrop) }
+             MainTab.THANKS -> {
+                 Column(
+                     Modifier.fillMaxSize()
+                         .windowInsetsPadding(WindowInsets.statusBars)
+                          .padding(start = 18.dp, end = 18.dp, top = 12.dp),
+                 ) { TabThanks(pageBackdrop) }
             }
         }
         }
@@ -802,8 +805,6 @@ private fun GlassHomeContent(
     loaderLabel: String,
     onLoader: () -> Unit,
     loaderLocked: Boolean,
-    barBackdrop: com.kyant.backdrop.Backdrop,
-    headerBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
 ) {
     // 真正的 backdrop：先把页面背景录进图层，卡片再从里面“取景”做折射
     val pal = paletteFor(EkTheme.mixCoarse)
@@ -811,12 +812,19 @@ private fun GlassHomeContent(
     val density = LocalDensity.current
     val cornerPx = with(density) { 30.dp.toPx() }
     val shape = remember(cornerPx) { RoundedRectShape(cornerPx) }
-    val homeScroll = rememberScrollState()
 
     Box(Modifier.fillMaxSize()) {
-        FixedHeader(headerBackdrop, pal.card, 72.dp) {
+        // 长内核名 / 多设置项会把面板顶出屏幕：必须能滚，且要避让底部手势栏。
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                Modifier.fillMaxWidth().cardEnter(0, entered),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -828,16 +836,7 @@ private fun GlassHomeContent(
                 )
                 ThemeSwitch(backdrop = backdrop, onTheme = onTheme)
             }
-        }
-        // 长内核名 / 多设置项会把面板顶出屏幕：必须能滚，且要避让底部手势栏。
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(homeScroll)
-                .padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Spacer(Modifier.height(with(density) { WindowInsets.statusBars.getTop(density).toDp() } + 72.dp + 12.dp))
+
             GlassRow(
                 modifier = Modifier.cardEnter(1, entered),
                 backdrop = backdrop, shape = shape,
@@ -1911,90 +1910,51 @@ private fun watermarkArt(width: Int): WatermarkArt? {
  */
 @Composable
 private fun ThemeSwitch(backdrop: com.kyant.backdrop.Backdrop, onTheme: () -> Unit) {
-    // 需求6：DawnUI Day Night —— 太阳滑到另一侧被蚀成月亮、八射线自转、星星浮现。
-    // 外壳沿用原来的 78x38 玻璃胶囊（触控区 48dp），与其他按钮尺寸一致；本按钮属于标题，
-    // 随 FadingTitle 一起钉顶 + 渐变模糊。
+    // dark 只在这里读：开关自己重组，不牵动整页
     val dark = EkTheme.dark
+    val pal = paletteFor(EkTheme.mixCoarse)
     val reduce = LocalGlassReducedMotion.current
     val t by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (dark) 1f else 0f,
         animationSpec = if (reduce) androidx.compose.animation.core.snap<Float>()
-            else androidx.compose.animation.core.tween(600, easing = GlassMotion.EASE_OUT),
-        label = "dawnDayNight",
+            else androidx.compose.animation.core.tween(GlassMotion.STATE_MS, easing = GlassMotion.EASE_OUT),
+        label = "themeTab",
     )
-    // 射线匀速自转：白天可见、夜里随蚀月淡出；减弱动态时冻结。
-    val spinAngle = if (reduce) 0f else {
-        val spin = rememberInfiniteTransition(label = "dawnSpin")
-        spin.animateFloat(0f, 360f,
-            androidx.compose.animation.core.infiniteRepeatable(
-                androidx.compose.animation.core.tween(8000, easing = LinearEasing)
-            ), label = "dawnSpinAngle").value
-    }
-    val capsule = remember { com.kyant.shapes.CapsuleShape() }
     val w = 78.dp
     val h = 38.dp
+    val pad = 3.dp
+    val segW = (w - pad * 2) / 2f
+    val capsule = remember { com.kyant.shapes.CapsuleShape() }
+    // 外层 48dp 触控区（视觉仍 78x38），按压走统一玻璃反馈。
     Box(
         Modifier.size(w, 48.dp).glassClickable(onClick = onTheme),
         contentAlignment = Alignment.Center,
     ) {
-        // 玻璃胶囊轨道：模糊 + 折射 + 高光，质感与其余按钮一致。
-        Box(Modifier.size(w, h).glassSwitch(backdrop, capsule)) {
-            Canvas(Modifier.matchParentSize()) {
-                val knobR = 15.dp.toPx()
-                val knobX = 19.dp.toPx() + 40.dp.toPx() * t
-                val knobY = size.height / 2f
-                val knobC = Offset(knobX, knobY)
-                val nightTrack = Color(0xFF2A2A2E)
-
-                // 星星：夜里浮现、1.6s 呼吸，画在轨道上（旋钮移开后露出）。
-                val starAlpha = (t * t).coerceIn(0f, 1f)
-                if (starAlpha > 0.01f) {
-                    val twinkle = 0.625f + 0.375f * kotlin.math.cos(spinAngle * 5f * Math.PI.toFloat() / 180f)
-                    val starColor = Color.White.copy(alpha = starAlpha * twinkle)
-                    listOf(
-                        Offset(size.width * 0.20f, size.height * 0.30f),
-                        Offset(size.width * 0.34f, size.height * 0.62f),
-                        Offset(size.width * 0.24f, size.height * 0.76f),
-                    ).forEach { p -> drawCircle(starColor, radius = 1.5.dp.toPx(), center = p) }
+        Box(
+            Modifier
+                .size(w, h)
+                .glassSwitch(backdrop, capsule),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = pad + segW * t)
+                    .size(segW, h - pad * 2)
+                    .glassTab(backdrop, capsule)
+            )
+            Row(Modifier.fillMaxSize().padding(horizontal = pad)) {
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    SunMark(active = !dark, lit = Color(0xFFF0A020), dim = pal.chevron)
                 }
-
-                // 八条射线：白天亮、夜里随蚀月淡出，绕旋钮中心自转。
-                val rayAlpha = (1f - t).coerceIn(0f, 1f)
-                if (rayAlpha > 0.01f) {
-                    val rayColor = Color(0xFFF0A020).copy(alpha = rayAlpha)
-                    val r0 = knobR * 0.78f
-                    val r1 = knobR * 1.12f
-                    for (i in 0 until 8) {
-                        val a = (spinAngle + i * 45f) * Math.PI.toFloat() / 180f
-                        val cs = kotlin.math.cos(a); val sn = kotlin.math.sin(a)
-                        drawLine(
-                            color = rayColor,
-                            start = Offset(knobC.x + cs * r0, knobC.y + sn * r0),
-                            end = Offset(knobC.x + cs * r1, knobC.y + sn * r1),
-                            strokeWidth = 2.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                }
-
-                // 旋钮本体：白日轮 → 夜里转 -30° 并被遮罩蚀成月牙。
-                withTransform({
-                    rotate(degrees = -30f * t, pivot = knobC)
-                }) {
-                    drawCircle(Color.White, radius = knobR, center = knobC)
-                    val maskScale = t
-                    if (maskScale > 0.01f) {
-                        drawCircle(
-                            color = nightTrack,
-                            radius = knobR * 0.92f * maskScale,
-                            center = Offset(knobC.x + knobR * 0.55f, knobC.y - knobR * 0.45f),
-                        )
-                    }
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    MoonMark(active = dark, lit = Color(0xFF6E7BFF), dim = pal.chevron)
                 }
             }
         }
     }
 }
+
 /** 主题开关外壳（网页 .theme）：background:var(--glass) + backdrop-filter:blur(12px) saturate(1.6) + 1px 描边 + inset 顶光。 */
 @Composable
 private fun Modifier.glassSwitch(

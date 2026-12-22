@@ -90,21 +90,13 @@ private fun RoundedBox(
 
 // 页标题 + 可选副标题（网页 .sec-h / .sec-sub）
 @Composable
-private fun SectionHead(title: String, sub: String, scroll: androidx.compose.foundation.ScrollState? = null, backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null) {
-    val bodyBase: @Composable () -> Unit = {
-        Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TabInk)
-        if (sub.isNotEmpty()) {
-            Spacer(Modifier.height(5.dp))
-            Text(sub, fontSize = 13.5.sp, color = TabSub, lineHeight = 22.sp)
-        }
+private fun SectionHead(title: String, sub: String) {
+    Text(title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = TabInk)
+    if (sub.isNotEmpty()) {
+        Spacer(Modifier.height(5.dp))
+        Text(sub, fontSize = 13.5.sp, color = TabSub, lineHeight = 22.sp)
     }
-    if (backdrop != null) {
-        FixedHeader(backdrop, TabPal.card, 64.dp) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) { bodyBase() }
-        }
-    } else {
-        Column(Modifier.fillMaxWidth(), content = { bodyBase() })
-    }
+    Spacer(Modifier.height(16.dp))
 }
 
 // 卡片小标题（网页 .cap：11px + letter-spacing）
@@ -228,18 +220,19 @@ private fun RoundPill(
 @Composable
 internal fun TabCalibration(
     backdrop: com.kyant.backdrop.Backdrop,
-    headerBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     pickBoot: () -> Unit,
     pickProfile: () -> Unit,
     save: () -> Unit,
     share: () -> Unit,
     model: CalibrationModel,
 ) {
-    val tabScroll = rememberScrollState()
-     Column(Modifier.fillMaxSize().verticalScroll(tabScroll).padding(bottom = 120.dp)) {
-         Spacer(Modifier.height(with(LocalDensity.current) { WindowInsets.systemBars.getTop(LocalDensity.current).toDp() } + 64.dp + 24.dp))
-         SectionHead("标定", "", tabScroll, backdrop = headerBackdrop)
-         // 六条链的可用性：标定页直接回答「这台哪条链有参数」。
+     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) {
+         SectionHead("标定", "从 boot.img 到 slide 锚点")
+        FullBtn(R.drawable.ic_download, "导入 boot.img", pickBoot, backdrop)
+        Spacer(Modifier.height(10.dp))
+        FullBtn(R.drawable.ic_download, "导入 profile", pickProfile, backdrop)
+        Spacer(Modifier.height(12.dp))
+        // 六条链的可用性：标定页直接回答「这台哪条链有参数」。
         // 未解析时也显示六行（含 M6 的 98260 / 99490），名单与标定结果共用 CHAIN_NAMES，避免漂移。
         RoundedBox(backdrop) {
             CardCap("链路可用性")
@@ -277,10 +270,6 @@ internal fun TabCalibration(
                 Text(model.verdict!!, fontSize = 12.sp, color = if (model.verdictOk) TabOk else TabSub, lineHeight = 16.sp)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        FullBtn(R.drawable.ic_download, "导入 boot.img", pickBoot, backdrop)
-        Spacer(Modifier.height(10.dp))
-        FullBtn(R.drawable.ic_download, "导入 profile", pickProfile, backdrop)
         Spacer(Modifier.height(12.dp))
         RoundedBox(backdrop) {
             CardCap("解析日志")
@@ -521,7 +510,6 @@ private fun DlCapsule(
     running: Boolean,
     done: Boolean,
     exiting: Boolean,
-    collapse: Boolean = false,
     failed: Boolean,
     idleLabel: String,
     wideWidth: Dp,
@@ -540,18 +528,18 @@ private fun DlCapsule(
     }
     val cap = animateFloatAsState(
         // 不再与卡片同一帧抢跑。退场仍由 exiting 独立驱动。
-        targetValue = if (reveal && visible && !exiting && !collapse) 1f else 0f,
+        targetValue = if (reveal && visible && !exiting) 1f else 0f,
         animationSpec = capSpec,
         label = "dlCap",
     )
     // 尺寸变化与透明度同曲线：不产生 >1 的回弹，也不会把圆角逐帧重建。
     val width by animateDpAsState(
-        targetValue = if (collapse) 0.dp else if (running) 56.dp else wideWidth,
+        targetValue = if (running) 56.dp else wideWidth,
         animationSpec = sizeSpec,
         label = "dlWidth",
     )
     val height by animateDpAsState(
-        targetValue = if (collapse) 0.dp else if (running) 56.dp else 50.dp,
+        targetValue = if (running) 56.dp else 50.dp,
         animationSpec = sizeSpec,
         label = "dlHeight",
     )
@@ -653,7 +641,6 @@ private fun DlCapsule(
 @Composable
 internal fun TabFind(
     backdrop: com.kyant.backdrop.Backdrop,
-    headerBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     device: String,
     kernel: String,
 ) {
@@ -683,10 +670,8 @@ internal fun TabFind(
         animationSpec = if (reducedMotion) androidx.compose.animation.core.snap() else UiTiming.progressBar(),
         label = "dlProgress",
     )
-    val findScroll = rememberScrollState()
-     Column(Modifier.fillMaxSize().verticalScroll(findScroll).padding(bottom = 120.dp)) {
-         Spacer(Modifier.height(with(LocalDensity.current) { WindowInsets.systemBars.getTop(LocalDensity.current).toDp() } + 64.dp + 24.dp))
-         SectionHead("找包", "", findScroll, backdrop = headerBackdrop)
+     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) {
+         SectionHead("找包", "")
         RoundedBox(backdrop) {
             CardCap("本机 · 设备与内核")
             Spacer(Modifier.height(4.dp))
@@ -737,21 +722,10 @@ internal fun TabFind(
             }
         }
         if (matched) {
-            // 需求2：一旦点了某个下载，另一个胶囊 collapse 到 0 宽（选中者自然居中）；
-            // 下载完成后选中的也 collapse，整段槽位随之收起。null=尚未选择，双按钮并列。
-            val selected = remember { mutableStateOf<Int?>(null) } // 0=全量, 1=boot
-            LaunchedEffect(matched) { if (!matched) selected.value = null }
-            val fullChosen = selected.value == 0
-            val bootChosen = selected.value == 1
-            val fullGone = fullChosen && FullOtaRunner.complete
-            val bootGone = bootChosen && d.complete
-            val fullCollapse = (selected.value != null && !fullChosen) || fullGone
-            val bootCollapse = (selected.value != null && !bootChosen) || bootGone
-            val anyDownloadVisible = !fullCollapse || !bootCollapse
             Spacer(Modifier.height(14.dp))
             // 卡外独立下载胶囊：组合常驻但 cap 由 revealDownload 放行，等表面落位才从下方抽屉式入场。
             val slotH by animateDpAsState(
-                targetValue = if (d.visible && revealDownload && anyDownloadVisible) 50.dp else 0.dp,
+                targetValue = if (d.visible && revealDownload) 50.dp else 0.dp,
                 animationSpec = if (reducedMotion) androidx.compose.animation.core.snap()
                     else if (!d.visible) tween(GlassMotion.EXIT_MS, easing = GlassMotion.EASE_OUT)
                     else tween(GlassMotion.ENTER_MS, easing = GlassMotion.EASE_OUT),
@@ -764,7 +738,7 @@ internal fun TabFind(
                 if (d.visible) {
                     // 整包状态在 FullOtaRunner（boot 的仍在 UiStore 的 download 槽，互不影响）。
                     Row(
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         DlCapsule(
@@ -774,7 +748,6 @@ internal fun TabFind(
                             running = FullOtaRunner.running,
                             done = FullOtaRunner.complete,
                             exiting = false,
-                            collapse = fullCollapse,
                             failed = FullOtaRunner.error != null,
                             idleLabel = if (FullOtaRunner.error != null) "重试全量包" else "下载全量包",
                             wideWidth = 156.dp,
@@ -783,7 +756,6 @@ internal fun TabFind(
                                 FullOtaRunner.running -> FullOtaRunner.cancel()
                                 FullOtaRunner.complete -> FullOtaRunner.dismissResult()
                                 else -> {
-                                    selected.value = 0
                                     UiStore.toast("开始下载全量包")
                                     FullOtaRunner.start(ctx)
                                 }
@@ -796,19 +768,16 @@ internal fun TabFind(
                             running = d.running,
                             done = d.complete,
                             exiting = d.exiting,
-                            collapse = bootCollapse,
                             failed = d.failed,
                             idleLabel = "下载 boot.img",
                             wideWidth = 156.dp,
                         ) {
                             when {
                                 d.failed -> if (UiStore.resetDownload() && UiStore.matchPackage() && UiStore.beginDownload()) {
-                                    selected.value = 1
                                     UiStore.toast("开始下载 boot.img")
                                     DownloadRunner.start(ctx)
                                 }
                                 !d.started -> if (UiStore.beginDownload()) {
-                                    selected.value = 1
                                     UiStore.toast("开始下载 boot.img")
                                     DownloadRunner.start(ctx)
                                 }
@@ -861,12 +830,10 @@ private val SOURCES = listOf(
 )
 
 @Composable
-internal fun TabThanks(backdrop: com.kyant.backdrop.Backdrop, headerBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop) {
+internal fun TabThanks(backdrop: com.kyant.backdrop.Backdrop) {
     val ctx = LocalContext.current
-    val thanksScroll = rememberScrollState()
-     Column(Modifier.fillMaxSize().verticalScroll(thanksScroll).padding(bottom = 120.dp)) {
-         Spacer(Modifier.height(with(LocalDensity.current) { WindowInsets.systemBars.getTop(LocalDensity.current).toDp() } + 64.dp + 24.dp))
-         SectionHead("致谢", "", thanksScroll, backdrop = headerBackdrop)
+     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 120.dp)) {
+         SectionHead("致谢", "")
         // 上游 · 漏洞提取仓（GitHub 图标 + 纯文本，可点击）
         RoundedBox(backdrop) {
             CardCap("上游 · 漏洞提取仓")
@@ -962,32 +929,12 @@ internal fun FloatingTabBar(
     val entries = MainTab.entries
     val count = entries.size.coerceAtLeast(1)
     val indColor = if (TabPal.night) Color(0x1AFFFFFF) else Color(0x1A000000)
-    // 需求5：进软件后先等 1s，底栏再从屏幕底部弹到当前位置。
-    val reduceBar = LocalGlassReducedMotion.current
-    var barReady by remember { mutableStateOf(reduceBar) }
-    LaunchedEffect(Unit) {
-        if (!barReady) { kotlinx.coroutines.delay(1000); barReady = true }
-    }
-    val barOffset by animateDpAsState(
-        targetValue = if (barReady) 0.dp else (TAB_BAR_HEIGHT_DP + 40).dp,
-        animationSpec = if (reduceBar) androidx.compose.animation.core.snap<androidx.compose.ui.unit.Dp>()
-            else tween(480, easing = GlassMotion.EASE_OUT),
-        label = "barEnterOffset",
-    )
-    val barAlpha by animateFloatAsState(
-        targetValue = if (barReady) 1f else 0f,
-        animationSpec = if (reduceBar) androidx.compose.animation.core.snap<Float>()
-            else tween(360, easing = GlassMotion.EASE_OUT),
-        label = "barEnterAlpha",
-    )
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 28.dp, end = 28.dp, bottom = bottomPad)
-                .offset(y = barOffset)
-                .alpha(barAlpha),
+                .padding(start = 28.dp, end = 28.dp, bottom = bottomPad),
         ) {
             BoxWithConstraints(
                 Modifier
