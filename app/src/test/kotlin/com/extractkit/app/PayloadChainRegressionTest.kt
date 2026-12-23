@@ -14,14 +14,17 @@ class PayloadChainRegressionTest {
 
     @Test fun bundled99235HarnessSupportsTheRootCommandBridgeWithoutAKo() {
         val bin = bytes("assets/payload/ek99235/ek99235")
-        assertEquals(395096, bin.size)
+        assertEquals(389136, bin.size)
         assertEquals(
-            "9e23e02842b951479272b1ca52633e9967d4c2e42c1b81fcc86ce0e37c4ea621",
+            "5c7f9cb540f7804e8e5d51b94fbcdfc5a6c6e2b2e3db6fb3cf942f704c98c2b0",
             MessageDigest.getInstance("SHA-256").digest(bin).joinToString("") { "%02x".format(it) },
         )
         val literals = bin.toString(Charsets.ISO_8859_1)
-        assertTrue(literals.contains("CVE99235_MODE=cmd needs CVE99235_CMD"))
-        assertTrue(literals.contains("cmd status="))
+        assertTrue(literals.contains("EK99235_CMD is required"))
+        assertTrue(literals.contains("exec /system/bin/sh as uid "))
+        assertTrue(literals.contains(" (SELinux permissive)"))
+        assertFalse("载荷不得再自行装载 KO", literals.contains("finit_module"))
+        assertFalse("载荷不得残留旧 cmd 协议", literals.contains("cmd status="))
         val wrapper = text("assets/payload/ek99235/ek99235_chain.sh")
         assertTrue(wrapper.contains("export CVE99235_MODE=cmd"))
         assertTrue(wrapper.contains("export CVE99235_CMD=\"sh \$STAGE\""))
@@ -81,6 +84,21 @@ class PayloadChainRegressionTest {
         // 旧标记在 wacom 载荷里根本不存在，等于从未起作用。
         assertFalse(line.contains("[-] forged cred"))
         assertFalse(line.contains("[-] selinux"))
+    }
+
+    @Test fun tracefsPayloadNeverAbortsOnRemovedInlineSymsCheck() {
+        val source = text("kotlin/com/extractkit/app/ExtractEngine.kt")
+        // 9.731 起 ksu 参数必须能进入提权：统一 finalizer 接管前，载荷旧 ko_syms_check
+        // 占位恒失败；载荷中不得再有该调用或旧报错文案。
+        val exp = File("../payload/src/ek99491/exp.c").readText()
+        val handoff = File("../payload/src/ek99491/handoff.c").readText()
+        assertFalse("载荷恢复了启动即退的旧预检调用", exp.contains("ko_syms_check("))
+        assertFalse("远端仍输出旧 ko-syms precheck 报错", exp.contains("ko-syms precheck"))
+        assertFalse("handoff 仍保留恒失败的旧预检占位", handoff.contains("ko symbol check moved to ek-loader"))
+        // 管道必须开启 pipefail，真实非零退出码才能进入 stream 的 reason 诊断。
+        val chain = source.lineSequence().first { it.contains("val chainCmd =") && it.contains("set -o pipefail") }
+        assertTrue("99491 管道未开启 pipefail", chain.contains("set -o pipefail; cd /data/local/tmp && env "))
+        assertTrue("finalizer 标记判定丢失", source.contains("""val finSeen = one("grep -cxF " + Ek53361.shSingleQuote(finLine)"""))
     }
 
     @Test fun wacomManagerCliIsResolvedPerRunAndShellQuoted() {

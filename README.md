@@ -4,8 +4,8 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 
 | 项 | 值 |
 | --- | --- |
-| 当前版本 | 9.731（920） |
-| 发布 APK | [ExtractKit-9.731.apk](https://github.com/Subtle-profound/ExtractKit/releases/tag/v9.731)（与本地 Release 产物同哈希） |
+| 当前版本 | 9.741（930） |
+| 发布 APK | [ExtractKit-9.741.apk](ExtractKit-9.741.apk)（与本地 Release 产物同哈希） |
 | 维护手册 | `docs/ASSETS.md`（目录/命名/加内核流程/校验闸门） |
 
 仅用于自有设备/固件的本地安全研究。
@@ -18,9 +18,15 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 | CVE-2026-99235 | `Ek99235.kt` + `ek99235_chain.sh` | `Ek99235Table` | 同上（`ek_finalize.sh` 统一收尾） |
 | CVE-2026-99491 | `ExtractEngine.kt` + `ek99491tracefs-6.6`（源码 `payload/src/ek99491`） | `WacomBuiltin` + 标定 | 载荷到 uid0 + permissive 后调用 `ek_finalize.sh`，两种模式均可 |
 | CVE-2026-143204 | `Ek143204.kt` + `ek143204_run.sh`（无 post 脚本） | `Ek143204Table` + 自定义标定 | 同上 |
-| CVE-2026-98260 | `Ek98260Runner.kt` + `payload/ek98260`（官方 timer `bin/ek98260` + `ek98260_chain.sh`） | 支持随包官方 timer 已编译的 22 个 release（与 vendored kbuilds 一致）；21 个有随包全符号表可 kopatch，`6.1.157-android14-11-maybe-dirty` 仅 lateload | 官方 timer 提权到 uid=0 + Permissive 后交 `ek_finalize.sh`；kopatch/lateload 均由 finalizer 执行 |
+| CVE-2026-98260 | `Ek98260Runner.kt` + `payload/ek98260`（官方 timer `bin/ek98260` + `ek98260_chain.sh`） | 运行期读 `Ek98260Profiles`：随包 23 份 `profiles/ek98260-g<token>.profile`；标定可从本机 boot/BTF 与 kallsyms 派生并保存 17 项 profile，不受随包清单限制 | 官方 timer 提权到 uid=0 + Permissive 后交 `ek_finalize.sh`；kopatch/lateload 均由 finalizer 执行 |
 
-成功判据（m01483 最终口径）：`/proc/modules` 存在管理器模块，或本轮日志命中 `[+] ksu ready`，二者任一即成功。三步骤仍严格顺序执行：推所选链文件（同路径直接替换）→ 提权到 uid=0 且 SELinux Permissive → 唯一 `ek_finalize.sh` 按所选装载器注册管理器并恢复 enforcing。屏幕只显示结论与标记，完整原始诊断仅落盘。
+成功判据（9.740）：本轮必须命中该链的 uid=0 + Permissive 窗口证据，并由唯一 `ek_finalize.sh` 输出唯一一行 `EK_FINALIZE=OK mode=<所选装载器> mgr=<所选管理器> enforce=1 registered=verified`。`/proc/modules` 里出现模块、载荷打印 `[+] ksu ready`、`ksud` 静默返回 rc=0 单独都不算注册成功。三步骤严格顺序执行：推所选链文件（同路径直接替换）→ 提权到 uid=0 且 SELinux Permissive → 唯一 `ek_finalize.sh` 按所选装载器注册管理器并回读 enforce=1。
+
+**各引擎在自身窗口内清零 `sig_enforce`（9.740）**：地址只从完整符号表或 `/proc/kallsyms` 取，不读链路 profile；没符号的内核直接跳过。53361 薄 post 调 `EK-53361 sigclear --syms`（32 位 dataref 减一）；99235 以自有 tracefs H2 写保留高 7 字节、只清低字节；99491 在 `oracle_shutdown` 前经 `uchain_read` + EV_ABS 读改写低字节；143204 用 stage B 32 位减一（无借位）；98260 在唤醒 fake child 前经 rb_erase 八字节零写 `[A-7,A]`，只清 A 的最低位字节。只有 sysfs 写 0 回读或用本链原语回读参数为 0 才继续交 finalizer；失败拒绝继续。`ek-loader sigclear --syms` 只核全表可见性并尝试 sysfs，不 fork 任何引擎。非 53361 链不下发也不调用 `EK-53361`；kopatch 的 `extractko` 由独立辅助程序 `ek-extractko` 执行。随包 31 个 token 的 `ek-g*.ksyms` 是唯一一套完整 kallsyms；`.ksg` 对账基准在 `app/src/test/resources/kallsyms/`，不进入 APK。没有官方 boot 可对应的 6.18.21 g5489049a8442 表项已删除。
+
+**标定与五链 profile（9.740）**：在「标定」页导入 boot 后，解析器依次用 53361 的 `Ek53361Gen.build`、99235 的 `EkProfileForge.forge99235Text`、99491 的 `WacomCalib.build`、143204 的 `EkProfileForge.forge143204`、98260 的 `Ek98260Calibrator.derive` 实际生成并校验 profile；前两条按本机原始符号表现场生成（存盘后运行期复用同一生成器），不依赖随包清单。98260 不再编译期内置地址表：标定成功即保存 `ek98260-g<token>.profile`，运行期严格匹配 `uname -r` 整串后下发；随包 23 份只是离线可用档。缺锚点、缺 7 个链接、BTF 字段不全或 KMI 无精确模板的链在标定结果和运行前门禁里都单独标为不可跑，其余链照常可用；门禁不再以“符号表文件存在”冒充该链可跑。
+
+**标定结论展示（9.741）**：导入 boot 后五条链只显示统一的 `√该链路可跑` 或 `×该链路不可跑`，状态色跟随结论；下方不再显示旧的“可提权 / 可以直接跑”总结。同一标定过程会解析该 boot 的完整 kallsyms，`是否内核强制签名` 只看这份全符号表里是否存在精确符号 `sig_enforce`：导入解析后显示 `是` 或 `否`（不适用 √ / ×），尚未解析显示 `未标定`。
 
 ## 更换装载器
 
@@ -48,9 +54,9 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 | 99235 tracefs | 镜像内嵌 BTF | BTF 能提供 99235 的 25 个字段与 cred 槽 |
 | 99491 Wacom | BTF + kallsyms | 已生成 99491 的扁平 JSON profile 并保存 |
 | 143204 OOO-queue | KMI 5.15/6.1/6.6/6.12/6.18 + BTF + 5 个符号 | BTF 几何自检通过并保存 143204 profile |
-| 98260 POSIX-timer | 编译期 kbuild 的 release 列表 | 本机 kernel release 整串命中官方 timer 已编译版本 |
+| 98260 POSIX-timer | boot 内核符号与 BTF | 从导入镜像推导 17 项并保存 `ek98260-g<token>.profile`，运行期按 release 整串加载 |
 
-98260 只认随包官方 timer 已编译的 22 个 release，标定不会为它动态生成或保存 JSON profile；release 不在列表里时显示「官方 timer 未编译此 release」。标定只是可用性结论，不代表每次运行都成功：漏洞窗口、SELinux enforcing、授权和所选装载器仍会影响实际提权。
+98260 不再内置编译期地址表；随包 23 份 profile 是离线档，标定成功的新内核会保存到应用内部并可运行期下发。标定只是可用性结论，不代表每次运行都成功：漏洞窗口、SELinux enforcing、授权和所选装载器仍会影响实际提权。
 
 **产物保存在哪里 / 怎么复用**
 
@@ -86,12 +92,13 @@ Android 端内核提权研究与验证工具集：环境探测 → 选链 → �
 ## 目录
 
 - `app/src/main/kotlin/com/extractkit/app/`：全部 Kotlin（`RunModel` 编排判定、`ChainGate` 内核门禁、`GlassMainActivity` + `GlassSheets` 界面、`Ek98260Runner` 98260 编排、各链 runner/标定）。
-- `app/src/main/assets/stage/`：`ek_finalize.sh`（唯一收尾入口：前置 uid0+permissive、按模式装载、校验注册强证据、唯一恢复 enforcing）、`ksu_stage.sh`（注册阶梯与 `EK_STAGE_REGISTERED` 证据）。
-- `app/src/main/assets/payload/`：`ek53361`、`ek99235`、`ek99491tracefs`、`ek143204`、`ek-loader`、`ek98260/{bin,scripts}`（`bin/ek98260` 官方 timer + `bin/ek98260prep` 管理器抽取，脚本 `ek98260_common.sh` / `ek98260_chain.sh`）。
-- `payload/src/`：可读/可重建源码（`ek-loader` C、`ek99491` C、`ek143204` C、`ek98260` 官方 MIT timer C 与 kbuilds）。
+- `app/src/main/assets/stage/`：`ek_finalize.sh`（唯一收尾入口：前置 uid0+permissive、按模式装载、校验注册强证据、唯一恢复 enforcing）、`ksu_stage.sh`（只在所选管理器包目录内解析与执行 `ksud`；REGISTER_ONLY 不装载；注册成功输出 `EK_STAGE_REGISTERED` 强证据；不改 sysctl、`/data/adb` 或 enforce）。
+- `app/src/main/assets/payload/`：`ek53361`、`ek99235`、`ek99491tracefs`、`ek143204`、`ek-loader`、`ek-extractko/ek-extractko`、`ek98260/{bin,scripts,profiles}`（`bin/ek98260` 官方 timer + `bin/ek98260prep` 管理器抽取，脚本 `ek98260_common.sh` / `ek98260_chain.sh`）。
+- `payload/src/`：可读/可重建源码：`ek-loader` C、`ek99491` C、`ek143204` C、`ek98260` 官方 MIT timer C（运行期 `profile.h`，无 kbuilds）、`ek53361` 与 `ek99235` 完整 Rust crate、`common/ksyms_lookup.h`（只读全表/proc 与 sysfs 回读）及独立 `extractko` crate。
 - `docs/ASSETS.md`：资产与目录规范 —— 新增内核、改路径、加资产之前先读。
 - `payload/PROVENANCE.md`：每个出厂字节来源与可重建性。
 - `tools/symtool.py <raw Image> -o OUT`：一次解析新内核完整 kallsyms（`kallsyms_<release>.txt` 与 `symbols/symbols-<release>.json`）并生成 53361/99235 profile、kaslr、ksyms、ko_syms；兼容 legacy/6.4/modern 格式，BTF 由镜像内嵌或 `--btf` 提供。
+- `tools/gen-full-syms.py`：从 `analysis/boot-kallsyms/*.txt` 的官方 boot 全符号表生成 31 份完整 `ek-g<token>.ksyms`（唯一随包全表），并生成 31 份 gzip `ksg` 到 `app/src/test/resources/kallsyms/` 作对账基准；`--apply` 写回。
 - `ui-rust/`、`glass/`：界面相关 Rust/glass 辅助代码。
 
 ## 构建与验证

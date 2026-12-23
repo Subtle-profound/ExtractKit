@@ -7,6 +7,8 @@ module_alloc 0xffffffc08002fb80
 caches_clean_inval_pou 0xffffffc080038df8
 dcache_clean_inval_poc 0xffffffc080038fa4
 __set_fixmap 0xffffffc08003d90c
+_copy_from_user 0xffffffc08004f850
+_copy_to_user 0xffffffc080051afc
 __put_task_struct 0xffffffc0800aa374
 __put_task_struct_rcu_cb 0xffffffc0800aa57c
 ksys_unshare 0xffffffc0800ae4f8
@@ -285,8 +287,6 @@ __sw_hweight64 0xffffffc0807337cc
 strncpy_from_user 0xffffffc0807af550
 strnlen_user 0xffffffc0807af810
 get_random_bytes 0xffffffc0808b2c3c
-_copy_from_user 0xffffffc081017f24
-_copy_to_user 0xffffffc0810258a8
 __arch_clear_user 0xffffffc081028930
 __arch_copy_from_user 0xffffffc0810289c0
 __arch_copy_to_user 0xffffffc081028cc0

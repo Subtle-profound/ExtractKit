@@ -29,13 +29,14 @@ class Ek143204Test {
 
     @Test
     fun tableMatchesOnlyExactRelease() {
-        // 9.690（m12731）：内置表重新收全 —— 2 条上游发布 + 27 条本机按 D:/boot 镜像的 BTF/符号表推出来的。
-        // 覆盖 5.15 / 6.1 / 6.6 / 6.12 / 6.18 五族；跑不跑得通另说（tested 全 false），先把内核认得。
+        // 9.737：内置表 28 条 —— 1 条上游发布 + 27 条本机按 D:/boot 官方镜像的 BTF/符号表推出来的。
+        // 覆盖 5.15 / 6.1 / 6.6 / 6.12 四族；没有 boot 的 6.18.21-g5489049a8442 已删除，不留缺表 profile。
         val vivo = "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k"
         val op = "6.18.21-android17-5-g5489049a8442-ab16881216-4k"
         val k66 = "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"
         assertEquals("ek143204-pd2618-gdf8d34.json", Ek143204Table.forRelease(vivo)!!.file)
-        assertEquals("ek143204-pyb110-g5489049.json", Ek143204Table.forRelease(op)!!.file)
+        assertNull("无 boot 的 6.18.21 不应留表项", Ek143204Table.forRelease(op))
+        assertEquals("ek143204-554929766a0d.json", Ek143204Table.forRelease(k66)!!.file)
         assertEquals("ek143204-554929766a0d.json", Ek143204Table.forRelease(k66)!!.file)
         // 少一个字符 = 另一颗内核，必须 miss（上游 strcmp 语义，不做任何放宽）。
         assertNull(Ek143204Table.forRelease(vivo.dropLast(1)))
@@ -44,18 +45,19 @@ class Ek143204Test {
         assertNull(Ek143204Table.forRelease(vivo + " "))
         assertNull(Ek143204Table.forRelease(""))
         assertNull("本机 5.15.180 是另一颗内核，HAN-Root 只给了参数表没给我们的符号", Ek143204Table.forRelease("5.15.180-android13-8-g1c54d617912d"))
-        assertEquals("29 = 2 上游 + 27 本机生成", 29, Ek143204Table.ENTRIES.size)
-        assertEquals("2 条上游发布", 2, Ek143204Table.upstreamCount())
+        assertEquals("28 = 1 上游 + 27 本机生成", 28, Ek143204Table.ENTRIES.size)
+        assertEquals("1 条上游发布", 1, Ek143204Table.upstreamCount())
         assertEquals("27 条本机生成", 27, Ek143204Table.generatedCount())
         assertEquals(
-            "上游两条就是这两个文件",
-            setOf("ek143204-pd2618-gdf8d34.json", "ek143204-pyb110-g5489049.json"),
+            "上游只剩 vivo PD2618 这一份",
+            setOf("ek143204-pd2618-gdf8d34.json"),
             Ek143204Table.ENTRIES.filter { it.upstreamVerified }.map { it.file }.toSet(),
         )
+        assertFalse("g5489 不在表里", Ek143204Table.ENTRIES.any { it.file.contains("g5489") })
         assertEquals("我们一台都没实测过", 0, Ek143204Table.ENTRIES.count { it.tested })
-        // 五族都至少有一条，否则「适配 5 系」等于没做。
+        // 四族都至少有一条，否则「适配」等于没做。
         val kmis = Ek143204Table.ENTRIES.map { it.release.substringBefore('-').split('.').take(2).joinToString(".") }.toSet()
-        assertEquals("应覆盖 5.15/6.1/6.6/6.12/6.18", setOf("5.15", "6.1", "6.6", "6.12", "6.18"), kmis)
+        assertEquals("应覆盖 5.15/6.1/6.6/6.12", setOf("5.15", "6.1", "6.6", "6.12"), kmis)
         assertTrue("5.15 两条都该在表里", Ek143204Table.ENTRIES.count { it.release.startsWith("5.15.") } == 2)
     }
 
@@ -178,9 +180,9 @@ class Ek143204Test {
     @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
-        // 9.719：uar 以 9.688 还原的上游 67,625 B 源码为底，裁掉链内 99490 late-load 段、
+        // uar 以上游 67,625 B 源码为底，裁掉链内旧 late-load 段、
         // 改为实测 uid=0+permissive 后 fork/exec 统一 finalizer；静态 aarch64 字节数 335,440。
-        assertEquals(335440, b.size)
+        assertEquals(337488, b.size)
         assertEquals(0x7f, b[0].toInt() and 0xff)
         assertEquals(69, b[1].toInt())
         assertEquals(2, b[4].toInt() and 0xff)                       // ELFCLASS64
@@ -192,7 +194,7 @@ class Ek143204Test {
         // 9.688（m11708）：uar 已还原成上游字节 —— 9.683–9.687 的门禁取证、横扫摘要、
         // 热过滤器自适应全是我们的插桩，已随之下架；上游自己在失败点打标记后 park，
         // 这里改成钉上游那几条标记，同时反向保证我们的调试串不会再被塞回二进制。
-        // 9.719：99490 专用门禁串随 lateload 段下架；保留的漏洞失败点与统一收尾标记必须都在。
+        // 链内旧 lateload 段下架后，漏洞失败点与统一收尾标记必须都在。
         assertTrue("缺凭据泄漏标记", text.contains("CRED_LEAK_FAIL"))
         assertTrue("缺泄漏标记", text.contains("LEAK_FAIL"))
         assertTrue("缺窗口失败标记", text.contains("CHAIN_FAIL"))
@@ -201,7 +203,7 @@ class Ek143204Test {
         assertTrue("缺窗口强证据", text.contains("[+] window verified: uid=0 euid=0 enforce=0"))
         assertTrue("缺交接回执", text.contains("[+] uid=0 enforce=0 handoff verified"))
         assertTrue("缺 ready", text.contains("[+] ksu ready"))
-        assertFalse("不得残留链内 99490 late-load", text.contains("ksu_late_load"))
+        assertFalse("不得残留链内旧 late-load", text.contains("ksu_late_load"))
         assertFalse(
             "9.683–9.687 的插桩串不该回来",
             text.contains("[!] gate a=") || text.contains("UAR_LEAK_SWEEP_MAX") || text.contains("UAR_FILTER_INSNS") ||
@@ -237,7 +239,7 @@ class Ek143204Test {
     @Test
     fun upstreamProfilesAgreeOnSkbGeometry() {
         // 独立交叉校验：HAN-Root（Origins-Eternity，Apache-2.0）的 kernel_params 表把 sk_buff 的
-        // sk / destructor / fclone 写成 24 / 96 / 126；我们 29 份 profile 由各镜像的 BTF 推出来也是这三个数。
+        // sk / destructor / fclone 写成 24 / 96 / 126；我们 28 份 profile 由各镜像的 BTF 推出来也是这三个数。
         // 一条是手写常量表、一条是 BTF 解析，两条独立路径对上，说明 skb_* 这组偏移没串行。
         // sizeof(sk_buff) 则随 KMI 变（5.15=232、部分 6.6=240、6.1/6.12/6.18=248），所以只钉自洽关系。
         for (e in Ek143204Table.ENTRIES) {
@@ -266,8 +268,8 @@ class Ek143204Test {
     @Test
     fun noHeavyArtifactsAreShipped() {
         val files = dir("payload/ek143204").walkTopDown().filter { it.isFile }.toList()
-        // 9.719：旧链内 post 已删；uar 335,440 B + 驱动脚本 + 29 份 profile = 31 个文件。
-        assertEquals("uar + 驱动脚本 + 29 份 profile", 31, files.size)
+        // 9.737：旧链内 post 已删；uar 335,440 B + 驱动脚本 + 28 份内置 profile = 30 个文件。
+        assertEquals("uar + 驱动脚本 + 28 份 profile", 30, files.size)
         assertEquals(
             "profile 份数必须与内置表条数一致（多一份是死资产，少一份 Gate 会误拒）",
             Ek143204Table.ENTRIES.size,

@@ -1,5 +1,5 @@
 /* 143204 窗口辅助（9.720）：只保留 kread_addrs / stageb_verify_reclaim / dump_cmd 这类
- * 提权到 uid=0 所需的只读与诊断辅助。原 99490 late-load 的 gateleak、kallsyms
+ * 提权到 uid=0 所需的只读与诊断辅助。原链内 late-load 的 gateleak、kallsyms
  * 构建、挂载命名空间、manager/ksud 解析与模块装载全部移除；注册和恢复 enforcing
  * 由统一 finalizer（stage/ek_finalize.sh）完成。 */
 
@@ -103,7 +103,7 @@ static char *find_trace_line(char *text, const char *needle)
     return NULL;
 }
 
-/* 99490 GATELEAK: kprobe module_sect_read, read hooks_defend's .data
+/* GATELEAK: kprobe module_sect_read, read hooks_defend's .data
  * section attribute to trigger, fetch $arg2 (kobj) and the gate word
  * value at kobj - phle_kobj_delta (profile). */
 static int kread_addrs(const uint64_t *addrs, int n, uint64_t *out)

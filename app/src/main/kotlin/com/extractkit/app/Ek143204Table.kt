@@ -3,15 +3,15 @@ package com.extractkit.app
 /**
  * EK-143204（第五条链）的内置 profile 表。
  *
- * 9.690 起这张表恢复成「全内核覆盖」：29 条 profile，27 条本机生成 + 2 条上游发布。
+ * 9.737：28 条 profile，27 条本机生成 + 1 条上游发布。没有官方 boot 的内核（一加 PYB110 6.18.21 g5489049a8442）已从表中删除。
  *
- * 来源一：本机生成（upstreamVerified = false）。按 D:/boot 的 36 份镜像离线推导，覆盖 5.15 / 6.1 / 6.6 / 6.12 / 6.18 五个 KMI；
+ * 来源一：本机生成（upstreamVerified = false）。按 D:/boot 的官方镜像离线推导，覆盖 5.15 / 6.1 / 6.6 / 6.12 四个 KMI；
  * 5.4.295-qgki 那两张镜像没有 BTF，无法派生结构偏移，不在表内。这些 profile 的字段与上游 42 键契约逐项相同，
  * 但 verified = 0：我们没有一台真机在上面跑通过（9.683–9.687 在本机 6.6.118 上死在这条链的过滤器预算上，
  * 与 profile 无关）。用不用得上由现场决定 —— 表存在的意义是「推得动就先试」，不是承诺能跑通。
  *
  * 来源二：上游发布（upstreamVerified = true）。与 https://github.com/AwesomeHyper/CVE-2026-143204 的 profiles/
- * 逐字节相同：vivo PD2618 的 6.12.58 gdf8d34、一加 PYB110 的 6.18.21 g5489049。前者是 6.12.58 这一条 release 的
+ * 逐字节相同：vivo PD2618 的 6.12.58 gdf8d34。它是 6.12.58 这一条 release 的
  * 唯一权威版本，所以同 release 的本机生成件（ek143204-df8d34cadbf7.json）已删除，避免两张表对同一内核给出不同
  * phle_kobj_delta（上游 3424，我们只能填 0）。
  *
@@ -69,7 +69,6 @@ internal object Ek143204Table {
         Entry("6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k", "ek143204-pd2618-gdf8d34.json", upstreamVerified = true),
         Entry("6.12.69-android16-6-g5fd39602326e-ab16372235-4k", "ek143204-5fd39602326e.json", upstreamVerified = false),
         Entry("6.12.81-android16-6-g890797cbdad4-abogki586174351-4k", "ek143204-890797cbdad4.json", upstreamVerified = false),
-        Entry("6.18.21-android17-5-g5489049a8442-ab16881216-4k", "ek143204-pyb110-g5489049.json", upstreamVerified = true),
     )
 
     /** release 的前两段 KMI，例如 6.6.118-android15-… -> 6.6 */

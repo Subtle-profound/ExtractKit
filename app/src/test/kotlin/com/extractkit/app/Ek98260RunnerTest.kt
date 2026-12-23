@@ -15,19 +15,26 @@ class Ek98260RunnerTest {
         for (rel in Ek98260Runner.SUPPORTED) {
             assertEquals("ek98260-official", Ek98260Runner.profileFor(ChainKind.EK98260, rel))
         }
-        assertEquals(22, Ek98260Runner.SUPPORTED.size)
+        assertEquals(23, Ek98260Runner.SUPPORTED.size)
         assertTrue(target in Ek98260Runner.SUPPORTED)
         assertNull(Ek98260Runner.profileFor(ChainKind.EK98260, "99.1-custom"))
         assertNull(Ek98260Runner.profileFor(ChainKind.EK98260, "5.15.194-android13-8-gd1cdcc28f0f7"))
         assertNull(Ek98260Runner.profileFor(ChainKind.EK53361, target))
     }
 
-    @Test fun supportedReleasesMatchVendoredOfficialKbuildHeaders() {
-        val src = listOf(File("payload/src/ek98260"), File("../payload/src/ek98260")).first { it.isDirectory }
-        val headers = File(src, "kbuilds.h").readText()
-        val r = Regex("#include \\\"kbuilds/([^\\\"]+)\\\"").findAll(headers).map { it.groupValues[1] }.toList()
-        assertEquals(Ek98260Runner.SUPPORTED.map { "$it.h" }.toSet(), r.toSet())
-        for (h in r) assertTrue("missing official header $h", File(src, "kbuilds/$h").isFile)
+    @Test fun everyBundledProfileIsStrictAndMatchesItsRelease() {
+        val files = File(root, "profiles").listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".profile") }
+        assertEquals(23, files.size)
+        assertEquals(Ek98260Runner.SUPPORTED.toSet(), files.map { Ek98260Profiles.parse(it.readBytes())!!.getValue("release") }.toSet())
+        for (f in files) {
+            val values = Ek98260Profiles.parse(f.readBytes())!!
+            val rel = values.getValue("release")
+            assertEquals(f.name, Ek98260Profiles.assetName(rel))
+            assertTrue(Ek98260Profiles.validText(f.readText(), rel))
+            assertTrue("static_timer_site" in Ek98260Profiles.parse(f.readBytes())!!)
+        }
+        assertFalse(File(root, "bin/ek98260").readBytes().decodeToString().contains("kbuild_table"))
+        assertTrue(File(root, "scripts/ek98260_chain.sh").readText().contains("export EXTRACTKIT_98260_PROFILE"))
     }
 
     @Test fun everyRuntimeBinaryAndScriptIsPackagedUnderItsExactName() {
@@ -52,6 +59,19 @@ class Ek98260RunnerTest {
             val shebang = "#!/system/bin/sh\n".toByteArray()
             assertTrue("missing shell shebang ${script.path}", bytes.copyOfRange(0, shebang.size).contentEquals(shebang))
         }
+    }
+
+    @Test fun everySupportedReleaseResolvesToItsBundledFullSymbolTable() {
+        val assets = listOf(File("src/main/assets"), File("app/src/main/assets")).first { it.isDirectory }
+        for (rel in Ek98260Runner.SUPPORTED) {
+            val name = Ek98260Runner.symsName(rel)
+            assertTrue("no full syms mapping for $rel", name != null)
+            val f = File(assets, "payload/ksyms/$name")
+            assertTrue("missing bundled full table ${f.path}", f.isFile)
+            assertTrue("full table too small for $rel", f.length() > 4_000_000L)
+        }
+        assertEquals("ek-g3cb4124251e1.ksyms", Ek98260Runner.symsName("6.1.157-android14-11-maybe-dirty"))
+        assertNull(Ek98260Runner.symsName("99.1-custom"))
     }
 
     @Test fun bundledRouteCarriesBothLoadersAndOnlyFinalizerLoads() {

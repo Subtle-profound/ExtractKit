@@ -23,20 +23,14 @@ internal object Ek99235Table {
         val release: String,
         val file: String,
         val support: Support = Support.VERIFIED,
-        /** 随包是否有同 token 的 ek53361 KASLR profile（缺则默认算不出 slide）。 */
-        val bundledKaslr: Boolean = true,
     )
 
     enum class Readiness {
         READY,
-        NEEDS_KASLR,
         NEEDS_CALIBRATION,
     }
 
     private const val DIR = "payload/ek99235/profiles"
-
-    /** 缺随包 KASLR profile 的 token；当前全量随包，保留这个钩子供裁剪资产时使用。 */
-    val NO_BUNDLED_KASLR: Set<String> = emptySet()
 
     val ENTRIES: List<Entry> = listOf(
         Entry("g082e5a98dac1", "6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k", "ek99235-g082e5a98dac1.profile", Support.VERIFIED),
@@ -87,8 +81,7 @@ internal object Ek99235Table {
         val e = forKernel(kernel)
         return when {
             e == null -> if (localCalibrated) Readiness.READY else Readiness.NEEDS_CALIBRATION
-            manualSlide || e.bundledKaslr || localCalibrated -> Readiness.READY
-            else -> Readiness.NEEDS_KASLR
+            else -> Readiness.READY
         }
     }
 

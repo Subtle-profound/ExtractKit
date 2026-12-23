@@ -22,7 +22,6 @@ class Ek99235TableTest {
         assertEquals("g142ddad31e60", g142?.token)
         assertEquals("payload/ek99235/profiles/ek99235-g142ddad31e60.profile", Ek99235Table.assetPath(g142!!))
         assertEquals(Ek99235Table.Support.VERIFIED, g142.support)
-        assertTrue(g142.bundledKaslr)
         assertNull(Ek99235Table.forKernel("6.12.58-android16-6-g000000000000-abogki600000000-4k"))
         assertNull(Ek99235Table.forKernel(""))
         assertNull(Ek99235Table.forKernel(null))
@@ -30,7 +29,7 @@ class Ek99235TableTest {
 
     @Test
     fun everyEntryUniqueAndWellFormed() {
-        // 29 条：每一条都有同 token 的 53361 profile 与随包 ksyms。
+        // 27 条：每一条都有同 token 的随包 profile 与全符号表。
         assertEquals(27, Ek99235Table.ENTRIES.size)
         assertEquals(Ek99235Table.ENTRIES.size, Ek99235Table.ENTRIES.map { it.token }.toSet().size)
         Ek99235Table.ENTRIES.forEach { e ->

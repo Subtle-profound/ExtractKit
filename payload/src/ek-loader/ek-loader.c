@@ -1,4 +1,4 @@
-/* ek-loader — ExtractKit 模块装载器（patch / load / probe / anchor）
+/* ek-loader — ExtractKit 模块装载器（patch / load）
  *
  * 目的：替换 EK-53361 里的 bindko / patchko / loadko 三个黑盒子命令，并把
  *       「kopatch → finit_module」这条路线做成四条链共用的用户态预处理。
@@ -12,7 +12,7 @@
  *   3) setenforce：把对 setenforce 的 CALL26 站点写成 NOP 并清掉该 reloc，
  *      避免模块 init 自己把 enforcing 关掉（我们另有 sig_enforce 处理）。
  *
- * 不做的事：不改 __versions（CRC 不符仍会 ENOEXEC），除非显式 --strip-versions。
+ * 不做的事：不改 __versions；CRC 不符由内核拒绝，原样报错。
  *
  * 构建：NDK clang --target=aarch64-linux-android33 -O2 -s -static
  */
@@ -26,6 +26,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <elf.h>
 
 #define EK_USAGE   2
@@ -272,10 +273,9 @@ static int patch_cmd(int argc, char **argv)
     const char *in = argv[2], *out = argv[3];
     const char *syms_path = NULL, *release = NULL;
     const char *enforce_sym = "setenforce";
-    int no_enforce = 0, strip_versions = 0, align_check = 1;
+    int no_enforce = 0;
     uint64_t slide = 0;
     int have_slide = 0;
-    struct table redirects = {0};
 
     for (int i = 4; i < argc; i++) {
         if (!strcmp(argv[i], "--syms") && i + 1 < argc) syms_path = argv[++i];
@@ -289,21 +289,11 @@ static int patch_cmd(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--release") && i + 1 < argc) release = argv[++i];
         else if (!strcmp(argv[i], "--no-enforce")) no_enforce = 1;
-        else if (!strcmp(argv[i], "--enforce-sym") && i + 1 < argc) enforce_sym = argv[++i];
-        else if (!strcmp(argv[i], "--strip-versions")) strip_versions = 1;
-        else if (!strcmp(argv[i], "--no-align-check")) align_check = 0;
-        else if (!strcmp(argv[i], "--redirect") && i + 1 < argc) {
-            char *pair = strdup(argv[++i]);
-            char *eq = pair ? strchr(pair, '=') : NULL;
-            if (!eq) { fprintf(stderr, "ek-loader: --redirect needs OLD=NEW\n"); return EK_USAGE; }
-            *eq = 0;
-            table_add(&redirects, pair, 0);   /* addr 先空，回溯时再填 */
-            redirects.v[redirects.n - 1].addr = (uint64_t)(uintptr_t)strdup(eq);
-        }
         else { fprintf(stderr, "ek-loader: unknown arg %s\n", argv[i]); return EK_USAGE; }
     }
 
-    if (have_slide && align_check && (slide & 0x1fffffULL)) {
+    if (release && !*release) { fprintf(stderr, "ek-loader: empty release\n"); return EK_FORMAT; }
+    if (have_slide && (slide & 0x1fffffULL)) {
         printf("SLIDE_ALIGN=bad slide=0x%llx\n", (unsigned long long)slide);
         return EK_FORMAT;
     }
@@ -315,9 +305,10 @@ static int patch_cmd(int argc, char **argv)
     int isym = find_section(&b, ".symtab");
     if (isym < 0) { printf("PATCH_RC=1\nWHY=no_symtab\n"); return EK_FORMAT; }
     Elf64_Shdr *symsh = shdr(&b, isym);
-    int istr = (int)symsh->sh_link;
-    Elf64_Shdr *strsh = shdr(&b, istr);
-    if (!symsh || !strsh || !in_range(&b, b.p + symsh->sh_offset, symsh->sh_size)) {
+    Elf64_Shdr *strsh = symsh ? shdr(&b, (int)symsh->sh_link) : NULL;
+    if (!symsh || !strsh || symsh->sh_entsize != sizeof(Elf64_Sym) ||
+        !in_range(&b, b.p + symsh->sh_offset, symsh->sh_size) ||
+        !in_range(&b, b.p + strsh->sh_offset, strsh->sh_size)) {
         printf("PATCH_RC=1\nWHY=bad_symtab\n"); return EK_FORMAT;
     }
 
@@ -330,19 +321,13 @@ static int patch_cmd(int argc, char **argv)
     Elf64_Sym *sym = (Elf64_Sym *)(b.p + symsh->sh_offset);
     int nsym = (int)(symsh->sh_size / sizeof(Elf64_Sym));
 
-    /* 第一遍：解析 redirect 的目标名 → 地址（syms 优先，kallsyms 兜底） */
+    /* 把所有 UND 且 syms 里没有的名字收进 want，供 kallsyms 兜底 */
     struct table want = {0};
-    for (int r = 0; r < redirects.n; r++) {
-        const char *dst = (const char *)(uintptr_t)redirects.v[r].addr;
-        uint64_t a = table_get(&syms, dst);
-        redirects.v[r].addr = a;
-        if (!a) table_add(&want, dst, 0);
-    }
-    /* 第二遍：把所有 UND 且 syms 里没有的名字收进 want，供 kallsyms 兜底 */
     for (int i = 1; i < nsym; i++) {
         if (sym[i].st_shndx != SHN_UNDEF) continue;
-        const char *name = (const char *)(b.p + strsh->sh_offset + sym[i].st_name);
         if (sym[i].st_name >= strsh->sh_size) continue;
+        const char *name = (const char *)(b.p + strsh->sh_offset + sym[i].st_name);
+        if (!memchr(name, 0, strsh->sh_size - sym[i].st_name)) continue;
         if (table_get(&syms, name)) continue;
         int skip = 0;
         for (int k = 0; k < want.n; k++) if (!strcmp(want.v[k].name, name)) { skip = 1; break; }
@@ -356,17 +341,13 @@ static int patch_cmd(int argc, char **argv)
         if (sym[i].st_shndx != SHN_UNDEF) continue;
         if (sym[i].st_name >= strsh->sh_size) continue;
         const char *name = (const char *)(b.p + strsh->sh_offset + sym[i].st_name);
+        if (!memchr(name, 0, strsh->sh_size - sym[i].st_name)) continue;
         if (!*name) continue;
 
         uint64_t addr = 0;
         int from_kallsyms = 0;
-        for (int r = 0; r < redirects.n; r++) {
-            if (!strcmp(redirects.v[r].name, name)) { addr = redirects.v[r].addr; break; }
-        }
-        if (!addr) {
-            addr = table_get(&syms, name);
-            if (addr && have_slide) addr += slide;
-        }
+        addr = table_get(&syms, name);
+        if (addr && have_slide) addr += slide;
         if (!addr) {
             uint64_t ka = table_get(&want, name);
             if (ka) { addr = ka; from_kallsyms = 1; }
@@ -382,10 +363,11 @@ static int patch_cmd(int argc, char **argv)
     }
 
     /* setenforce 站点：CALL26 → NOP，并清 reloc */
-    int nop_sites = 0;
+    int nop_sites = 0, bad_sites = 0;
     int enforce_present = 0;
     for (int i = 0; i < nsym; i++)
         if (sym[i].st_name < strsh->sh_size &&
+            memchr(b.p + strsh->sh_offset + sym[i].st_name, 0, strsh->sh_size - sym[i].st_name) &&
             !strcmp((const char *)(b.p + strsh->sh_offset + sym[i].st_name), enforce_sym))
             enforce_present = 1;
 
@@ -395,6 +377,10 @@ static int patch_cmd(int argc, char **argv)
             Elf64_Shdr *rsh = shdr(&b, s);
             if (!rsh || rsh->sh_type != SHT_RELA || rsh->sh_entsize != sizeof(Elf64_Rela)) continue;
             if (!in_range(&b, b.p + rsh->sh_offset, rsh->sh_size)) continue;
+            /* ET_REL 的 r_offset 是目标节内偏移，不是文件偏移。 */
+            Elf64_Shdr *target = shdr(&b, (int)rsh->sh_info);
+            if (!target || target->sh_type == SHT_NOBITS ||
+                !in_range(&b, b.p + target->sh_offset, target->sh_size)) continue;
             Elf64_Rela *rel = (Elf64_Rela *)(b.p + rsh->sh_offset);
             int nrel = (int)(rsh->sh_size / sizeof(Elf64_Rela));
             for (int i = 0; i < nrel; i++) {
@@ -403,10 +389,12 @@ static int patch_cmd(int argc, char **argv)
                 if (si <= 0 || si >= nsym) continue;
                 if (ty != R_AARCH64_CALL26 && ty != R_AARCH64_JUMP26) continue;
                 if (sym[si].st_name >= strsh->sh_size) continue;
+                if (!memchr(b.p + strsh->sh_offset + sym[si].st_name, 0, strsh->sh_size - sym[si].st_name)) continue;
                 if (strcmp((const char *)(b.p + strsh->sh_offset + sym[si].st_name), enforce_sym)) continue;
-                if (rel[i].r_offset + 4 > b.n) continue;
-                uint32_t *insn = (uint32_t *)(b.p + rel[i].r_offset);
-                if ((*insn & 0xfc000000U) != 0x94000000U) continue;   /* 不是 bl */
+                if ((rel[i].r_offset & 3) || rel[i].r_offset > target->sh_size ||
+                    target->sh_size - rel[i].r_offset < 4) { bad_sites++; continue; }
+                uint32_t *insn = (uint32_t *)(b.p + target->sh_offset + rel[i].r_offset);
+                if ((*insn & 0x7c000000U) != 0x14000000U) { bad_sites++; continue; } /* 不是 B/BL */
                 *insn = NOP_A64;
                 rel[i].r_info = R_AARCH64_NONE;
                 rel[i].r_addend = 0;
@@ -420,11 +408,18 @@ static int patch_cmd(int argc, char **argv)
     const char *vmg_state = "absent";
     if (patch_vermagic_grow(&b, release, &vmg_state, vmg_out, sizeof(vmg_out)) != 0)
         vmg_state = "vermagic_failed";
-
-    int versions_stripped = 0;
-    if (strip_versions) {
-        int iv = find_section(&b, "__versions");
-        if (iv >= 0) { Elf64_Shdr *vs = shdr(&b, iv); if (vs) { vs->sh_size = 0; versions_stripped = 1; } }
+    /* 指定了 release 就必须真的换成功；不能带着旧 vermagic 假装 PATCH_RC=0。 */
+    if (release && strcmp(vmg_state, "rewritten") != 0) {
+        printf("PATCH_RC=1\nWHY=vermagic_failed\nVERMAGIC_STATE=%s\n", vmg_state);
+        free(miss);
+        return EK_FORMAT;
+    }
+    /* 符号存在但模块没有直接 B/BL 调用 setenforce（例如仅取地址）时，没有站点需要
+     * 修补，不是失败。只有确实发现站点却无法安全改写成 NOP 才拒绝输出。 */
+    if (no_enforce && enforce_present && bad_sites != 0) {
+        printf("PATCH_RC=1\nWHY=no_enforce_site\nNOENFORCE_SITES=%d\nNOENFORCE_BAD=%d\n", nop_sites, bad_sites);
+        free(miss);
+        return EK_FORMAT;
     }
 
     if (missing) {
@@ -441,8 +436,7 @@ static int patch_cmd(int argc, char **argv)
     printf("PATCHED=%d\nFALLBACK=%d\nMISSING=0\n", patched, fallback);
     printf("VERMAGIC_STATE=%s\n", vmg_state);
     if (vmg_out[0]) printf("VERMAGIC=%s\n", vmg_out);
-    printf("NOENFORCE=%s sites=%d\n", enforce_present ? (no_enforce ? "patched" : "kept") : "absent", nop_sites);
-    printf("VERSIONS_STRIPPED=%d\n", versions_stripped);
+    printf("NOENFORCE=%s sites=%d\n", !enforce_present ? "absent" : (no_enforce ? (nop_sites ? "patched" : "no_sites") : "kept"), nop_sites);
     printf("OUT=%s\nOUT_SIZE=%zu\n", out, b.n);
     free(miss);
     return 0;
@@ -488,6 +482,97 @@ static int module_live(const char *name)
     return hit;
 }
 
+/* 9.736: sig_enforce 清零只放在装载器阶段（uid=0、SELinux Permissive 已由 finalizer 复验）。
+ * 先查符号表：没有 sig_enforce 的内核直接跳过，绝不猜测地址。地址命中后先尝试
+ * sysfs（0644/toggleable），失败再调用同一 source tree 的 EK-53361 任意目标原语
+ * （chain2 --target <link-time addr>，内部自行读取 KASLR slide；原语只把该 bool 减一）。 */
+static int read_small(const char *path, char *buf, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t n = fread(buf, 1, cap - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return (int)n;
+}
+
+static uint64_t sig_symbol_link(const char *syms_path)
+{
+    struct table t = {0};
+    if (!syms_path || load_syms(syms_path, &t) != 0) return 0;
+    uint64_t a = table_get(&t, "sig_enforce");
+    for (int i = 0; i < t.n; i++) free(t.v[i].name);
+    free(t.v);
+    return a;
+}
+
+static uint64_t proc_kallsyms_addr(const char *want)
+{
+    FILE *f = fopen("/proc/kallsyms", "r");
+    if (!f) return 0;
+    char line[512], addr[32], type[8], name[256];
+    uint64_t a = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "%31s %7s %255s", addr, type, name) != 3) continue;
+        if (!strcmp(name, want)) { a = strtoull(addr, NULL, 16); break; }
+    }
+    fclose(f);
+    return a;
+}
+
+static int sigclear_cmd(int argc, char **argv)
+{
+    /* syntax: ek-loader sigclear --syms FULL_TABLE
+     * Verification only.  The address comes from FULL_TABLE or /proc/kallsyms;
+     * the running chain engine has already cleared the byte in its own root
+     * window.  This command only re-reads the parameter and, if still
+     * writable, clears it through the public sysfs module parameter.  It
+     * never forks another chain engine or accepts a profile. */
+    const char *syms_path = NULL;
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "--syms") && i + 1 < argc) syms_path = argv[++i];
+        else { fprintf(stderr, "ek-loader: unknown sigclear arg %s\n", argv[i]); return EK_USAGE; }
+    }
+    const char *param = "/sys/module/module/parameters/sig_enforce";
+    char val[64] = {0};
+    int has_param = read_small(param, val, sizeof(val)) > 0;
+    uint64_t link = sig_symbol_link(syms_path);
+    if (!link) link = proc_kallsyms_addr("sig_enforce");
+    if (!link) {
+        // 全符号表/实时 kallsyms 都没有 sig_enforce：这台内核不执行清零。
+        if (has_param) printf("SIGCLEAR=skipped_no_symbol state=%s\n", val);
+        else printf("SIGCLEAR=skipped_no_symbol param=absent\n");
+        return 0;
+    }
+    if (!has_param) {
+        printf("SIGCLEAR=skipped_absent link=0x%llx\n", (unsigned long long)link);
+        return 0;
+    }
+    char *e = NULL;
+    long cur = strtol(val, &e, 10);
+    int cur_off = (val[0] == 'N' || val[0] == 'n' || (e != val && cur == 0));
+    printf("SIGCLEAR_SYMBOL=sig_enforce link=0x%llx state=%s\n", (unsigned long long)link, val);
+    if (cur_off) { printf("SIGCLEAR=already_zero link=0x%llx\n", (unsigned long long)link); return 0; }
+    /* 1) sysfs 可写：0644 直接清零并回读确认。 */
+    FILE *w = fopen(param, "w");
+    if (w) {
+        fputs("0\n", w);
+        if (fclose(w) == 0) {
+            char after[64] = {0};
+            if (read_small(param, after, sizeof(after)) > 0 &&
+                (after[0] == '0' || after[0] == 'N' || after[0] == 'n')) {
+                printf("SIGCLEAR=off_sysfs link=0x%llx readback=0\n", (unsigned long long)link);
+                return 0;
+            }
+        }
+        printf("SIGCLEAR_SYSFS=readback_failed\n");
+    }
+    /* 2) 只读 force 参数：不再借用任何其他链的写原语。运行中的链引擎必须已在
+     * 自己的 uid=0/permissive 窗口清零；否则这里 fail-closed。 */
+    printf("SIGCLEAR=failed_not_cleared link=0x%llx\n", (unsigned long long)link);
+    return EK_LOAD;
+}
+
 static int load_cmd(int argc, char **argv)
 {
     if (argc < 3) return EK_USAGE;
@@ -527,87 +612,13 @@ static int load_cmd(int argc, char **argv)
     return 0;
 }
 
-static int probe_cmd(int argc, char **argv)
-{
-    if (argc < 3) return EK_USAGE;
-    struct blob b;
-    if (read_file(argv[2], &b) != 0 || !ehdr(&b)) { printf("PROBE_RC=1\nWHY=not_module\n"); return EK_FORMAT; }
-    char name[128] = {0};
-    module_name(&b, name, sizeof(name));
-    const char *vmg = modinfo_get(&b, "vermagic");
-    int isym = find_section(&b, ".symtab");
-    int undef = 0;
-    if (isym >= 0) {
-        Elf64_Shdr *ss = shdr(&b, isym);
-        if (ss) undef = (int)(ss->sh_size / sizeof(Elf64_Sym));
-    }
-    printf("PROBE_RC=0\nMODULE=%s\nVERMAGIC=%s\nSYMS=%d\n", name, vmg ? vmg : "-", undef);
-
-    for (int i = 3; i < argc; i++) {
-        char key[128];
-        snprintf(key, sizeof(key), "parmtype=%s:", argv[i]);
-        const char *pt = modinfo_get(&b, "parmtype");   /* 只取第一条，逐条扫描另做 */
-        int found = 0;
-        int imi = find_section(&b, ".modinfo");
-        if (imi >= 0) {
-            Elf64_Shdr *ms = shdr(&b, imi);
-            if (ms && in_range(&b, b.p + ms->sh_offset, ms->sh_size)) {
-                char *p = (char *)(b.p + ms->sh_offset), *end = p + ms->sh_size;
-                size_t klen = strlen(key);
-                while (p < end && *p) {
-                    size_t len = strnlen(p, (size_t)(end - p));
-                    if (len > klen && !strncmp(p, key, klen)) { found = 1; break; }
-                    p += len + 1;
-                }
-            }
-        }
-        (void)pt;
-        printf("PARAM_%s=%s\n", argv[i], found ? "declared" : "missing");
-    }
-    return 0;
-}
-
-static int anchor_cmd(int argc, char **argv)
-{
-    if (argc < 3) return EK_USAGE;
-    const char *syms_path = argv[2];
-    uint64_t slide = 0;
-    int have = 0;
-    for (int i = 3; i < argc; i++) {
-        if (!strcmp(argv[i], "--slide") && i + 1 < argc) { slide = strtoull(argv[++i], NULL, 0); have = 1; }
-    }
-    struct table t = {0};
-    if (load_syms(syms_path, &t) != 0) { printf("ANCHOR_RC=1\nWHY=no_syms\n"); return EK_IO; }
-    static const char *names[] = { "_stext", "init_task", "init_cred", "selinux_state" };
-    struct table want = {0};
-    for (int i = 0; i < 4; i++) {
-        uint64_t a = table_get(&t, names[i]);
-        if (a) table_add(&want, names[i], a + (have ? slide : 0));
-    }
-    /* 用 kallsyms 再取一份实时值做对照 */
-    struct table live = {0};
-    for (int i = 0; i < want.n; i++) table_add(&live, want.v[i].name, 0);
-    (void)kallsyms_fill(&live);
-    int ok = 0, miss = 0;
-    for (int i = 0; i < want.n; i++) {
-        uint64_t l = live.v[i].addr;
-        if (l && l == want.v[i].addr) { ok++; printf("ANCHOR_OK=%s 0x%llx\n", want.v[i].name, (unsigned long long)l); }
-        else { miss++; printf("ANCHOR_MISS=%s link=0x%llx live=0x%llx\n", want.v[i].name,
-                              (unsigned long long)want.v[i].addr, (unsigned long long)l); }
-    }
-    printf("ANCHOR_RC=%d\nANCHOR_OK_N=%d\nANCHOR_MISS_N=%d\n", ok > 0 ? 0 : 1, ok, miss);
-    return ok > 0 ? 0 : EK_MISSING;
-}
-
 static void usage(void)
 {
     fprintf(stderr,
         "usage:\n"
-        "  ek-loader patch <in.ko> <out.ko> [--syms F] [--slide 0x..] [--release R]\n"
-        "                  [--redirect OLD=NEW] [--no-enforce] [--strip-versions]\n"
+        "  ek-loader patch <in.ko> <out.ko> [--syms F] [--slide 0x..] [--release R] [--no-enforce]\n"
         "  ek-loader load <ko> [k=v ...]\n"
-        "  ek-loader probe <ko> [param ...]\n"
-        "  ek-loader anchor <syms> [--slide 0x..]\n");
+        "  ek-loader sigclear --syms F\n");
 }
 
 int main(int argc, char **argv)
@@ -615,8 +626,7 @@ int main(int argc, char **argv)
     if (argc < 2) { usage(); return EK_USAGE; }
     if (!strcmp(argv[1], "patch")) return patch_cmd(argc, argv);
     if (!strcmp(argv[1], "load")) return load_cmd(argc, argv);
-    if (!strcmp(argv[1], "probe")) return probe_cmd(argc, argv);
-    if (!strcmp(argv[1], "anchor")) return anchor_cmd(argc, argv);
+    if (!strcmp(argv[1], "sigclear")) return sigclear_cmd(argc, argv);
     usage();
     return EK_USAGE;
 }

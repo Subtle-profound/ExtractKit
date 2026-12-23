@@ -23,19 +23,15 @@ internal object Ek53361 {
 
     const val DIR = "/data/local/tmp/ek53361"
     private const val ENGINE_ASSET = "payload/ek53361/EK-53361"
-    /** 9.509：签名硬拦时的原语引擎（LingRoot 2.4.0 的 exp53361，只做 --target sig_enforce）。 */
-    private const val SIG_ASSET = "payload/ek53361/EK-53361-SIG"
     private const val SCRIPT_ASSET = "payload/ek53361/ek53361_chain.sh"
     private const val POST_ASSET = "payload/ek53361/ek53361_post.sh"
     /** 9.694：随包静态链接的 ek-loader（patch / load / anchor），替代引擎里的 bindko/patchko/loadko。 */
     private const val LOADER_ASSET = "payload/ek-loader/ek-loader"
 
-    /** ko 的未定义符号 -> 本 boot 绝对地址。精简表统一放 [EkKsyms.ASSET_DIR]，
+    /** ko 的未定义符号 -> 本 boot 绝对地址。完整全量表统一放 [EkKsyms.ASSET_DIR]，
      *  文件名 ek-<token>.ksyms；设备侧仍进本链目录（post.sh 只合并自己的 ek*.ksyms）。 */
 
 
-    /** 公共符号库：按内核 token 命名的全量 kallsyms（`NAME 0xADDR`，gzip）。任何链都可以直接引用。 */
-    private const val SYMLIB_KALLSYMS = "symlib/kallsyms"
     private const val KSYMS_DIR = "$DIR/ksyms"
     // 装载完全交给管理器自家 ksud 的 late-load（capsule：在内存里打 kernel_init/load_module
     // 补丁后 ksu_ext_load_module，不走 finit_module）。
@@ -44,6 +40,8 @@ internal object Ek53361 {
     // 现在的 ko 只由 post.sh 的 extract_mgr_ko（引擎 extractko）现场产出，vermagic 主.次 不符即失败。
     private const val SCRIPT = "$DIR/ek53361_chain.sh"
     private const val ENGINE = "$DIR/EK-53361"
+    private const val EXTRACTKO_ASSET = "payload/ek-extractko/ek-extractko"
+    private const val EXTRACTKO = "$DIR/ek-extractko"
     private const val PROFILE = "$DIR/EK-53361.profile"
     private const val POST = "$DIR/post.sh"
     private const val LOADER = "$DIR/ek-loader"
@@ -72,6 +70,8 @@ internal object Ek53361 {
             ?: return Outcome(false, "EK53361_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET")
         val ekLoader = asset(ctx, LOADER_ASSET)
             ?: return Outcome(false, "EK53361_NO_LOADER", "apk 里缺少 $LOADER_ASSET")
+        val extractor = asset(ctx, EXTRACTKO_ASSET)
+            ?: return Outcome(false, "EK53361_NO_EXTRACTOR", "apk 里缺少 $EXTRACTKO_ASSET")
         val hit = Ek53361Table.forKernel(kernel)
         val kmi0 = Ek53361Table.kmiOf(kernel)
         val localKs = runCatching { EkSymsStore.textFor(ctx, kernel) }.getOrNull()
@@ -115,8 +115,7 @@ internal object Ek53361 {
         val ksuSo = resolveManagerSo(managerPkg)
         log("· ek53361: 打分选中的管理器 ksud = " + (ksuSo ?: "(未解析到，post.sh 自己打分)"))
         // 模板占位符按 post.sh 里的使用位置做单引号安全转义/白名单净化，不裸拼 shell。
-        val sigBytes = if (String(prof, Charsets.UTF_8).contains("sig_enforce_link=")) asset(ctx, SIG_ASSET) else null
-        val sigSha = sigBytes?.let { sha256Hex(it) }.orEmpty()
+        val sigSha = ""  // 9.735：旧签名原语引擎已移除，装载与签名状态均由统一 finalizer 处理
         // 预拷的 $D/ksud 也会被 post.sh exec，同样钉字节（读的是管理器自家 lib/arm64 下的原始 .so）。
         val ksudSha = ksuSo?.let { sha256OfFile(it) }.orEmpty()
         val loaderSha = sha256Hex(ekLoader)
@@ -161,16 +160,8 @@ internal object Ek53361 {
             Triple(SCRIPT, script, true),
             Triple(POST, post, true),
             Triple(LOADER, ekLoader, true),
+            Triple(EXTRACTKO, extractor, true),
         )
-        if (String(prof, Charsets.UTF_8).contains("sig_enforce_link=")) {
-            val sig = sigBytes
-            if (sig != null) {
-                pushes.add(Triple("$DIR/EK-53361-SIG", sig, true))
-                log("· ek53361: 签名原语引擎 " + sig.size + " B -> $DIR/EK-53361-SIG（force 时先清 sig_enforce 再装）")
-            } else {
-                log("! ek53361: apk 里缺 $SIG_ASSET，签名为 force 的机器只能停在 uid0")
-            }
-        }
         val ksFile = EkKsyms.fileName(tok)
         // 否则回落到 apk 内置的 per-build 表。
         val ksyms = EkKsyms.resolve(ctx, kernel, tok, localKs)
@@ -182,23 +173,8 @@ internal object Ek53361 {
         } else {
             log("! ek53361: 没有可用符号表（本机未标定，apk 也没有 " + (EkKsyms.assetPath(tok) ?: EkKsyms.ASSET_DIR) + "）。先在「标定」里导入本机 boot.img 生成符号表，否则 ek-loader 绑不上符号、模块多半 ENOENT")
         }
-        // ko 的全部未定义符号（如 kmalloc_large），漏掉的会被 bindko 留成 UND → loadko ENOENT。
-        // post.sh 会 gzip -dc 解压，并把 `ek*.ksyms`（精简、先到先得）与 `full*.ksyms` 合并。
-        run {
-            val gzName = "ek53361-full-" + tok + ".ksg"
-            val gz = if (hit == null) null else asset(ctx, "$SYMLIB_KALLSYMS/" + tok + ".ksg")
-            if (gz != null) {
-                pushes.add(Triple("$KSYMS_DIR/full-" + tok + ".ksg", gz, false))
-                log("· ek53361: 全量 kallsyms " + gz.size + " B（gz）-> $KSYMS_DIR/full-" + tok + ".ksg（post.sh 解压并改名为 .ksyms）")
-            } else if (localKs != null) {
-                // 这时缺的只是 apk 内的副本，不该再提示用户去标定。
-                log("· ek53361: 全量符号表用本机标定那份（" + localKs.size + " B），apk 未随包该 build 的副本")
-            } else {
-                log("! ek53361: symlib 里没有这颗 build 的全量 kallsyms（symlib/kallsyms/" + tok + ".ksg）。请在「标定」里导入本机 boot.img，标定成功后会自动生成本机符号表并优先使用")
-            }
-        }
         // post.sh 的 force 分支里被当成可用的签名原语。
-        if (pushes.none { it.first == "$DIR/EK-53361-SIG" }) Shell.exec("rm -f $DIR/EK-53361-SIG 2>/dev/null")
+        Shell.exec("rm -f $DIR/EK-53361-SIG 2>/dev/null")
         // 推完立刻跑链；失败时把 rc 与输出原样交回失败口径。
         // 一次探活命令覆盖整批 —— 53361 的 1.13 MB（带签名 ko 2.7 MB）稳态下只剩 1 次 exec、0 字节。
         // 符号表目录只保留名字带本 build token 的文件：post.sh 会把 ksyms/ek*.ksyms 与
@@ -219,7 +195,7 @@ internal object Ek53361 {
 
         // POSIX 前缀赋值：脚本与它 fork 的引擎都能读到 EK53361_MGR
         onPhase?.invoke(RunPhase.EXEC)
-        val session = Shell.stream("EK53361_MGR=" + shellWord(managerPkg) + " EK53361_LOADER=" + shellWord(loaderMode) + " sh $SCRIPT", tracked = true)
+        val session = Shell.stream("EXTRACTKIT_SYMS=" + shellWord(if (ksyms != null) "$KSYMS_DIR/$ksFile" else "") + " EK53361_MGR=" + shellWord(managerPkg) + " EK53361_LOADER=" + shellWord(loaderMode) + " sh $SCRIPT", tracked = true)
             ?: return Outcome(false, "EK53361_NO_SHELL", Shell.error() ?: "UserService 未连接")
 
         val queue = LinkedBlockingQueue<String>()

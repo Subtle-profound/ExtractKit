@@ -6,109 +6,84 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 交接脚本（9.280：从零开始，直接采用上游参考实现的原文，不再叠加本地改动）。
+ * Shared ksud registration stage contract (rewritten in 9.733).
  *
- * 该脚本的职责：定位管理器自带的 lib/arm64/ksud、探测 --package-name 支持、
- * 用它 late-load kernelsu，并以 /proc/modules 里真的出现 kernelsu 作为成功判据。
- * 这里钉住的都是脚本里真实存在的命令级片段。
+ * The stage may only resolve the selected package's own ksud and produce a strict
+ * appid proof. SELinux restore belongs to ek_finalize.sh; unrelated system and
+ * /data/adb mutations, writable hints, module-only success and module fallbacks
+ * must not return.
  */
 class KsuStageSourceTest {
-
     private fun script(): String =
         listOf("src/main/assets/stage/ksu_stage.sh", "app/src/main/assets/stage/ksu_stage.sh")
-            .map { File(it) }
-            .firstOrNull { it.isFile }
-            ?.readText()
-            ?: error("找不到 assets/stage/ksu_stage.sh（cwd=${File(".").absolutePath}）")
+            .map { File(it) }.firstOrNull { it.isFile }?.readText()
+            ?: error("missing stage/ksu_stage.sh")
 
-    @Test
-    fun scansManagerLibArm64ForKsud() {
+    @Test fun resolvesOnlySelectedPackageLibraries() {
         val sh = script()
-        assertTrue("没有按 lib/arm64 扫管理器的 ksud", sh.contains("/lib/arm64"))
-        assertTrue("没有 ksud_like 探测", sh.contains("ksud_like()"))
-        assertTrue("没有 --version 探测", sh.contains("--version"))
+        assertTrue(sh.contains("EXTRACTKIT_MGR"))
+        assertTrue(sh.contains("/lib/\$_abi"))
+        assertTrue(sh.contains("arm64-v8a"))
+        assertTrue(sh.contains("ksud_like()"))
+        assertTrue(sh.contains("--version"))
+        assertTrue(sh.contains("[resolve] cli_ok=1 source=exec"))
+        assertTrue(sh.contains("hints are deliberately ignored"))
+        assertFalse(sh.contains("EXTRACTKIT_KSUD_PATH"))
+        assertFalse(sh.contains("ksu.cli"))
     }
 
-    @Test
-    fun takesManagerFromEnvAndNeverBorrowsAcrossPackages() {
+    @Test fun strictAppidProofAndSingleMachineReadableLine() {
         val sh = script()
-        // 9.281 起不再有写死的 KNOWN 包名表：管理器包名由 App 注入，
-        // 写死会出现「选了 MilkSU 却注册成 SukiSU」。
-        assertTrue("没有 EXTRACTKIT_MGR 注入点", sh.contains("EXTRACTKIT_MGR"))
-        assertTrue("没有 9.204 不跨包政策文案", sh.contains("9.204 policy"))
-        // 只在选中包自己的 lib/arm64 里找 ksud
-        assertTrue("没有按 lib/arm64 扫管理器", sh.contains("/lib/arm64"))
+        assertTrue(sh.contains("appid_confirmed()"))
+        assertTrue(sh.contains("kernel_appid_confirmed()"))
+        assertTrue(sh.contains("set manager appid"))
+        assertTrue(sh.contains("EK_STAGE_REGISTERED mgr=\$MGR appid=\$1 evidence=\$2"))
+        assertTrue(sh.contains("ksud_appid|kernel_param"))
+        assertTrue(sh.contains("module_live alone is never success"))
+        assertFalse(sh.contains("evidence=module"))
     }
 
-    @Test
-    fun successRequiresKernelsuInProcModules() {
+    @Test fun stageNeverRestoresOrBreaksEnforce() {
         val sh = script()
-        // 光看 rc=0 不算成功：必须真的在 /proc/modules 里看到模块。
-        // 9.529 起模块名不再写死，判据变成 KON 变量（缺省 kernelsu，可由 EXTRACTKIT_KO_NAME 覆盖）。
-        assertTrue("没有 KON 缺省值", sh.contains("KON=\${EXTRACTKIT_KO_NAME:-kernelsu}"))
-        assertTrue("没有 /proc/modules 判据", sh.contains("grep -q \"^\$KON \" /proc/modules"))
-        assertFalse("仍写死 kernelsu 判据", sh.contains("grep -q '^kernelsu ' /proc/modules"))
-        assertTrue("没有 KSU_LOADED 输出", sh.contains("KSU_LOADED"))
-        assertTrue("没有 KSU_MISSING 输出", sh.contains("KSU_MISSING"))
+        assertFalse(sh.contains("/sys/fs/selinux/enforce"))
+        assertFalse(sh.contains("setenforce"))
+        assertTrue(sh.contains("enforce untouched here; ek_finalize.sh restores and verifies it"))
+        assertTrue(sh.contains("SELinux enforce"))
     }
 
-    @Test
-    fun neverWritesOutsideAdbKsuPaths() {
+    @Test fun unrelatedSideEffectsAndModuleFallbackAreGone() {
         val sh = script()
-        // 脚本只会动 /data/adb 下的 ksud 与 ksu/bin；不许碰模块目录以外的系统路径。
-        assertFalse("脚本在写 /system", sh.contains("> /system"))
-        assertFalse("脚本在写 /vendor", sh.contains("> /vendor"))
+        for (bad in listOf("pstore", "sig_enforce", "panic_on_oops", "panic_on_warn",
+            "safe_mode", "repair_adb_tree", "ksu_relabel", "insmod", "static_pick_ko",
+            "root_uid", "ksu_params", "mgr_registered", "candidates.all")) {
+            assertFalse("stage still contains \$bad", sh.contains(bad))
+        }
     }
 
-    @Test
-    fun probeOnlyNeverRegisters() {
+    @Test fun diagnosticModesDoNotWriteOrRegister() {
         val sh = script()
-        // 9.291：探针模式只发现 + 自检，绝不注册、绝不碰 /data/adb。
-        assertTrue("没有 PROBE_ONLY 环境开关", sh.contains("EXTRACTKIT_PROBE_ONLY"))
-        assertTrue("没有 probe-only 出口", sh.contains("probe-only: nothing registered; /data/adb untouched"))
+        assertTrue(sh.contains("EXTRACTKIT_DRYRUN"))
+        assertTrue(sh.contains("EXTRACTKIT_PROBE_ONLY"))
+        assertTrue(sh.contains("dryrun=1 nothing written"))
+        assertTrue(sh.contains("probe-only: nothing registered; /data/adb untouched"))
+        assertTrue(sh.contains("case \"\$DRYRUN:\$PROBE_ONLY\" in 0:0) WRITE=1;; esac"))
     }
 
-    @Test
-    fun appidIsCheckedAgainstTheChosenManager() {
+    @Test fun boundedExecAndCopiesUsePrivateRootWorkdir() {
         val sh = script()
-        // 判据不能是 rc=0：payload 写死的是 KernelSU，必须比对箭头右侧是不是所选包名。
-        assertTrue("appid 严格比对保留为可选诊断", sh.contains("is not \$MGR"))
-        assertTrue("register 失败退出码保留为诊断", sh.contains("exit=4"))
-        assertTrue("统一退出助手仍在", sh.contains("leave() {"))
-        // 唯一收尾入口整改：ksu_stage.sh 的 leave() 不再写 enforce（先注册后恢复 + 复验只归 ek_finalize.sh）；
-        // 它只记录当前值，供 finalizer 统一恢复并复读确认。
-        assertTrue("没有统一退出助手", sh.contains("leave() {"))
-        assertFalse("stage 仍在写 SELinux enforce", sh.contains("echo 1 > /sys/fs/selinux/enforce"))
-        assertTrue("leave() 应把 enforce 留给 finalizer", sh.contains("left for ek_finalize to restore"))
+        assertTrue(sh.contains("command -v timeout"))
+        assertTrue(sh.contains("mktemp -d /data/local/tmp/extractkit-stage.XXXXXX"))
+        assertTrue(sh.contains("chmod 700 \"\$WORK\""))
+        assertTrue(sh.contains("trap cleanup EXIT"))
+        assertTrue(sh.contains("rm -rf \"\$WORK\""))
+        assertTrue(sh.contains("return 125"))
     }
 
-    @Test
-    fun candidatesAreRanked() {
+    @Test fun registerOnlyRefusesToLoadAnAbsentModule() {
         val sh = script()
-        assertTrue("没有候选排名行", sh.contains("[resolve] cand "))
-        assertTrue("没有候选落盘", sh.contains("candidates.all"))
-        assertTrue("没有 CLI 自检", sh.contains("[resolve] cli_ok="))
-    }
-
-    @Test
-    fun rootChildLeavesUidZeroEvidence() {
-        val sh = script()
-        // 9.292：payload 的 root 子进程（PPG_ROOT_CMD 执行口）跑这个脚本时自报身份，
-        // 并把 uid=0 证据与内核参数回读落盘给 shell 域的 App 读。
-        assertTrue("没有 invoked-as 自报身份", sh.contains("[ksu] invoked-as uid="))
-        assertTrue("没有 root_uid 证据文件", sh.contains("root_uid"))
-        assertTrue("没有内核参数回读文件", sh.contains("ksu_params"))
-        assertTrue("late-load 调用没有超时上限", sh.contains("RUNTO"))
-    }
-
-    @Test
-    fun crossPackageFallbackIsGone() {
-        val sh = script()
-        // 9.319（用户指令）：late load 只认所选管理器包，跨包兜底开关与 /data/adb 来源全部删除。
-        assertFalse("还留着跨包兜底开关", sh.contains("EXTRACTKIT_KSUD_FALLBACK"))
-        assertFalse("还在 /data/adb/ksu/lib 捡模块", sh.contains("ls /data/adb/ksu/lib"))
-        assertTrue("没有拒收包外 hint 的行", sh.contains("hint rejected (outside package)"))
-        assertTrue("没有包内 ko 选择器", sh.contains("static_pick_ko"))
-        assertTrue("没有 ko-only 快路径", sh.contains("[ksu] package ships a module:"))
+        assertTrue(sh.contains("if [ \"\$REGISTER_ONLY\" = 1 ] && ! module_live"))
+        assertTrue(sh.contains("refusing to load a module from this stage"))
+        assertTrue(sh.contains("unloading once via the same ksud"))
+        assertTrue(sh.contains("^\$KON "))
     }
 }

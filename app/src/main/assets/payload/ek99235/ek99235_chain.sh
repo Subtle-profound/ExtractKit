@@ -44,19 +44,20 @@ export EK_FINALIZE_SH="$STAGE"
 unset EXTRACTKIT_REGISTER_ONLY EXTRACTKIT_ENFORCE_PATH EXTRACTKIT_PROBE_ONLY
 export CVE99235_SLIDE_FILE="$D/slide"
 rm -f "$D/slide" 2>/dev/null
-EK=$D/EK-53361
-EPROF=$D/kaslrleak.profile
+# KASLR comes from this engine itself (own UHID Wacom word leak).  The full
+# symbol table in EXTRACTKIT_SYMS supplies link addresses only; no other chain
+# engine or KASLR profile is downloaded, read, or executed here.
 SLIDE="$EK99235_SLIDE"
-if [ -z "$SLIDE" ] && [ -x "$EK" ] && [ -s "$EPROF" ]; then
+if [ -z "$SLIDE" ]; then
   i=0
   while [ "$i" -lt 3 ]; do
     i=$((i + 1))
-    KOUT=$("$EK" --profile "$EPROF" kaslrleak 2>&1)
+    KOUT=$("$H" kaslrleak 2>&1)
     SLIDE=$(echo "$KOUT" | grep -o "slide=0x[0-9a-f]*" | head -n 1 | cut -d= -f2)
     [ -n "$SLIDE" ] && break
     sleep 1
   done
-  echo "EK99235_KASLRLEAK_TRIES=$i slide=${SLIDE:-absent}"
+  echo "EK99235_KASLRLEAK_TRIES=$i slide=${SLIDE:-absent} source=self"
   [ -n "$SLIDE" ] || echo "$KOUT" | tail -n 5
 fi
 if [ -z "$SLIDE" ]; then
@@ -83,12 +84,8 @@ if [ "$_root" = 1 ] && [ "$_fin" = 1 ]; then
   echo "<<ek99235-eof>>"
   exit 0
 fi
-if [ "$_root" = 1 ] && [ "$_mod" = 1 ]; then
-  echo "EK99235_RESULT=OK ok=1 uid=0 enforce=1 registered=verified loader=$LOADER mgr=$MGR harness_rc=$HRC evidence=module"
-  echo "[+] ksu ready"
-  echo "<<ek99235-eof>>"
-  exit 0
-fi
+# 已在 /proc/modules 的模块可能属于别的管理器或旧的一次启动；它不是本次装载、注册、
+# 恢复 enforce 的证据，不能单独判成功。
 echo "EK99235_RESULT=FAIL ok=0 why=strong_evidence_missing root=$_root finalize=$_fin module=$_mod harness_rc=$HRC"
 echo "<<ek99235-eof>>"
 exit 1

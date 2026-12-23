@@ -28,10 +28,10 @@ class EkKsymsSharedTest {
     fun theSharedDirectoryIsTheOnlyTableSource() {
         val dir = File(assetsRoot(), EkKsyms.ASSET_DIR)
         val files = dir.listFiles { f -> f.name.endsWith(".ksyms") }.orEmpty()
-        assertEquals(30, files.size)
+        assertEquals(31, files.size)
         for (f in files) {
             assertTrue(f.name, f.name.matches(Regex("ek-g[0-9a-f]{12}[.]ksyms")))
-            assertTrue(f.name, f.length() > 4_000)
+            assertTrue(f.name, f.length() > 4_000_000) // 9.737：完整全表（约 10 万条），不再是 400 行精简表
         }
         assertEquals("ek-g17aaa32c57d4.ksyms", EkKsyms.fileName("g17aaa32c57d4"))
         assertEquals("payload/ksyms/ek-g17aaa32c57d4.ksyms", EkKsyms.assetPath("g17aaa32c57d4"))

@@ -1,6 +1,7 @@
 package com.extractkit.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -118,16 +119,40 @@ class CalibrationModelTest {
         assertEquals("53361 AF_UNIX GC,99235 tracefs,99491 Wacom,143204 OOO-queue,98260 POSIX-timer", CHAIN_NAMES.joinToString(","))
     }
 
-    // N/6 汇总结论文案必须点出两条 M6 链动态生成；钉在源码结构上，防文案回归。
+    // 9.741：标定页只展示统一的链路可跑/不可跑，不再输出旧结论文案。
     @Test
-    fun verdictTextReflectsDynamic98260() {
+    fun chainStatusUsesUnifiedReadyAndBlockedLabels() {
+        assertEquals("√该链路可跑", CHAIN_READY)
+        assertEquals("×该链路不可跑", CHAIN_BLOCKED)
+        assertEquals(CHAIN_READY, chainStatusLabel("✓ profile 已生成"))
+        assertEquals(CHAIN_BLOCKED, chainStatusLabel("缺符号或 KMI 模板（不可跑）"))
+        assertEquals(CHAIN_BLOCKED, chainStatusLabel("✗ 标定失败"))
+        assertEquals(CHAIN_BLOCKED, chainStatusLabel(null))
+    }
+
+    @Test
+    fun signatureEnforcementStatusComesOnlyFromParsedSymbols() {
+        val withSig = syms + ("sig_enforce" to u("ffffffc080000100"))
+        assertEquals(true, sigEnforcePresence(withSig))
+        assertEquals(false, sigEnforcePresence(syms))
+        assertNull(sigEnforcePresence(emptyMap()))
+        assertEquals("是", sigEnforceLabel(true))
+        assertEquals("否", sigEnforceLabel(false))
+        assertEquals("未标定", sigEnforceLabel(null))
+    }
+
+    @Test
+    fun calibrationUiShowsSignatureRowAndNoLegacyVerdict() {
         val model = java.io.File("src/main/kotlin/com/extractkit/app/CalibrationModel.kt").readText()
         val tab = java.io.File("src/main/kotlin/com/extractkit/app/KitTabs.kt").readText()
-        val verdictLine = model.lineSequence().first { it.contains("verdict = \"✓ 本机有 \" + chainOk") }
-        assertTrue(verdictLine.contains("/5 条链拿到了可用参数"))
-        assertTrue(verdictLine.contains("98260 可按本机 boot 动态生成"))
-        assertTrue(verdictLine.contains("旧 device.cfg 不再是门槛"))
-        // 汇总必须真的展示给用户，不能只算不显。
-        assertTrue(tab.contains("Text(model.verdict!!") && tab.contains("model.verdictOk"))
+        val legacyClaim = "可提" + "权："
+        assertFalse(model.contains("var verdict"))
+        assertFalse(model.contains(legacyClaim))
+        assertFalse(tab.contains("model.verdict"))
+        assertFalse(tab.contains(legacyClaim))
+        assertTrue(model.contains("chainRows.add(CHAIN_NAMES[0] to chainStatusLabel(c53361))"))
+        assertTrue(tab.contains("val ok = row.second == CHAIN_READY"))
+        assertTrue(tab.contains("Text(\"是否内核强制签名\""))
+        assertTrue(tab.contains("Text(sigEnforceLabel(model.sigEnforce)"))
     }
 }

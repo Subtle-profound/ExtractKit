@@ -244,7 +244,7 @@ internal object EkProfileForge {
     /**
      * 这条链能覆盖哪些 KMI：只看几何是否成立，不看版本号写法。
      *
-     * 本机 D:/boot 的 36 份镜像推到 29 条 profile，落在 5.15 / 6.1 / 6.6 / 6.12 四族（6.18 是上游给的一加 PYB110）；
+     * 本机 D:/boot 的官方镜像推到 28 条 profile，落在 5.15 / 6.1 / 6.6 / 6.12 四族（9.737 已删除无 boot 的一加 PYB110 6.18 表项）；
      * 5.4.295-qgki 那两张没有 BTF，推不出偏移，不进表。5.15 有独立佐证：HAN-Root（Origins-Eternity/HAN-Root，
      * Apache-2.0）给 5.15.194 写的参数表里 KP_SELINUX_STATE/KP_ANON_PIPE_BUF_OPS 与我们 BTF+符号表推出来的
      * sym_selinux_state/sym_anon_pipe_buf_ops 逐位相同，且它注明 5.15.180 与 5.15.194 结构布局一致 —— 

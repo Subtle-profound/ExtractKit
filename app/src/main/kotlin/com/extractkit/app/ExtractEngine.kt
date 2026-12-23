@@ -83,7 +83,7 @@ class ExtractEngine(
         /** 9.328: reference chain binary plus the profile it loads（9.527 起只跑 --mode=tracefs）。 */
         private const val WACOM_BIN = "ek99491tracefs.bin"
         private const val WACOM_PATH = "/data/local/tmp/ek99491tracefs.bin"
-        private const val WACOM_SIZE = 524328
+        private const val WACOM_SIZE = 377200
         private const val CHAIN_DIR = "/data/local/tmp/ek99491tracefs"
         private const val RUN_LOG = CHAIN_DIR + "/run.log"
         private const val PROFILE_ASSET = "payload/ek99491tracefs/ek99491tracefs-profile-6.6.json"
@@ -128,7 +128,7 @@ class ExtractEngine(
             // WacomSymsCoverageTest 直接报 "no ko-syms table"。名集合沿用 ga812 那张 226 名的表
             // （同一支 6.6 的 99491 载荷，导入名一致），地址全部取自该 build 的 kallsyms，miss=0。
             "6.6.118-android15-8-g0908354dac1b-ab16143355-4k"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.118-android15-8-g0908354dac1b-ab16143355-4k.txt", 13307, "c2351493caa1c2a17d3d85ae431d1a1193687cfecbe5128b4f6f42b72057dbb3"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.118-android15-8-g0908354dac1b-ab16143355-4k.txt", 13307, "d7d9d12edcda6d9e263bd5ff75f985d3ebdf83f74def76eb8f0d37eaef77f128"),
             // （同一支 99491 载荷，导入名一致），地址全部取自该 build 的 kallsyms，miss=0。
             "6.6.139-android15-8-g160d27909d27-abogki586174352-4k"
                 to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.6.139-android15-8-g160d27909d27-abogki586174352-4k.txt", 13244, "a545f12489b817a492c878ff127eb259888eacea28127e65cc696d8600da5908"),
@@ -156,7 +156,7 @@ class ExtractEngine(
             // 靠 RelMatch.same 全串匹配）。名集合沿用同支 6.1 的 223 名表，地址全部取自该 build 的
             // kallsyms，miss=0。
             "6.1.157-android14-11-maybe-dirty"
-                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-maybe-dirty.txt", 7331, "4aae32ea97f18b9dc77c35bb71e577c61fbc11bc9b8e6e53f4351eb96df69a4a"),
+                to Triple("payload/ek99491tracefs/ek99491tracefs_syms-6.1.157-android14-11-maybe-dirty.txt", 13200, "147153b8284333aef4192766837689e574b2dde3950899048a36febb62e47139"),
         )
         private const val FALLBACK_PROFILE_PATH = "/data/local/tmp/ek99491tracefs-profile.json"
         private const val FALLBACK_CHAIN_DIR = "/data/local/tmp/ek99491tracefs-work"
@@ -953,32 +953,30 @@ class ExtractEngine(
         // 统一收尾：payload 只做到 uid=0 + permissive 窗口；装载器分支、管理器注册、enforce 回写交给 ek_finalize.sh。
         val finDir = "/data/local/tmp/extractkit-fin"
         val modeNorm = if (loaderMode == "kopatch") "kopatch" else "lateload"
-        val engineBytes = assetBytes("payload/ek53361/EK-53361")
         val loaderBytes = assetBytes("payload/ek-loader/ek-loader")
-        if (engineBytes == null || loaderBytes == null) {
-            return@withContext Outcome(false, "WACOM_DEPS", "apk 里缺少 99491 收尾依赖（EK-53361 / ek-loader）", env)
+        val extractorBytes = assetBytes("payload/ek-extractko/ek-extractko")
+        if (loaderBytes == null || extractorBytes == null) {
+            return@withContext Outcome(false, "WACOM_DEPS", "apk 里缺少 99491 收尾依赖（ek-loader / ek-extractko）", env)
         }
-        // kopatch 的 ek-loader 需要共用符号表；与 53361/99235/143204 同一份资产。
+        // kopatch 绑符号与统一 finalizer 的装载器清零共用全符号表。
         val ksToken = Ek53361Table.tokenOf(env.kernel)
-        val ksyms = if (modeNorm == "kopatch") EkKsyms.resolve(ctx, env.kernel, ksToken) else null
-        if (modeNorm == "kopatch" && ksyms == null) {
+        val ksyms = EkKsyms.resolve(ctx, env.kernel, ksToken)
+        if (ksyms == null) {
             return@withContext Outcome(
                 false,
                 "WACOM_SYMS",
-                "kopatch 需要符号表，apk/标定里没有 " + (EkKsyms.assetPath(ksToken) ?: EkKsyms.ASSET_DIR),
+                "装载器清零/绑定需要全符号表，apk/标定里没有 " + (EkKsyms.assetPath(ksToken) ?: EkKsyms.ASSET_DIR),
                 env,
             )
         }
-        val ksymsPath = if (ksyms == null) null else finDir + "/ksyms/" + EkKsyms.fileName(ksToken ?: "local")
+        val ksymsPath = finDir + "/ksyms/" + EkKsyms.fileName(ksToken ?: "local")
         one("mkdir -p " + finDir + " " + finDir + "/ksyms 2>/dev/null; chmod 0777 " + finDir + " " + finDir + "/ksyms 2>/dev/null")
         val deps = mutableListOf(
-            Triple(finDir + "/EK-53361", engineBytes, true),
             Triple(finDir + "/ek-loader", loaderBytes, true),
+            Triple(finDir + "/ek-extractko", extractorBytes, true),
+            Triple(ksymsPath, ksyms, false),
         )
-        if (ksyms != null && ksymsPath != null) {
-            deps.add(Triple(ksymsPath, ksyms, false))
-            log("\u00b7 99491 fin: ksyms " + ksyms.size + " B -> " + ksymsPath + "（kopatch 绑定 ko）")
-        }
+        log("\u00b7 99491 fin: ksyms " + ksyms.size + " B -> " + ksymsPath + "（绑定与装载器清零共用）")
         val ens = Shell.ensureFiles(deps)
         if (ens.rc != 0) return@withContext Outcome(false, "WACOM_DEPS", "收尾依赖推送失败: " + ens.why, env)
         val finEnv = "EXTRACTKIT_LOADER=" + modeNorm +
@@ -987,10 +985,12 @@ class ExtractEngine(
             " EK_FINALIZE_SH=/data/local/tmp/extract-kit/ek_finalize.sh" +
             " EXTRACTKIT_STAGE=/data/local/tmp/extract-kit/ksu_stage.sh" +
             " EXTRACTKIT_MGR=" + Ek53361.shSingleQuote(mgr) +
-            (if (ksymsPath == null) "" else " EXTRACTKIT_SYMS=" + Ek53361.shSingleQuote(ksymsPath)) +
+            " EXTRACTKIT_SYMS=" + Ek53361.shSingleQuote(ksymsPath) +
             " EXTRACTKIT_SLIDE_LOG=" + Ek53361.shSingleQuote(runLog) +
             (if (cliPath.isNullOrBlank()) "" else " EXTRACTKIT_KSUD_PATH=" + Ek53361.shSingleQuote(cliPath))
-        val chainCmd = "cd /data/local/tmp && exec env " + finEnv + " ./" + binName + " --mode=" + branch + " --ksu" +
+        // pipefail 必须留在命令里：否则 `payload | tee run.log` 的退出码始终是 tee 的 0，
+        // 载荷任何非零退出都会被日志误报成 reason=exit=0。
+        val chainCmd = "set -o pipefail; cd /data/local/tmp && env " + finEnv + " ./" + binName + " --mode=" + branch + " --ksu" +
 
             " --workdir " + chainDir + " --profile " + Ek53361.shSingleQuote(prof) + " --ksu-manager " + Ek53361.shSingleQuote(mgr) + " 2>&1 | tee " + Ek53361.shSingleQuote(runLog)
         log("---- ek99491tracefs payload: " + chainCmd)

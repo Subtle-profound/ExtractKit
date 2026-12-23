@@ -22,13 +22,6 @@ int ksu_cache_prepare(const struct cve99491_profile *prof)
     return -1;
 }
 
-int ko_syms_check(const char *path, const char *release, int *count_out, char *err, size_t errlen)
-{
-    (void)path; (void)release; (void)count_out;
-    if (err && errlen) snprintf(err, errlen, "ko symbol check moved to ek-loader");
-    return -1;
-}
-
 int ksu_pm_probe(const struct cve99491_profile *prof, const char *pkg)
 {
     (void)prof; (void)pkg;

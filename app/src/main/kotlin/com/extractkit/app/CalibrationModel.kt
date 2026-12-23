@@ -66,6 +66,26 @@ internal val CHAIN_NAMES = listOf(
     "143204 OOO-queue", "98260 POSIX-timer",
 )
 
+/** 标定页对每条链只展示两种统一结论；失败细节仍写入解析日志。 */
+internal const val CHAIN_READY = "√该链路可跑"
+internal const val CHAIN_BLOCKED = "×该链路不可跑"
+
+internal fun chainStatusLabel(detail: String?): String =
+    if (detail?.startsWith("✓") == true) CHAIN_READY else CHAIN_BLOCKED
+
+/** 只按已解析的完整符号表判断 sig_enforce 是否存在；空表（未解析/解析失败）返回 null。 */
+internal fun sigEnforcePresence(symbols: Map<String, Long>): Boolean? = when {
+    symbols.isEmpty() -> null
+    symbols.containsKey("sig_enforce") -> true
+    else -> false
+}
+
+internal fun sigEnforceLabel(state: Boolean?): String = when (state) {
+    true -> "是"
+    false -> "否"
+    null -> "未标定"
+}
+
 /**
  * 标定页的全部逻辑：解析 boot.img → 出 offsets / 符号表 / call site → 组 profile → 存/分享/下发。
  *
@@ -86,17 +106,16 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
      */
     var ek143204Label by mutableStateOf("未标定"); private set
     var ek143204Ok by mutableStateOf(false); private set
-    /** 98260 的本机 profile 状态（按本机 boot 动态生成 12 字段）。 */
+    /** 98260 的本机 profile 状态（按本机 boot 动态生成 17 项 profile）。 */
     var m698260Label by mutableStateOf("未标定"); private set
     var m698260Ok by mutableStateOf(false); private set
-    /** 五条可用链的逐条结论：链路名 → 「✓ …」或「✗/未完成 …」。标定页列表直接读它。 */
+    /** 五条可用链的逐条结论：链路名 → CHAIN_READY 或 CHAIN_BLOCKED。标定页列表直接读它。 */
     val chainRows = mutableStateListOf<Pair<String, String>>()
+    /** 导入 boot 后从解析出的完整符号表判断是否含 sig_enforce；null 表示尚未得到符号表。 */
+    var sigEnforce by mutableStateOf<Boolean?>(null); private set
     var busy by mutableStateOf(false); private set
     var ready by mutableStateOf(false); private set
     var canSave by mutableStateOf(false); private set
-    /** 标定结论：能不能直接提权，不能的原因是什么。 */
-    var verdict by mutableStateOf<String?>(null); private set
-    var verdictOk by mutableStateOf(false); private set
     var showAdvanced by mutableStateOf(false); private set
 
     var advTimer by mutableStateOf<String?>(null)
@@ -150,9 +169,8 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         m698260Ok = false
         m698260Label = "未标定"
         chainRows.clear()
+        sigEnforce = null
         showAdvanced = false
-        verdict = null
-        verdictOk = false
         btf = null
         ek99235Layout = null
         btfLabel = "未解析"
@@ -164,7 +182,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
             var c99491: String? = null
             var c143204: String? = null
             var c98260: String? = null
-            var legacyCallOk = true
             try {
                 log("opening file...")
                 var header = withContext(Dispatchers.IO) { readHeader(resolver, uri) }
@@ -288,6 +305,12 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                     fail("标定失败：扫不到符号表（这版内核布局还没适配）")
                 } else {
                     syms = found.symbols
+                    sigEnforce = sigEnforcePresence(syms)
+                    when (sigEnforce) {
+                        true -> log("· 内核强制签名：是（boot 全符号表含 sig_enforce）")
+                        false -> log("· 内核强制签名：否（boot 全符号表未含 sig_enforce）")
+                        null -> {}
+                    }
                     symsLabel = "${syms.size} 个符号"
                     log("symbols=${syms.size} relative_base=0x${java.lang.Long.toHexString(found.relativeBase)}")
                     // 动态 BL 返址锚点（gdb3d 那批 6.1 的 skb +0x78 错，实测 +0x94）。
@@ -295,16 +318,36 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                     if (dynCred != null || dynSkb != null) {
                         log("✓ 53361 动态锚点: cred=" + (dynCred?.let { "0x" + java.lang.Long.toHexString(it) } ?: "固定") + " skb=" + (dynSkb?.let { "0x" + java.lang.Long.toHexString(it) } ?: "固定"))
                     }
+                    val app = getApplication<Application>()
+                    val ekSymsText = EkSymsStore.build(syms, release, dynCred, dynSkb)
+                    val ekSymsBytes = ekSymsText.toByteArray(Charsets.UTF_8)
                     val ekSyms = withContext(Dispatchers.IO) {
-                        runCatching { EkSymsStore.save(getApplication(), release, syms, dynCred, dynSkb, found.ambiguousNames, ek99235Layout) }.getOrNull()
+                        runCatching { EkSymsStore.save(app, release, syms, dynCred, dynSkb, found.ambiguousNames, ek99235Layout) }.getOrNull()
                     }
                     if (ekSyms == null) {
-                        c53361 = "符号表没存下（只能用内置 ksyms）"
-                        log("! ek-syms: 本机符号表没存下，53361 只能用 apk 内置 ksyms")
+                        c53361 = "缺本机符号表（不可跑）"
+                        c99235?.let { c99235 = "缺本机符号表（不可跑）" }
+                        log("! ek-syms: 本机符号表没存下，53361/99235 本机 profile 无法生成")
                     } else {
-                        c53361 = "✓ " + syms.size + " 个符号" +
-                            (if (dynCred != null || dynSkb != null) " + 动态锚点" else "（锚点固定）")
-                        log("✓ ek-syms: " + syms.size + " names, " + ekSyms.length() + " B -> 53361 bindko；99235 BTF 布局=" + if (ek99235Layout == null) "缺失（表外 99235 拒跑）" else "26 项已保存")
+                        log("✓ ek-syms: " + syms.size + " names, " + ekSyms.length() + " B 已保存（本机原始符号表，供各链按需生成 profile）")
+                        // 标定时就用各链真实的生成器跑一遍：不是“存了符号表就算能跑”，
+                        // 缺某个链接/锚点/BTF 字段的链直接标为不可跑，其余链继续。
+                        val p53361 = runCatching { Ek53361Gen.build(app, release, Ek53361Table.kmiOf(release), ekSymsBytes) }.getOrNull()
+                        if (p53361 != null) {
+                            c53361 = "✓ profile 已生成（" + syms.size + " 符号" + (if (dynCred != null || dynSkb != null) " + 动态锚点" else "") + "）"
+                            log("✓ 53361 profile: " + p53361.length + " B，KMI " + Ek53361Table.kmiOf(release) + "，五锚点齐备，本机可用")
+                        } else {
+                            c53361 = "缺符号或 KMI 模板（不可跑）"
+                            log("! 53361 profile 生成失败：本机符号表缺 worker/selinux/prepare_creds/skb/core_pattern 之一，或 KMI 无精确模板；该链不可跑")
+                        }
+                        val p99235 = if (ek99235Layout == null) null else EkProfileForge.forge99235Text(release, ekSymsBytes, ek99235Layout)
+                        if (p99235 != null) {
+                            c99235 = "✓ profile 已生成（7 链接 + 58 结构键）"
+                            log("✓ 99235 profile: " + p99235.length + " B，7 个链接 + BTF 布局 + cred 槽齐备，本机可用")
+                        } else {
+                            c99235 = if (ek99235Layout == null) "缺 BTF 字段（不可跑）" else "缺符号：需 7 个链接（不可跑）"
+                            log("! 99235 profile 生成失败：" + (if (ek99235Layout == null) "BTF 结构布局不完整" else "本机符号表缺 trace_event_reg/global_trace/named_triggers/trigger_hist_cmd/init_task/ok_to_free_tracepoints/selinux_state 之一") + "；该链不可跑")
+                        }
                     }
                     if (offsets == null) {
                         log("no BTF in image; mining struct offsets from instructions...")
@@ -332,11 +375,9 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                             cs.detail.forEach { log("   $it") }
                         }
                         ?: run {
-                            // 以前这里直接 fail() 把整页判成「漏洞已修复」，结果新链一条都跑不到；
-                            // 现在只降级成日志 + 置 legacyCallOk=false，真正缺锚点时 evaluate() 仍会拦。
+                            // 这里只影响可保存的旧式 ConfigGen profile，不参与链路可用性判定。
                             showAdvanced = true
-                            legacyCallOk = false
-                            log("! 找不到 kmem_cache_alloc 调用点：只影响旧 device.cfg 那三个锚点，不影响下面六条链")
+                            log("! 找不到 kmem_cache_alloc 调用点：只影响可保存的旧式 profile，不影响链路可用性")
                         }
 
                     if (missing.isEmpty()) {
@@ -357,46 +398,34 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 build143204Profile()
                 if (ek143204Ok) c143204 = "✓ " + ek143204Label else c143204 = ek143204Label
 
-                // ---- 98260：按本机 boot 动态生成 12 字段 profile
+                // ---- 98260：从本机内核镜像派生 17 项 profile 并保存，运行时不再内置地址表
                 buildM6Profiles(kern, found?.relativeBase ?: 0L)
                 c98260 = if (m698260Ok) "✓ " + m698260Label else "✗ " + m698260Label
 
-                // 解析完就把旧 device.cfg（98260 时代的格式）组装好，等用户点「保存 profile」
-                if (offsets != null && syms.isNotEmpty()) {
-                    val p = buildProfile()
-                    profile = p
-                    evaluate(p)
-                    if (verdictOk && p != null && legacyCallOk) {
-                        ready = true
-                        canSave = true
-                        log("· you may save the profile; same-kernel devices then skip calibration")
-                        applyToSoftware()
-                    }
-                }
+                // 旧式 ConfigGen profile 只保留“保存/分享”能力，不再决定页面结论或向设备下发配置。
+                if (offsets != null && syms.isNotEmpty()) profile = buildProfile()
 
                 // 98260 改为动态 profile 后，「这台能不能提权」不再由 task_struct / k_itimer 那套旧锚点定生死：
                 // 六条链各自有结论，任一条拿到可用参数就算这台有得跑（9.688，用户 m11905）。
                 chainRows.clear()
-                chainRows.add(CHAIN_NAMES[0] to (c53361 ?: "未完成（缺符号表）"))
-                chainRows.add(CHAIN_NAMES[1] to (c99235 ?: "未完成（缺 BTF）"))
-                chainRows.add(CHAIN_NAMES[2] to c99491)
-                chainRows.add(CHAIN_NAMES[3] to c143204)
-                chainRows.add(CHAIN_NAMES[4] to c98260)
+                chainRows.add(CHAIN_NAMES[0] to chainStatusLabel(c53361))
+                chainRows.add(CHAIN_NAMES[1] to chainStatusLabel(c99235))
+                chainRows.add(CHAIN_NAMES[2] to chainStatusLabel(c99491))
+                chainRows.add(CHAIN_NAMES[3] to chainStatusLabel(c143204))
+                chainRows.add(CHAIN_NAMES[4] to chainStatusLabel(c98260))
                 val chainOk = listOf(c53361, c99235, c99491, c143204, c98260).count { it?.startsWith("✓") == true }
                 if (chainOk > 0) {
                     ready = true
                     canSave = true
-                    if (!verdictOk) {
-                        verdictOk = true
-                        verdict = "✓ 本机有 " + chainOk + "/5 条链拿到了可用参数（98260 可按本机 boot 动态生成；旧 device.cfg 不再是门槛）"
-                    }
-                } else if (verdict == null) {
+                } else {
                     fail("标定失败：五条链都没拿到可用参数（缺 BTF、缺符号表，或 KMI 不适配）")
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 fail("标定失败：" + (t.message ?: t.javaClass.simpleName))
             } finally {
+                // 导入失败或中途取消时也给出五条链的确定结论，不留下上一轮或空白状态。
+                if (chainRows.isEmpty()) CHAIN_NAMES.forEach { chainRows.add(it to CHAIN_BLOCKED) }
                 busy = false
             }
         }
@@ -464,18 +493,34 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         log("  uar 只在 uname().release == " + release + " 时加载它（上游 strcmp 整串，不做近似匹配）")
     }
 
-    /** 98260：官方 timer 使用编译期 kbuild，不再从本机符号动态生成或保存 JSON profile。 */
-    @Suppress("UNUSED_PARAMETER")
+    /** 98260：从解压后的内核镜像反汇编、BTF 与全符号表派生可编辑 profile，保存到本机。 */
     private fun buildM6Profiles(image: ByteArray, relativeBase: Long) {
-        if (release in Ek98260Runner.SUPPORTED) {
-            m698260Ok = true
-            m698260Label = "官方 timer 已编译（release 整串匹配）"
-            log("✓ 98260(EK-98260): " + m698260Label + " · " + release)
-        } else {
+        val parsed = btf
+        if (parsed == null || syms.isEmpty() || relativeBase == 0L || release == "?") {
             m698260Ok = false
-            m698260Label = "官方 timer 未编译此 release"
-            log("! 98260(EK-98260): " + m698260Label + " · " + release)
+            m698260Label = "缺内核镜像、BTF 或全符号表"
+            log("! 98260(EK-98260): " + m698260Label)
+            return
         }
+        val result = runCatching { Ek98260Calibrator.derive(release, image, relativeBase, syms, parsed) }
+            .getOrElse { Ek98260Calibration(false, reason = it.message ?: it.javaClass.simpleName) }
+        if (!result.ok || result.profile == null) {
+            m698260Ok = false
+            m698260Label = "标定失败：" + (result.reason ?: "未知原因")
+            log("! 98260(EK-98260): " + m698260Label)
+            return
+        }
+        val saved = Ek98260Profiles.save(getApplication(), release, result.profile)
+        if (!saved) {
+            m698260Ok = false
+            m698260Label = "profile 写入失败"
+            log("! 98260(EK-98260): " + m698260Label + " · " + Ek98260Profiles.assetName(release))
+            return
+        }
+        m698260Ok = true
+        m698260Label = "已标定并保存（" + result.values.size + " 项）"
+        log("✓ 98260(EK-98260): " + m698260Label + " · " + Ek98260Profiles.assetName(release))
+        for ((k, v) in result.values) log("   " + k.padEnd(24) + v)
     }
     private fun buildWacomProfile(image: ByteArray, relativeBase: Long) {
         val parsed = btf
@@ -560,51 +605,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun fail(msg: String) {
-        verdict = msg
-        verdictOk = false
         log("! $msg")
-    }
-
-    /**
-     * 标定完必须回答一个问题：这台内核能不能直接提权。
-     * 判据与真正跑链时 payload 的要求完全一致 —— 缺一样就当场说清楚，不要等用户点了「开始提权」才失败。
-     */
-    private fun evaluate(p: ConfigGen.Profile?) {
-        if (p == null) {
-            fail("标定失败：profile 组不出来")
-            return
-        }
-        val missing = ConfigGen.CORE_SYMBOLS.filter { (p.symbols[it] ?: 0L) == 0L }
-        if (missing.isNotEmpty()) {
-            fail("标定失败：缺符号 " + missing.joinToString())
-            return
-        }
-        val m2 = p.measured
-        if (m2.timerSiteOffset == 0 || m2.credSiteLow21 == 0 || m2.taskAllocLow21 == 0) {
-            fail("漏洞已修复或不支持：找不到 kmem_cache_alloc 调用点")
-            return
-        }
-        if (m2.timerSiteOffset < 0 || m2.timerSiteOffset > 0x8000 ||
-            m2.credSiteLow21 !in 0 until 0x200000 || m2.taskAllocLow21 !in 0 until 0x200000
-        ) {
-            fail("标定失败：call site 偏移越界（timer=0x${Integer.toHexString(m2.timerSiteOffset)}）")
-            return
-        }
-        val blob = runCatching { ConfigGen.emitCfgBlob(p.symbols, p.offsets, m2, p.schedAnchors) }
-            .getOrNull()?.takeIf { ConfigGen.cfgBlobValid(it) }
-        if (blob == null) {
-            fail("标定失败：cfg 未生成或未通过结构校验")
-            return
-        }
-        val osVer = runCatching { System.getProperty("os.version").orEmpty() }.getOrDefault("")
-        val same = osVer.isNotEmpty() && ConfigGen.sameKernel(osVer, p.release)
-        verdictOk = true
-        verdict = if (same) {
-            "✓ 可提权：已生成 device.cfg（${blob.size} B），可以直接跑"
-        } else {
-            "⚠ 这份 boot.img 的内核是 " + p.release.take(30) +
-                "…，与本机不同；同内核设备可导入后直接跑"
-        }
     }
 
     private fun readHeader(resolver: ContentResolver, uri: Uri): ByteArray? = runCatching {
@@ -630,62 +631,6 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         }
     }.getOrNull()
 
-    /** 解析成功后自动执行：生成 device_config.h + device.cfg 存到 App 目录（9.688 起不再下发 —— device.cfg 的唯一消费者 ek98260 已下架）。 */
-    private suspend fun applyToSoftware() {
-        val off = offsets ?: return
-        if (syms.isEmpty()) return
-        // shell 读取与连接都可能长时间阻塞，全部放 IO；日志回调收集后回主线程统一写。
-        val ioLogs = mutableListOf<String>()
-        val ev = withContext(Dispatchers.IO) {
-            val connected = Shell.connected()
-            val events = if (connected) TraceEvents.read { ioLogs.add(it) } else null
-            if (!connected) Shell.connect(getApplication()) { ioLogs.add(it) }
-            events
-        }
-        ioLogs.forEach { log(it) }
-        val btfTaskSize = btf?.sizeOf("task_struct")
-        val measured = ConfigGen.Measured(
-            // 9.7xx（G5-01）：这里原来在字段为空时回落到 6.6 基线的实测常量
-            // （timer=0x94 / cred=0x38458 / task=0x1CB240）。那等于「反解失败就编一个数字」，
-            // 会让 evaluate() 的三道非零门禁全部通过、UI 打出「✓ 可提权」，
-            // 并把 6.6 的 call-site 写进 device.cfg 推给任意内核。缺值一律 0，让 evaluate 拦。
-            timerSiteOffset = parseHex(advTimer, 0),
-            credSiteLow21 = parseHex(advCred, 0),
-            taskAllocLow21 = parseHex(advTask, 0),
-            taskAllocBytes = btfTaskSize ?: parseHex(advTaskBytes, 0),
-            evCacheAlloc = ev?.get(0) ?: 269,
-            evCacheFree = ev?.get(1) ?: 272,
-            evPageAlloc = ev?.get(2) ?: 275,
-            evPageFree = ev?.get(3) ?: 273,
-            evPcpuDrain = ev?.get(4) ?: 277,
-        )
-        if (btfTaskSize != null) log("task alloc size from BTF: 0x${Integer.toHexString(btfTaskSize)}")
-        val header = runCatching {
-            ConfigGen.emitHeader(release, syms, off, measured, "in-app", "in-app")
-        }.getOrElse {
-            log("! generation failed: ${it.message}")
-            return
-        }
-        val ctx = getApplication<Application>()
-        val dir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "config").apply { mkdirs() }
-        File(dir, "device_config.h").writeText(header)
-
-        val blob = runCatching { ConfigGen.emitCfgBlob(syms, off, measured, ConfigGen.schedAnchorsFor(syms)) }
-            .getOrNull()?.takeIf { ConfigGen.cfgBlobValid(it) }
-        if (blob == null) {
-            log("! device.cfg 生成失败或未通过校验；未写盘、未下发")
-            return
-        }
-        val cfgFile = ConfigGen.cfgFile(ctx)
-        cfgFile.writeBytes(blob)
-        log("device.cfg: ${blob.size} B → ${cfgFile.absolutePath}（只留在本机，不再下发）")
-        // 会让人以为提权参数已经生效。这里只写盘、不再 Shell.pushFile，也不报成功。
-        AppState.needsReprobe = true
-        log("==== device_config.h （${header.length} B）====")
-        ringAppendAll(logLines, header.lineSequence(), MAX_LINES)
-        message = "已标定：$release（device_config.h / device.cfg 在 App 目录）"
-    }
-
     /** 用当前解析结果组装一个可保存/分享的 profile。 */
     fun buildProfile(): ConfigGen.Profile? {
         val off = offsets ?: return null
@@ -693,10 +638,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
         val rel = if (release == "?" || release.isBlank()) ConfigGen.Baseline.release else release
         val ev = if (Shell.connected()) TraceEvents.read { } else null
         val measured = ConfigGen.Measured(
-            // 9.7xx（G5-01）：这里原来在字段为空时回落到 6.6 基线的实测常量
-            // （timer=0x94 / cred=0x38458 / task=0x1CB240）。那等于「反解失败就编一个数字」，
-            // 会让 evaluate() 的三道非零门禁全部通过、UI 打出「✓ 可提权」，
-            // 并把 6.6 的 call-site 写进 device.cfg 推给任意内核。缺值一律 0，让 evaluate 拦。
+            // 缺值一律 0，不拿 6.6 基线常量冒充本机实测。
             timerSiteOffset = parseHex(advTimer, 0),
             credSiteLow21 = parseHex(advCred, 0),
             taskAllocLow21 = parseHex(advTask, 0),

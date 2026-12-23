@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 /**
  * EK-98260：官方 YuKongA/CVE-2026-98260 timer 暴露 root 窗口（uid=0 + Permissive），
  * 之后只交统一 ek_finalize.sh，由用户选择的 kopatch / lateload 装载器注册管理器。
- * 标定常量来自官方 timer-extract，按 uname -r 整串匹配，不再读取旧动态 JSON profile。
+ * 运行地址全部来自可编辑 profile（随包或本机标定生成），payload 内不再有编译期地址表。
  */
 internal object Ek98260Runner {
     const val DIR = "/data/local/tmp/ek98260"
@@ -24,7 +24,7 @@ internal object Ek98260Runner {
     internal val SCRIPTS = listOf("ek98260_common.sh", "ek98260_chain.sh")
     internal val BUNDLED_NAMES: List<String> get() = BINS + SCRIPTS
 
-    /** 与 payload/src/ek98260/kbuilds.h 一一对应；仅整串相等才由官方 timer 使用。 */
+    /** 随包 profile 的 release 列表；仅用于展示与测试，不参与运行期校验。 */
     internal val SUPPORTED = listOf(
         "6.12.69-android16-6-g5fd39602326e-ab16372235-4k",
         "6.6.118-android15-8-g554929766a0d-abogki544555896-4k",
@@ -40,6 +40,7 @@ internal object Ek98260Runner {
         "6.1.157-android14-11-gce4e205aeafb",
         "6.1.157-android14-11-geea2a15bc40e",
         "6.1.157-android14-11-maybe-dirty",
+        "6.1.157-android14-11-g01d7b7f7ad74",
         "6.6.118-android15-8-g0908354dac1b-ab16143355-4k",
         "6.6.118-android15-8-g893e848657cc-4k",
         "6.6.118-android15-8-ga812a1946391-abogki576098434-4k",
@@ -59,12 +60,15 @@ internal object Ek98260Runner {
     }
 
     internal fun profileFor(kind: ChainKind, kernel: String, ctx: Context? = null): String? {
-        if (kind != ChainKind.EK98260 || kernel !in SUPPORTED) return null
-        return "ek98260-official"
+        if (kind != ChainKind.EK98260) return null
+        if (ctx != null) return Ek98260Profiles.assetName(kernel).takeIf { Ek98260Profiles.load(ctx, kernel) != null }
+        return "ek98260-official".takeIf { kernel in SUPPORTED }
     }
 
-    private fun symsName(kernel: String): String? {
-        val tok = Regex("-g([0-9a-f]{12})(?:-|$)").find(kernel)?.groupValues?.get(1) ?: return null
+    internal fun symsName(kernel: String): String? {
+        // maybe-dirty 的 release 名不含 git token；官方 boot 与 g3cb4124251e1 的完整 kallsyms 已核对为同一内核（selinux_state 等一致）。
+        val tok = Regex("-g([0-9a-f]{12})(?:-|$)").find(kernel)?.groupValues?.get(1)
+            ?: if (kernel == "6.1.157-android14-11-maybe-dirty") "3cb4124251e1" else return null
         return "ek-g$tok.ksyms"
     }
 
@@ -86,7 +90,8 @@ internal object Ek98260Runner {
         if (kind != ChainKind.EK98260) return Outcome(false, "EK98260_KIND", "Ek98260Runner 仅执行 EK-98260")
         if (managerPkg.isBlank()) return Outcome(false, "EK98260_NO_MANAGER", "没有根管理器包名")
         if (kernel.isBlank()) return Outcome(false, "EK98260_NO_KERNEL", "$label：未读到内核 release")
-        if (kernel !in SUPPORTED) return Outcome(false, "EK98260_UNSUPPORTED", "$label：官方 timer 不支持内核 $kernel（已编译 ${SUPPORTED.size} 个 release，需整串相等）")
+        val profileBytes = Ek98260Profiles.load(ctx, kernel)
+            ?: return Outcome(false, "EK98260_NO_PROFILE", "$label：内核 $kernel 没有可用 profile（请在标定页用该内核 boot 生成并保存，或使用随包 profile）")
         val mode = if (loaderMode == "lateload") "lateload" else "kopatch"
         onPhase?.invoke(RunPhase.PREPARE)
         val pushes = mutableListOf<Triple<String, ByteArray, Boolean>>()
@@ -99,13 +104,13 @@ internal object Ek98260Runner {
             pushes.add(Triple("$BUNDLE/scripts/$n", b, n.endsWith(".sh")))
         }
         val sn = symsName(kernel)
-        val syms = "$BUNDLE/syms/${sn ?: "none"}"
-        if (sn != null) {
-            asset(ctx, "payload/ksyms/$sn")?.let { pushes.add(Triple(syms, it, false)) }
-        }
-        if (mode == "kopatch" && !pushes.any { it.first == syms })
-            return Outcome(false, "EK98260_NO_SYMS", "$label：kopatch 需要 $kernel 的共用符号表；可改用 lateload")
-        for ((src, dst) in listOf("payload/ek53361/EK-53361" to "/data/local/tmp/ekfin/EK-53361", "payload/ek-loader/ek-loader" to "/data/local/tmp/ekfin/ek-loader")) {
+            ?: return Outcome(false, "EK98260_NO_SYMS", "$label：没有 $kernel 的全符号表")
+        val syms = "$BUNDLE/syms/$sn"
+        val symsBytes = asset(ctx, "payload/ksyms/$sn")
+            ?: return Outcome(false, "EK98260_NO_SYMS", "$label：缺少 payload/ksyms/$sn（两条装载路径的装载器清零都需要）")
+        pushes.add(Triple(syms, symsBytes, false))
+        pushes.add(Triple("$BUNDLE/ek98260.profile", profileBytes, false))
+        for ((src, dst) in listOf("payload/ek-loader/ek-loader" to "/data/local/tmp/ekfin/ek-loader", "payload/ek-extractko/ek-extractko" to "/data/local/tmp/ekfin/ek-extractko")) {
             val b = asset(ctx, src) ?: return Outcome(false, "EK98260_NO_ASSET", "apk 缺少 $src")
             pushes.add(Triple(dst, b, true))
         }
@@ -141,6 +146,7 @@ internal object Ek98260Runner {
             " EXTRACTKIT_LOADER=$mode EXTRACTKIT_STAGE=/data/local/tmp/extract-kit/ksu_stage.sh" +
             " EXTRACTKIT_FIN_DIR=/data/local/tmp/ekfin EXTRACTKIT_KSUD_PATH=$MGR/ksud" +
             " EXTRACTKIT_FINALIZE_SH=/data/local/tmp/extract-kit/ek_finalize.sh COMMON_SH=$BUNDLE/scripts/ek98260_common.sh "
+            .let { it + " EXTRACTKIT_98260_PROFILE=$BUNDLE/ek98260.profile " }
         onPhase?.invoke(RunPhase.EXEC)
         val session = Shell.stream(env + "sh $script", tracked = true)
             ?: return Outcome(false, "EK98260_NO_SHELL", Shell.error() ?: "UserService 未连接")
@@ -198,7 +204,7 @@ internal object Ek98260Runner {
         }
         if (readerError != null) throw readerError
         val regOk = finalize
-        val ok = !timedOut && readerError == null && done && failLine.isEmpty() && regOk
+        val ok = !timedOut && done && failLine.isEmpty() && regOk
         val why = when {
             timedOut -> "timeout_${DEADLINE_SEC}s"
             failLine.isNotEmpty() -> failLine.split("|").let { (it.getOrNull(1).orEmpty() + ":" + it.getOrNull(2).orEmpty()) }

@@ -11,19 +11,19 @@ class DynAdaptTest {
     private fun payload() = listOf(File("src/main/assets/payload/ek98260"), File("app/src/main/assets/payload/ek98260")).first { it.isDirectory }
     private fun src() = listOf(File("payload/src/ek98260"), File("../payload/src/ek98260")).first { it.isDirectory }
 
-    @Test fun `bundled source is the official timer with every compiled kbuild`() {
+    @Test fun `bundled source is the official timer parameterized only by runtime profile`() {
         val s = src()
-        assertTrue(File(s, "timer.c").isFile)
+        val timer = File(s, "timer.c").readText()
         assertTrue(File(s, "LICENSE").readText().startsWith("MIT License"))
-        val idx = File(s, "kbuilds.h").readText()
-        val headers = Regex("#include \\\"kbuilds/([^\\\"]+)\\\"").findAll(idx).map { it.groupValues[1] }.toList()
-        assertEquals(Ek98260Runner.SUPPORTED.map { "$it.h" }.toSet(), headers.toSet())
-        assertEquals(22, headers.size)
-        for (h in headers) {
-            val f = File(s, "kbuilds/$h")
-            assertTrue("missing $h", f.isFile)
-            assertTrue(f.readText().contains("kbuild_"))
-        }
+        assertTrue(timer.contains("#include \"profile.h\""))
+        assertFalse(timer.contains("kbuilds.h"))
+        assertTrue(File(s, "profile.h").readText().contains("EXTRACTKIT_98260_PROFILE"))
+        assertFalse(File(s, "kbuilds.h").exists())
+        assertFalse(File(s, "kbuilds").exists())
+        val p = payload()
+        val files = File(p, "profiles").listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".profile") }
+        assertEquals(Ek98260Runner.SUPPORTED.toSet(), files.mapNotNull { Ek98260Profiles.parse(it.readBytes())?.get("release") }.toSet())
+        assertEquals(23, files.size)
     }
 
     @Test fun `official source keeps fake root then hands only to ExtractKit finalizer`() {

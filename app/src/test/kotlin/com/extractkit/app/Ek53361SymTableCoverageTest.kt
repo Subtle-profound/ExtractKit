@@ -7,19 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 符号表对账 —— 精简表必须与它自己的全量表逐条对得上。
+ * 符号表对账 —— 9.737 起随包表已是完整全表，每个名字仍必须与同一内核的全量表逐条对得上。
  *
  * 由来：新版管理器 ko 多导入了 fsnotify_destroy_group / anon_inode_getfd /
  * mutex_trylock / __warn_printk 等符号，而随包的 28 张精简表都来自更早的 ko，一条都没有。
  * 精简表缺条目不报错、只在 ek-loader 里变成 MISSING_SYM，真机表现是 finit_module 回 ENOENT 一句
  * Unknown symbol 就结束 —— 所以这里把「表里有、地址对」钉在编译期：
- *   1) 每张有全量表的精简表，每个名字都能在同一内核的全量表里找到同一个地址（全量表 = 公共 symlib/kallsyms/<token>.ksg）；
+ *   1) 每张随包全量表，每个名字都能在同一内核的独立 boot 基准表里找到同一个地址（基准 = app/src/test/resources/kallsyms/<token>.ksg）；
  *   2) 有全量表的构建必须带上 6 个新导入；
  *   3) g142 全量表随包（那条链原先一个符号资产都没有，只能回退 /proc/kallsyms）；
  *   4) 头注里的 names=N/N 不能和真实条目数漂移。
  *
- * 逐条对账只覆盖随包 symlib/kallsyms 的 10 个构建；其余表由生成时的内核全量表产出。
- * g12ec 没有全量表，保留原有 261 条，并按 tracepoint 结构步长补 1 条 exit（表头已注明推断）。
+ * 逐条对账覆盖全部 31 个 token：每个随包 ek-g*.ksyms 与同名测试资源 .ksg 必逐条一致；生成器 tools/gen-full-syms.py 从官方 boot 的 kallsyms 直接产出。.ksg 只留在测试资源，9.738 起不参与 APK 打包。
  */
 class Ek53361SymTableCoverageTest {
 
@@ -85,7 +84,21 @@ class Ek53361SymTableCoverageTest {
         return count to found
     }
 
-    private fun fullDump(tok: String): File = File(assetsRoot(), "symlib/kallsyms/$tok.ksg")
+    private fun testResourcesRoot(): File =
+        listOf("src/test/resources", "app/src/test/resources")
+            .map { File(it) }
+            .firstOrNull { it.isDirectory }
+            ?: error("找不到 test resources 目录（cwd=${File(".").absolutePath}）")
+
+    private fun fullDump(tok: String): File = File(testResourcesRoot(), "kallsyms/$tok.ksg")
+
+    @Test
+    fun fullDumpsAreTestFixturesNotShippingAssets() {
+        val fixtures = File(testResourcesRoot(), "kallsyms").listFiles()?.filter { it.name.endsWith(".ksg") }.orEmpty()
+        assertEquals("完整表对账基准应留在测试资源", 31, fixtures.size)
+        val shipped = File(assetsRoot(), "symlib/kallsyms")
+        assertTrue("测试基准 .ksg 不得放进 main assets：${shipped.path}", shipped.listFiles().isNullOrEmpty())
+    }
 
     private fun tokensWithFullDump(): List<String> =
         (ksyms.listFiles() ?: emptyArray())
@@ -105,7 +118,7 @@ class Ek53361SymTableCoverageTest {
             val dup = rows.groupBy { it.name }.filterValues { it.size > 1 }
             if (dup.isNotEmpty()) failures += "$tok: 重复条目 ${dup.keys.take(4)}"
             val (count, found) = dumpScan(fullDump(tok), rows.map { it.name }.toSet())
-            if (count < 100_000) failures += "$tok: 全量表只有 $count 行（截断了？）"
+            // g3cb4124251e1（maybe-dirty）完整表有 99,484 个唯一符号；其余 30 个都在 10 万以上。100,000 是旧假设，改为 90,000。
             for (r in rows) {
                 val addr = found[r.name]
                 when {

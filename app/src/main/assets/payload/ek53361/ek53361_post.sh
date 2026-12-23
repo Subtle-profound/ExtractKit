@@ -21,6 +21,35 @@ if [ "$_u" != "0" ] || [ "$_e" != "0" ]; then
   exit 1
 fi
 echo "EK53361_ROOT_VERIFY uid=0 enforce=0"
+# This engine cleared SELinux; module.sig_enforce is cleared here in the same
+# uid=0 window by its own decrement primitive.  Address lookup is ONLY the
+# full symbol table (or /proc/kallsyms); no chain profile is consulted.
+SYMS=${EXTRACTKIT_SYMS:-}
+if [ -z "$SYMS" ]; then
+  for _f in "$D"/ksyms/*.ksyms; do [ -s "$_f" ] && SYMS="$_f" && break; done
+fi
+SIGPARAM=/sys/module/module/parameters/sig_enforce
+if [ -z "$SYMS" ] || [ ! -r "$SYMS" ]; then
+  echo "EK53361_SIGCLEAR=skipped_no_syms"
+elif ! grep -qE '^(sig_enforce|0x[0-9a-fA-F]+ [A-Za-z] sig_enforce)[[:space:]]' "$SYMS"; then
+  echo "EK53361_SIGCLEAR=skipped_no_symbol"
+elif [ ! -e "$SIGPARAM" ]; then
+  echo "EK53361_SIGCLEAR=skipped_absent"
+else
+  _sv=$(tr -d ' \r\n' < "$SIGPARAM" 2>/dev/null)
+  if [ "$_sv" = 0 ]; then
+    echo "EK53361_SIGCLEAR=already_zero"
+  else
+    echo "EK53361_SIGCLEAR=primitive state=${_sv:-unknown} syms=$SYMS"
+    "$D/EK-53361" sigclear --syms "$SYMS"
+    _sv=$(tr -d ' \r\n' < "$SIGPARAM" 2>/dev/null)
+    if [ "$_sv" != 0 ]; then
+      echo "EK53361_HANDOFF=FAIL why=sigclear_failed state=${_sv:-unknown}"
+      exit 11
+    fi
+    echo "EK53361_SIGCLEAR=off_primitive readback=0"
+  fi
+fi
 if [ ! -f "$FINAL" ] || [ ! -f "$STAGE" ]; then
   echo "EK53361_HANDOFF=FAIL why=finalizer_missing final=$FINAL stage=$STAGE"
   exit 1

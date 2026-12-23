@@ -46,10 +46,10 @@ internal object Ek143204 {
     private const val STAGE = "$DIR/ksu_stage.sh"
     private const val FINALIZE_ASSET = "stage/ek_finalize.sh"
     private const val FINALIZE = "$DIR/ek_finalize.sh"
-    private const val ENGINE_ASSET = "payload/ek53361/EK-53361"
-    private const val ENGINE = "$DIR/EK-53361"
     private const val LOADER_ASSET = "payload/ek-loader/ek-loader"
     private const val LOADER = "$DIR/ek-loader"
+    private const val EXTRACTKO_ASSET = "payload/ek-extractko/ek-extractko"
+    private const val EXTRACTKO = "$DIR/ek-extractko"
 
     /** 上游默认 1800 s 运行上限，这里留同样的窗口；真机上多数时间花在堆编排与提权原语重试。 */
     private const val DEADLINE_SEC = 1800L
@@ -77,18 +77,19 @@ internal object Ek143204 {
         val fin = asset(ctx, FINALIZE_ASSET)
             ?: return Outcome(false, "EK143204_NO_FINALIZE", "apk 里缺少 $FINALIZE_ASSET")
         val mode = if (loaderMode == "kopatch") "kopatch" else "lateload"
-        val engineKo: ByteArray? = if (mode == "kopatch") asset(ctx, ENGINE_ASSET)
-            ?: return Outcome(false, "EK143204_NO_ENGINE", "apk 里缺少 $ENGINE_ASSET") else null
-        val ekLoader: ByteArray? = if (mode == "kopatch") asset(ctx, LOADER_ASSET)
-            ?: return Outcome(false, "EK143204_NO_LOADER", "apk 里缺少 $LOADER_ASSET") else null
-        // kopatch 与 99235 共用 payload/ksyms 里的表；本机标定过就优先用本机那份。
+        val ekLoader: ByteArray = asset(ctx, LOADER_ASSET)
+            ?: return Outcome(false, "EK143204_NO_LOADER", "apk 里缺少 $LOADER_ASSET")
+        val extractor: ByteArray = asset(ctx, EXTRACTKO_ASSET)
+            ?: return Outcome(false, "EK143204_NO_EXTRACTOR", "apk 里缺少 $EXTRACTKO_ASSET")
+        // kopatch 绑符号与 sigclear 共用这张全符号表；本机标定过就优先用本机那份。
         val ksToken = Ek143204Table.tokenOf(kernel) ?: "local"
-        val ksyms: ByteArray? = if (mode == "kopatch") EkKsyms.resolve(ctx, kernel, ksToken) else null
+        val ksyms: ByteArray = EkKsyms.resolve(ctx, kernel, ksToken)
+            ?: return Outcome(false, "EK143204_NO_SYMS", "apk/标定里没有 $ksToken 的全符号表")
         if (managerPkg.isBlank()) {
             return Outcome(false, "EK143204_NO_MANAGER", "没有根管理器包名，装不了 ksud")
         }
 
-        // profile 两个来源（9.690 用户 m12731 恢复全内核表）：本机标定生成的那份优先，其次才是随包的 29 条内置表。
+        // profile 两个来源（9.690 用户 m12731 恢复全内核表）：本机标定生成的那份优先，其次才是随包的 28 条内置表。
         // 两者都只认 uname -r 全串相等 —— 上游 profile.c 就是 strcmp，近似匹配会被它自己拒跑。
         val hit = Ek143204Table.forRelease(kernel)
         val localProf = Ek143204Store.bytesFor(ctx, kernel)
@@ -124,8 +125,7 @@ internal object Ek143204 {
         log("· ek143204: 内核 $kernel → profile $profLabel")
         log("· ek143204: uar ${uar.size} B / profile ${prof.size} B / run ${run.size} B / stage ${stage.size} B / finalizer ${fin.size} B")
         log("· ek143204: 管理器 $managerPkg（装载器 $mode；注册走 stage/ksu_stage.sh，与其余五链同一份）")
-        if (mode == "kopatch" && ksyms == null)
-            log("! ek143204: 没有 " + ksToken + " 的共用符号表，kopatch 会因缺符号失败；先标定本机或切 lateload")
+        log("· ek143204: 全符号表 " + ksyms.size + " B（kopatch / 装载器清零共用）")
 
         // 与 53361 同样的理由：$DIR 必须 0777（uid0 子进程无 CAP_DAC_OVERRIDE），
         // 于是靠 run.sh 里那四个字面量 sha 钉住被 exec 的字节。
@@ -145,22 +145,18 @@ internal object Ek143204 {
             Triple(STAGE, stage, true),
             Triple(FINALIZE, fin, true),
         )
-        if (engineKo != null) pushes.add(Triple(ENGINE, engineKo, true))
-        if (ekLoader != null) pushes.add(Triple(LOADER, ekLoader, true))
-        var symsPath: String? = null
-        if (ksyms != null) {
-            val kp = "$DIR/ksyms/" + EkKsyms.fileName(ksToken)
-            pushes.add(Triple(kp, ksyms, false))
-            symsPath = kp
-            log("· ek143204: 符号表 " + ksyms.size + " B -> " + kp + "（kopatch 绑定 ko）")
-        }
+        pushes.add(Triple(LOADER, ekLoader, true))
+        pushes.add(Triple(EXTRACTKO, extractor, true))
+        val symsPath = "$DIR/ksyms/" + EkKsyms.fileName(ksToken)
+        pushes.add(Triple(symsPath, ksyms, false))
+        log("· ek143204: 符号表 " + ksyms.size + " B -> " + symsPath)
         val ens = Shell.ensureFiles(pushes)
         if (ens.rc != 0) return Outcome(false, "EK143204_PUSH_FAILED", ens.why)
         if (ens.pushed == 0) log("· ek143204: 复用设备上已有的 " + ens.skipped + " 个文件（字节一致，未重推）")
         log("✓ 就位：" + pushes.size + " 个文件（" + DIR + "，本轮新推 " + ens.pushed + "）")
 
         onPhase?.invoke(RunPhase.EXEC)
-        val symsEnv = if (symsPath != null) "EXTRACTKIT_SYMS=" + shellWord(symsPath) + " " else ""
+        val symsEnv = "EXTRACTKIT_SYMS=" + shellWord(symsPath) + " "
         val cmd = symsEnv + "EK143204_MGR=" + shellWord(managerPkg) + " EK143204_DIR=" + DIR +
             " EK143204_LOADER=" + mode + " EK143204_TIMEOUT=" + (DEADLINE_SEC - 60) + " sh $RUN"
         val session = Shell.stream(cmd, tracked = true)

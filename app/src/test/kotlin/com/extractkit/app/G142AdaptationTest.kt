@@ -29,7 +29,6 @@ class G142AdaptationTest {
         assertNotNull(a)
         assertEquals(token, a!!.token)
         assertEquals(Ek99235Table.Support.VERIFIED, a.support)
-        assertTrue(a.bundledKaslr)
         val p992 = readProfile(a.let(Ek99235Table::assetPath))
         assertEquals(release, p992["release"])
         assertEquals(token, p992["token"])
@@ -75,6 +74,7 @@ class G142AdaptationTest {
             "uhid_read_base_off" to "0x58", "uhid_worker_off" to "0x2400",
             "skb_data_off" to "0xe0", "skb_head_off" to "0xd8", "skb_users_off" to "0xec",
             "llpatch_enabled" to "1",
+            "sig_enforce_link" to "0xffffffc0827bdf98",
         )
         assertEquals(expected, p533)
     }

@@ -1,7 +1,8 @@
 #!/system/bin/sh
 # 统一收尾（所有链唯一收尾入口）：载荷只负责提权到 uid 0 + SELinux permissive；
 # 装载器（kopatch / lateload）、管理器注册强证据校验、enforce 恢复与复验都在这里。
-# env: EXTRACTKIT_LOADER=kopatch|lateload  EXTRACTKIT_FIN_DIR  EXTRACTKIT_STAGE  EXTRACTKIT_KSUD_PATH  EXTRACTKIT_MGR_UID
+# env: EXTRACTKIT_LOADER=kopatch|lateload  EXTRACTKIT_FIN_DIR  EXTRACTKIT_STAGE  EXTRACTKIT_MGR  EXTRACTKIT_MGR_UID
+#      （EXTRACTKIT_KSUD_PATH 不再可信：ksud 只由 ksu_stage.sh 从所选管理器的包目录解析）
 #      EXTRACTKIT_SYMS=<共用 ksyms 文件>  EXTRACTKIT_SLIDE=0x<slide>
 #      EXTRACTKIT_SLIDE_LOG=<载荷 stdout 日志>（kopatch 缺省时从日志抓 slide；兼容 uar.log）
 #      EXTRACTKIT_ENFORCE_PATH 仅离线测试注入；真机缺省 /sys/fs/selinux/enforce
@@ -64,40 +65,64 @@ say "precheck ok uid=0 enforce=0"
 
 [ -f "$STAGE" ] || fail stage_missing 2
 
-# ================= ksud / uid 发现（只读） ===================
-BEST=${EXTRACTKIT_KSUD_PATH:-}
-MUID=${EXTRACTKIT_MGR_UID:-}
-if [ -z "$BEST" ] || [ ! -f "$BEST" ]; then
-  BEST=
-  LIBD=$(dirname "$(pm path "$MGR" 2>/dev/null | head -n 1 | sed "s/^package://")")/lib/arm64
-  BS=0
-  if [ -d "$LIBD" ]; then
-    for f in "$LIBD"/*.so; do
-      [ -f "$f" ] || continue
-      [ "$(head -c 4 "$f" 2>/dev/null | od -An -tx1 | tr -d " \n")" = 7f454c46 ] || continue
-      s=0
-      grep -qa "kernelsu\.ko" "$f" 2>/dev/null && s=$((s + 6))
-      grep -qa "late-load" "$f" 2>/dev/null && s=$((s + 5))
-      case "${f##*/}" in *ksud*) s=$((s + 4)) ;; *kernelsu*) s=$((s + 3)) ;; *ksu*) s=$((s + 1)) ;; esac
-      if [ "$s" -gt "$BS" ]; then BS=$s; BEST=$f; fi
-    done
-  fi
-  [ "$BS" -ge 8 ] || BEST=
+# ================= 全符号表 + 装载器阶段 sig_enforce 清零（两条路径共用） ===================
+# 9.737: 地址只取自全符号表（或 loader 自己读 /proc/kallsyms）；清零原语不接收任何链路 profile。
+SYMS=${EXTRACTKIT_SYMS:-}
+if [ -z "$SYMS" ] || [ ! -s "$SYMS" ]; then
+  SYMS=
+  for f in "$D"/ksyms/ek-g*.ksyms "$D"/ksyms/*.ksyms; do
+    [ -s "$f" ] && { SYMS=$f; break; }
+  done
 fi
+[ -n "$SYMS" ] || fail no_syms 12
+ELOAD=$D/ek-loader
+[ -x "$ELOAD" ] || fail no_loader 5
+say "syms=$SYMS"
+# 清零由本链引擎在自己的 uid=0/permissive 窗口完成。装载器只从全表验证
+# 参数并尝试 sysfs，不调用、也不下发任何其他链的引擎。
+SGOUT=$("$ELOAD" sigclear --syms "$SYMS" 2>&1)
+printf "%s\n" "$SGOUT" | sed "s/^/[EK-FINAL] sig| /"
+case "$SGOUT" in
+  *"SIGCLEAR=off_sysfs"*|*"SIGCLEAR=off_primitive"*|*"SIGCLEAR=already_zero"*|*"SIGCLEAR=skipped_no_symbol"*|*"SIGCLEAR=skipped_absent"*) ;;
+  *) fail sig_enforce_clear_failed 11 ;;
+esac
+
+# ================= manager uid / 可信 ksud 路径 ===================
+MUID=${EXTRACTKIT_MGR_UID:-}
+case "$MUID" in ''|*[!0-9]*) MUID=;; esac
+_stat_uid=$(stat -c %u "/data/data/$MGR" 2>/dev/null)
+case "$_stat_uid" in ''|*[!0-9]*) ;; *) MUID=$_stat_uid;; esac
 [ -n "$MUID" ] || MUID=$(dumpsys package "$MGR" 2>/dev/null | sed -n "s/.*userId=\([0-9][0-9]*\).*/\1/p" | head -n 1)
-say "mode=$MODE mgr=$MGR ksud=${BEST:-none} uid=${MUID:-?} enforce=$(read_enforce)"
+case "$MUID" in ''|*[!0-9]*) MUID=;; esac
+
+# 只通过注册阶段同一套包边界扫描解析 ksud。EXTRACTKIT_KSUD_PATH 可能指向
+# shell 可写的临时副本，整段忽略；kopatch 的 extractko 也只读包内原始文件。
+resolve_ksud() {
+  _ro=$(EXTRACTKIT_MGR="$MGR" EXTRACTKIT_KO_NAME="$KON" EXTRACTKIT_APP_ROOT="${EXTRACTKIT_APP_ROOT:-/data/app}" \
+    EXTRACTKIT_MGR_UID="${MUID:-}" EXTRACTKIT_DRYRUN=0 EXTRACTKIT_PROBE_ONLY=0 EXTRACTKIT_RESOLVE_ONLY=1 \
+    sh "$STAGE" 2>&1)
+  _rrc=$?
+  printf '%s\n' "$_ro" | sed 's/^/[EK-FINAL] resolve| /' >&2
+  [ "$_rrc" = 0 ] || return 1
+  _rp=$(printf '%s\n' "$_ro" | grep -c '^\[resolve\] path=')
+  [ "$_rp" = 1 ] || return 1
+  _cand=$(printf '%s\n' "$_ro" | sed -n 's/^\[resolve\] path=//p')
+  case "$_cand" in /data/app/*) ;; *) return 1;; esac
+  [ -f "$_cand" ] && [ ! -L "$_cand" ] || return 1
+  printf '%s\n' "$_cand"
+}
+say "mode=$MODE mgr=$MGR uid=${MUID:-?} enforce=$(read_enforce)"
 
 # ================= 按模式装载 ===================
 if [ "$MODE" = "kopatch" ]; then
-  ENGINE=$D/EK-53361
-  ELOAD=$D/ek-loader
-  [ -x "$ENGINE" ] || fail no_engine 4
-  [ -x "$ELOAD" ] || fail no_loader 5
-  [ -n "$BEST" ] || fail no_ksud 6
+  BEST=$(resolve_ksud) || fail no_ksud 6
+  say "ksud=$BEST"
   REL=$(uname -r 2>/dev/null)
   [ -n "$REL" ] || fail no_release 7
   rm -f "$D/mgr.ko" "$D/mgr.patched.ko"
-  "$ENGINE" extractko "$BEST" "$D" "$REL" > "$D/extractko.log" 2>&1 &
+  EKO=$D/ek-extractko
+  [ -x "$EKO" ] || fail no_extractor 8
+  "$EKO" "$BEST" "$D" "$REL" > "$D/extractko.log" 2>&1 &
   EPID=$!
   n=0
   while [ "$n" -lt 120 ]; do
@@ -111,14 +136,6 @@ if [ "$MODE" = "kopatch" ]; then
     fail "extractko_failed_rc_$EXRC" 8
   fi
   say "extractko ok rc=$EXRC ko=$(wc -c < "$D/mgr.ko") bytes"
-  SYMS=${EXTRACTKIT_SYMS:-}
-  if [ -z "$SYMS" ] || [ ! -s "$SYMS" ]; then
-    SYMS=
-    for f in "$D"/ksyms/*.ksyms; do
-      [ -s "$f" ] && { SYMS=$f; break; }
-    done
-  fi
-  [ -n "$SYMS" ] || fail no_syms 12
   SLIDE=${EXTRACTKIT_SLIDE:-}
   for lg in "${EXTRACTKIT_SLIDE_LOG:-}" "$D/uar.log"; do
     [ -n "$SLIDE" ] && break
@@ -126,7 +143,7 @@ if [ "$MODE" = "kopatch" ]; then
     SLIDE=$(grep -o "slide *= *0x[0-9a-f]*" "$lg" 2>/dev/null | tail -n 1 | tr -d " " | cut -d= -f2)
   done
   [ -n "$SLIDE" ] || fail no_slide 13
-  say "syms=$SYMS slide=$SLIDE"
+  say "slide=$SLIDE"
   POUT=$("$ELOAD" patch "$D/mgr.ko" "$D/mgr.patched.ko" --syms "$SYMS" --slide "$SLIDE" --release "$REL" --no-enforce 2>&1)
   printf "%s\n" "$POUT" | sed "s/^/[EK-FINAL] kpatch| /"
   case "$POUT" in *PATCH_RC=0*) ;; *) fail kpatch_failed 9 ;; esac
@@ -143,7 +160,7 @@ fi
 # stage 只有在 ksud 自己输出 strict appid 确认行、或 fresh late-load 后内核参数回读严格等值时，才打印
 #   EK_STAGE_REGISTERED mgr=<MGR> appid=<MGR或数字MUID> evidence=ksud_appid|kernel_param
 # 仅 rc=0 / 仅 /proc/modules 里出现模块 / 仅 KSU_LOADED / 仅 [ksu] manager registered 字样一律不算。
-SOUT=$(EXTRACTKIT_MGR="$MGR" EXTRACTKIT_KO_NAME="$KON" EXTRACTKIT_KSUD_PATH="${BEST:-}" EXTRACTKIT_MGR_UID="${MUID:-}" \
+SOUT=$(EXTRACTKIT_MGR="$MGR" EXTRACTKIT_KO_NAME="$KON" EXTRACTKIT_MGR_UID="${MUID:-}" \
   EXTRACTKIT_REGISTER_ONLY="$REG_ONLY" EXTRACTKIT_APP_ROOT="${EXTRACTKIT_APP_ROOT:-/data/app}" \
   EXTRACTKIT_STAGE="$STAGE" sh "$STAGE" 2>&1)
 RC=$?

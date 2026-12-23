@@ -75,19 +75,6 @@ SNM=$(printf '%s\n' "$PC" | grep -c '^slab_nomerge')
 PS=$(getconf PAGE_SIZE 2>/dev/null)
 [ -n "$PS" ] || PS=$(grep -i '^pagesize' /proc/cpuinfo 2>/dev/null | head -n 1 | tr -dc '0-9')
 echo "EK53361_PRECHECK modules_disabled=$MD lockdown=$LK init_on_alloc=$IOA init_on_free=$IOF slab_nomerge=$SNM pagesize=$PS"
-#   sig_enforce=1 且参数 0444 -> force：uid0 仍会拿到，但模块这关必拒，不再白跑 late-load。
-#   sig_enforce=1 且参数 0644 -> toggleable：post.sh 会先关掉再 finit。
-SE=$(cat /sys/module/module/parameters/sig_enforce 2>/dev/null)
-SM=$(ls -l /sys/module/module/parameters/sig_enforce 2>/dev/null | awk '{print $1}')
-echo "EK53361_PRECHECK_SIGN sig_enforce=${SE:-absent} mode=${SM:-absent}"
-case "$SE" in
-  1|[Yy]*)
-    case "$SM" in
-      -r-*) echo "EK53361_PRECHECK_WARN=sig_force_no_lkm（本轮会跑到 uid0；profile 带 sig_enforce_link 时先用原语清零再装，否则不装模块）" ;;
-      -rw*) echo "EK53361_PRECHECK_NOTE=sig_enforce_toggleable（装模块前会先关掉）" ;;
-      *) echo "EK53361_PRECHECK_NOTE=sig_enforce_on（权限位未知，post.sh 现场再判）" ;;
-    esac ;;
-esac
 case "$MD" in 1)
   echo "EK53361_PRECHECK_BLOCK=modules_disabled"
   echo "EK53361_RESULT=R0 ok=0 why=precheck_modules_disabled"

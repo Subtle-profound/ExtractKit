@@ -5,7 +5,7 @@ import android.content.Context
 /**
  * 共用内核符号表。
  *
- * 随包精简表统一放 [ASSET_DIR]，文件名 ek-<token>.ksyms（token = uname -r 里的 g<12 位>）。
+ * 随包完整全量表统一放 [ASSET_DIR]，文件名 ek-<token>.ksyms（token = uname -r 里的 g<12 位>）。
  * 任何链在 kopatch 前都从同一处取表：本机标定生成的表优先（EkSymsStore），否则回落随包资产。
  * 设备侧不共享目录 —— 各链推自己的 $DIR/ksyms，避免跨链清目录时互相删表。
  */
@@ -29,4 +29,5 @@ internal object EkKsyms {
         if (calibrated != null && calibrated.isNotEmpty()) return calibrated
         return readAsset(ctx, token)
     }
+
 }

@@ -7,7 +7,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * 需求 4（m19074）：98260 / 99490 内置内核表渲染 D:/boot 全部内核，
+ * 98260 内置内核表渲染可用内核，
  * 不再只列三台 6.1.157；按 Ek98260Calib 家族门打「已适配 / 漏洞已修复」状态。
  * 逐 boot 证据见 docs/m6-boot-adaptation.md。
  */

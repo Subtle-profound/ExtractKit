@@ -78,7 +78,7 @@ class SinglePayloadTest {
         }
         val gate = source("ChainGate.kt")
         assertFalse("ChainKind.UID0 已删", gate.contains("ChainKind.UID0"))
-        assertEquals("门口已含五条链（99490 已删除）", 5, ChainKind.values().size)
+        assertEquals("门口仅含当前五条链", 5, ChainKind.values().size)
         assertTrue(gate.contains("ChainKind.EK99491 ->"))
         assertTrue(gate.contains("ChainKind.EK143204 ->"))
     }

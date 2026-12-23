@@ -36,20 +36,20 @@ object Payloads {
         "6.12" to Payload(
             "ek99491tracefs-6.6",
             "payload/ek99491tracefs/ek99491tracefs-6.6",
-            "c66a9f193f25c2b0694bdac5572af118b2384801264989673fb5ef3f3ff2077d",
+            "10c862691c6bbae8a045480aa90a4f261175436ca00ee665bbd20b9fb0d32178",
             "9.402: same 99491 binary as 6.6 (release + profile decide every offset), now also mapped for family 6.12",
         ),
         // 上游的 UAF 路径是 uhid/timer 通用的，逐 build 的只有结构偏移和符号地址。
         "6.1" to Payload(
             "ek99491tracefs-6.6",
             "payload/ek99491tracefs/ek99491tracefs-6.6",
-            "c66a9f193f25c2b0694bdac5572af118b2384801264989673fb5ef3f3ff2077d",
+            "10c862691c6bbae8a045480aa90a4f261175436ca00ee665bbd20b9fb0d32178",
             "9.425: same upstream 99491 binary; calibrate a 6.1 boot.img first so the profile and ko-syms table exist",
         ),
         "6.6" to wacom(
             "6.6",
-            sha256 = "c66a9f193f25c2b0694bdac5572af118b2384801264989673fb5ef3f3ff2077d",
-            note = "9.443: exp.c is byte-identical to upstream again; the only remaining delta is the ko-syms precheck, dropped so any calibrated kernel family can run. 9.444 puts back the tracefs outq disarm before the loader exec (NULL outq[0]/outq[1], otherwise uhid_char_release kfree()s the reclaimed 2k slot and the phone panics a second after ksu ready).",
+            sha256 = "10c862691c6bbae8a045480aa90a4f261175436ca00ee665bbd20b9fb0d32178",
+            note = "9.732: rebuilt from payload/src/ek99491 (exp.c + handoff.c); the obsolete inline ko_syms_check startup precheck and its always-failing stub are removed. The payload only reaches uid=0 + permissive and hands off to the unified finalizer; loading and registration belong to the selected loader.",
         ),
     )
 

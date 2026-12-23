@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 Aoki-Shinshi
+
+[package]
+name = "ek99235"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+repository = "https://github.com/Aoki-Shinshi/CVE-2026-99235"
+readme = "README.md"
+description = "Clean-room harness for CVE-2026-99235 (tracefs hist field_var_hist UAF -> forged trace_event_file -> tracepoint static-call 8-byte write) on Android arm64 (g142): shell-only Rust escalation + finit_module(KernelSU LKO)."
+
+[[bin]]
+name = "ek99235"
+path = "main.rs"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -228,8 +228,8 @@ internal fun TabCalibration(
 ) {
     Column(Modifier.fillMaxSize().padding(bottom = 120.dp)) {
          SectionHead("标定", "")
-        // 六条链的可用性：标定页直接回答「这台哪条链有参数」。
-        // 未解析时也显示六行（含 M6 的 98260 / 99490），名单与标定结果共用 CHAIN_NAMES，避免漂移。
+        // 五条链的可用性：标定页直接回答「这台哪条链有参数」。
+        // 未解析时也显示全部候选行，名单与标定结果共用 CHAIN_NAMES，避免漂移。
         RoundedBox(backdrop) {
             CardCap("链路可用性")
             Box(Modifier.fillMaxWidth().height(1.dp).background(TabPal.divider))
@@ -240,30 +240,30 @@ internal fun TabCalibration(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("○", fontSize = 10.sp, color = TabFaint)
-                        Spacer(Modifier.width(8.dp))
                         Text(name, fontSize = 12.5.sp, color = TabSub, modifier = Modifier.width(150.dp))
                         Text("未标定", fontSize = 12.5.sp, color = TabFaint)
                     }
                 }
             } else {
                 model.chainRows.forEach { row ->
-                    val ok = row.second.startsWith("✓")
+                    val ok = row.second == CHAIN_READY
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(if (ok) "●" else "○", fontSize = 10.sp, color = if (ok) TabOk else TabFaint)
-                        Spacer(Modifier.width(8.dp))
                         Text(row.first, fontSize = 12.5.sp, color = TabSub, modifier = Modifier.width(150.dp))
                         Text(row.second, fontSize = 12.5.sp, color = if (ok) TabOk else TabSub)
                     }
                 }
             }
-            // N/6 汇总结论（9.702：文案里点明 98260 动态可用 / 99490 家族范围），有结论才显示。
-            if (model.verdict != null) {
-                Spacer(Modifier.height(6.dp))
-                Text(model.verdict!!, fontSize = 12.sp, color = if (model.verdictOk) TabOk else TabSub, lineHeight = 16.sp)
+            // 导入 boot 后从它的完整符号表是否含 sig_enforce 判定，只显示「是 / 否」，未解析时显示「未标定」。
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(TabPal.divider))
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("是否内核强制签名", fontSize = 12.5.sp, color = TabSub, modifier = Modifier.weight(1f))
+                Text(sigEnforceLabel(model.sigEnforce), fontSize = 12.5.sp, color = TabInk)
             }
         }
         Spacer(Modifier.height(12.dp))

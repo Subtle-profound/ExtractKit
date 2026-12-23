@@ -34,6 +34,7 @@ FL=$WORK/ek98260-official.log
 rm -f "$FL"
 export WORK BUNDLE MGR PKG RELEASE EXTRACTKIT_LOADER="$LMODE" EXTRACTKIT_STAGE="$STAGE" EXTRACTKIT_FIN_DIR="$FIN_DIR"
 export EXTRACTKIT_MGR="$PKG" EXTRACTKIT_KSUD_PATH="$KSUD" EXTRACTKIT_FINALIZE_SH="$FINALIZE" EXTRACTKIT_SLIDE_LOG="$FL"
+export EXTRACTKIT_98260_PROFILE="${EXTRACTKIT_98260_PROFILE:-$BUNDLE/ek98260.profile}"
 [ -n "${SYMS:-}" ] && export EXTRACTKIT_SYMS="$SYMS"
 if command -v setsid >/dev/null 2>&1; then setsid "$EXP" fake >"$FL" 2>&1 </dev/null &
 else ( trap '' HUP; "$EXP" fake >"$FL" 2>&1 </dev/null & ); fi
@@ -43,12 +44,15 @@ while [ "$i" -lt "$ticks" ]; do
   sleep 0.25; i=$((i+1))
   if grep -q '^EK_FINALIZE=' "$FL" 2>/dev/null; then done=1; break; fi
 done
-cat "$FL" 2>/dev/null
+# 子进程输出只能作为带前缀的日志。不能让它写的 @@OK| / @@DONE| 被 App 当成链协议：
+# 成功协议只由本脚本在核验完强证据后发出。
+while IFS= read -r line || [ -n "$line" ]; do printf '[official-timer] %s\n' "$line"; done < "$FL"
 [ "$done" = 1 ] || fail timeout "official timer/finalizer did not finish" 5
 step verify "root window and finalizer proof"
 grep -q '^\[+\] EK98260_ROOT_WINDOW uid=0 euid=0 enforce=0$' "$FL" || fail root_window_unverified "" 6
 OKLINE="EK_FINALIZE=OK mode=$LMODE mgr=$PKG enforce=1 registered=verified"
 [ "$(grep -cxF "$OKLINE" "$FL")" = 1 ] || fail finalize_unverified "" 6
+if grep -q '^EK_FINALIZE=FAIL' "$FL"; then fail finalize_unverified "" 6; fi
 ok finalize "$OKLINE"
 echo KSU_CHAIN_OK
 emit DONE final "official timer -> uid=0 enforce=0 -> $LMODE loader -> registered enforce=1"

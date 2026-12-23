@@ -11,7 +11,7 @@ extract-kit/
 ├─ app/                      应用模块（唯一出货目标）
 ├─ payload/                  载荷源码与溯源
 │  ├─ PROVENANCE.md          每份二进制/源码的上游与许可
-│  ├─ src/                   可重建 C 源码（ek-loader / ek99491 / ek143204）
+│  ├─ src/                   可重建 C/Rust 源码（ek-loader / ek99491 / ek143204 / ek98260 / ek53361 / ek99235 / ek-extractko / common）
 │  ├─ tools/                 载荷构建脚本
 │  └─ artifacts/             构建产物留档（不入 APK）
 ├─ tools/                    仓库级校验与生成（gen-sums / gen-ksu-stage / symtool 生态）
@@ -32,34 +32,35 @@ extract-kit/
 app/src/main/assets/
 ├─ SHA256SUMS.txt                资产总清单（tools/gen-sums.py --write 生成）
 ├─ stage/
-│  ├─ ksu_stage.sh               统一收尾：注册管理器 / late-load / 还原 enforcing
-│  └─ ek_finalize.sh             uid=0 后统一入口（kopatch 或 lateload 模式）
-├─ symlib/kallsyms/<token>.ksg   全量符号表（按需，体积大，只有测试用）
+│  ├─ ksu_stage.sh               仅解析管理器并注册/校验 appid；不装载、不改 enforce
+│  └─ ek_finalize.sh             uid=0+Permissive 后唯一收尾：sigclear 核验、装载、注册、还原 enforcing
+├─ symlib/                      共用索引（linux_kernel_index.tsv 与说明；不含 .ksg）
 └─ payload/
-   ├─ ek-loader/ek-loader        静态 aarch64 ELF：patch / load / probe / anchor
-   ├─ ksyms/ek-g<token>.ksyms     共用内核符号表（28 颗，所有链同源）
+   ├─ ek-loader/ek-loader        静态 aarch64 ELF：patch / load / sigclear（只核符号+sysfs，不调用引擎）
+   ├─ ksyms/ek-g<token>.ksyms     共用完整内核符号表（31 个 token，各引擎自清和标定共用）
+   ├─ ek-extractko/ek-extractko   独立 Rust 辅助程序：kopatch 从管理器 APK 抽 mgr.ko；无引擎/装载/注册
    ├─ ek53361/{EK-53361, ek53361_chain.sh, ek53361_post.sh, profiles/}
-   ├─ ek99235/{ek99235_harness, ek99235_chain.sh, profiles/}
+   ├─ ek99235/{ek99235, ek99235_chain.sh, profiles/}
    ├─ ek99491tracefs/ek99491tracefs-6.6
    ├─ ek143204/{...}
-   └─ ek98260/{bin, scripts}   EK-98260 官方 timer 链（bin/ek98260 + ek98260prep；kopatch/lateload 交 ek_finalize.sh）
+   └─ ek98260/{bin, scripts, profiles}  EK-98260 官方 timer 链（bin/ek98260 + ek98260prep + 23 份 17 键运行期 profile；kopatch/lateload 交 ek_finalize.sh）
 ```
 
 命名规则：
 - profile：`<链>-g<12 位小写 build token>.profile`，例如 `ek53361-g554929766a0d.profile`；release 里没有 build token 的自编内核，token 用该 profile 自己 `release=` 行的 12 位哈希，**不允许**再出现 `gg` 双前缀。
 - ksyms：`payload/ksyms/ek-g<token>.ksyms`（共用，不按链分目录）；本机标定生成的表优先生效，随包表是回落。
-- 全量表：`symlib/kallsyms/<token>.ksg` 只供测试对账，运行期不用；g12ec 无 boot 镜像/全量表，`__tracepoint_sys_exit` 为 enter+0x48 推断，6 个管理器 late import 暂缺（`__warn_printk`/`ksys_unshare`/`init_cred`/`fsnotify_destroy_group`/`anon_inode_getfd`/`mutex_trylock`），运行期回退 `/proc/kallsyms`，取不到时该内核建议 lateload。
+- 全量表：随包只放 `payload/ksyms/ek-g<token>.ksyms`（31 份）；独立 gzip 对账基准 `app/src/test/resources/kallsyms/<token>.ksg`（31 份）自 9.738 迁出 main assets，不进入 APK。两者是同一内核完整 kallsyms（`.ksyms` 多两行 `#` 头）：30 个 token 直接读官方 boot 的 `analysis/boot-kallsyms/*.txt` 三列符号；`g19a495a97bff` 由已有完整 gzip ksg 解压重编；`g3cb4124251e1` 与 `6.1.157-android14-11-maybe-dirty.txt` 同源。`ek-g*.ksyms` 运行期供绑定和各引擎自身 `sigclear` 查询链接地址，未命中只回落 `/proc/kallsyms`；不读链路 profile。loader 的 `sigclear` 只核可见性并尝试 sysfs，不持有写原语；测试资源 `.ksg` 只供单测对账。9.738 删除 `Ek53361` 的旧 `full-*.ksg` 重复下发，不再在运行期解压第二份全表。生成 `python tools/gen-full-syms.py --apply`，gzip mtime=0。`g5489` 无官方 boot 对应，表项与 profile 已删除。
 - 脚本：`<链>_chain.sh`（Kotlin 启动、超时/日志）、`<链>_post.sh`（uid=0 后）两级；跨链共用脚本只放 `stage/`。
 - 二进制：保留上游可执行名（`EK-53361`、`ek-loader`），不加版本号后缀；版本由 APK versionCode 承载。
 
 ## 3. 新增一颗内核（标准流程）
 
-1. `tools/symtool.py <raw Image 或 boot.img> -o analysis/boot-adapt-<date>/out/sym/<name>/`，产出 `profile`、`ksyms`、`report.txt`。
-2. 把 `ek53361-g<token>.profile`、`ek99235-g<token>.profile`（同 token）拷进对应资产目录，`ksyms` 放共用目录 `payload/ksyms/ek-g<token>.ksyms`。
-3. 在 `Ek53361Table.ENTRIES` 与 `Ek99235Table.ENTRIES` 各追加一条（release 必须与 profile 内 `release=` 逐字一致；`tested=false`、`bindMiss=null`）。
-4. `python tools/gen-sums.py --write` 重写 `assets/SHA256SUMS.txt`。
-5. 跑 `:app:testDebugUnitTest`：`Ek53361TableTest`（条数与唯一性）、`Ek53361SymTableCoverageTest`（精简表 vs 全量表）、`Ek99235ReadinessTest`（每条都要有 53361 KASLR profile）。
-6. README 链路表的「内核支持」列不用逐颗列；以两张表为准。
+1. 在 App「标定」页导入官方 boot.img/raw Image：解析完整 kallsyms、BTF，依次运行五链真实生成器并保存各链 profile（缺符号/字段的链单独不可跑）。也可用 `tools/symtool.py <镜像> -o <out>` 离线生成报告及符号表。
+2. 更新共用 `payload/ksyms/ek-g<token>.ksyms`（全表来源 `analysis/boot-kallsyms/*.txt`）；`python tools/gen-full-syms.py --apply` 同步生成测试资源 `.ksg` 对账基准，仍不进入 APK。
+3. 将对应链 profile 放入其 `profiles/<链>-g<token>.profile`；98260 使用 `ek98260-g<token>.profile`。若需在随包内核表展示，更新对应 `Ek*Table.ENTRIES`：release 与 profile `release=` 整串一致。
+4. 53361 需全表五锚点与匹配 KMI；99235 需 7 链接（或 `/proc/kallsyms` 可读的对应链接）与 BTF 58 键；99491/143204/98260 由标定器生成并校验，不拿“全表文件存在”冒充链可跑。
+5. `python tools/gen-sums.py --write`、`python tools/gen-ksu-stage.py --check` 后跑五闸门与 `:app:testDebugUnitTest`；覆盖 `Ek53361SymTableCoverageTest`、`Ek99235ReadinessTest`、`Ek98260CalibrationTest`、`CalibrationChainProfilesTest`。
+6. 真机判据以设备日志的唯一 `EK_FINALIZE=OK` 为准；真机未连时只声明离线验证。
 
 ## 4. 校验闸门
 
@@ -69,13 +70,15 @@ app/src/main/assets/
 | `python tools/gen-ksu-stage.py --check` | `stage/ksu_stage.sh` 与 `payload/src/ksu_stage.h` 单源一致 |
 | `python tools/check-comments.py` | 禁止源码里出现旧版本号/历史注释 |
 | `python tools/check-kotlin.py` | Kotlin 结构与命名粗检 |
-| `python tools/check-artifacts.py` | 载荷产物与 PROVENANCE 对账 |
+| `python tools/check-artifacts.py` | 六项指纹资产（含 loader、独立提取器）字节/required/forbidden 对账 |
 | `sh tools/rebuild-98260.sh` | NDK r27b 重建 98260 官方 timer（payload/src/ek98260，输出 bin/ek98260）；两次构建哈希一致 |
+| `payload/src/ek53361` / `ek99235` / `extractko` | `cargo build --release --target aarch64-linux-android --offline`（NDK r27b linker），静态 strip 双次逐字节一致；叁个产物分别放 `payload/ek53361/EK-53361`、`payload/ek99235/ek99235`、`payload/ek-extractko/ek-extractko` |
+| C 资产 | NDK r27b clang `-O2 -s -static -Wall -Wextra -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections`；99491 `android35 exp.c handoff.c`，loader `android35 ek-loader.c`，143204 `android33 uar.c profile.c`；双次一致后更新资产 |
 
 构建（Windows，离线）：
 
 ```
-"D:\dsh tool\jdk-21.0.12.1+1\bin\java.exe" -Dorg.gradle.appname=gradlew ^
+"D:\dsh-tool\jdk-21.0.12.1+1\bin\java.exe" -Dorg.gradle.appname=gradlew ^
   -classpath "gradle\wrapper\gradle-wrapper.jar" ^
   org.gradle.wrapper.GradleWrapperMain --offline --console=plain ^
   :app:testDebugUnitTest :app:assembleRelease

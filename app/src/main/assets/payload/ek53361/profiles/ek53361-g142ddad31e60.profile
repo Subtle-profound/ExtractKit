@@ -16,6 +16,7 @@ cred_uid_off=0x28
 cred_fsuid_off=0x34
 cred_caps_off=0x44
 target_link=0xffffffc082633dec
+sig_enforce_link=0xffffffc0827bdf98
 uhid_waitq_off=0x1178
 uhid_input_data_off=0x56
 uhid_read_base_off=0x58

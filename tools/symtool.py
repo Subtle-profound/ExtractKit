@@ -12,13 +12,11 @@ requires a complete 35-key profile, with structures read from this kernel BTF:
   * kaslr profile           (tracefsraw/kaslr/kaslr-<release>.profile)
   * 53361 ksyms table       (ek53361/ksyms/ek53361-<token>.ksyms)
   * ko_syms table           (ksu61-other/syms/ko_syms-<release>.txt)
-  * wacom EK-W1 JSON        (wacom/profiles/<release>.json)  [needs a same-KMI template]
-  * wacom ko-syms table     (wacom/ko-syms-<release>.txt)     [needs a same-KMI template]
 
 Usage:
   symtool.py <Image> [-o OUTDIR] [--payload PAYLOAD_DIR] [--btf PATH]
              [--data symtool_data.json] [--kallsyms-out PATH]
-             [--verify] [--no-wacom]
+             [--verify]
 
 Only stdlib is required: kallsyms (legacy/modern) and BTF are parsed internally.
 capstone is optional for cred_site_low21; dynamic BL anchors use the raw bytes.
@@ -638,129 +636,6 @@ def gen_ko_syms(K, whitelist):
     names = sorted(n for n in whitelist if n in K)
     return '\n'.join('%s %s' % (n, hx(K[n])) for n in names) + '\n', len(names), len(whitelist)
 
-WACOM_SYMS = {
-  'sym_uhid_worker':['uhid_device_add_worker','uhid_add_worker'],
-  'sym_inject_event':['input_inject_event'], 'sym_selinux_state':['selinux_state'],
-  'sym_init_cred':['init_cred'], 'sym_per_cpu_offset':['__per_cpu_offset'],
-  'sym_runqueues':['runqueues'], 'sym_input_dev_list':['input_dev_list'],
-}
-
-def gen_wacom(release, K, tmpl, cred_site, cap_last, cap_mask):
-    """Copy a same-KMI wacom template, overwrite the per-kernel fields."""
-    w = dict(tmpl)
-    w['release'] = release
-    w['label'] = 'in-app ' + release
-    for key, cands in WACOM_SYMS.items():
-        for c in cands:
-            if c in K: w[key] = hx(K[c]); break
-    w['cred_site_low21'] = cred_site
-    if cap_last is not None: w['cap_last_cap'] = cap_last
-    if cap_mask is not None: w['cap_full_mask'] = cap_mask
-    return w
-
-def gen_wacom_ko_syms(release, K, names):
-    have = sorted(n for n in names if n in K)
-    lines = ['# format: 1', '# kernel_release: ' + release, '# symbol_count: %d' % len(have)]
-    lines += ['%s %s' % (n, hx(K[n])) for n in have]
-    return '\n'.join(lines) + '\n', len(have)
-
-# ---- CVE-2026-99490 / 98260 (M6+Forge)：与 App 内融合的 M6Calib 同一份契约 ----
-# 99490 是 17 键扁平 profile：符号型键取本机 kallsyms，复合站点同 KMI 内固定
-# （继承随包模板），两个 *_site_low21 从镜像反汇编 BL 返址现算 —— 和 53361 的
-# cred_site 同源，绝不写死别的 build 的低 21 位。
-M6_99490_KEYS = [
-    'release', 'hid_sites', 'wacom_sites', 'data_sites', 'uhid_hid_driver',
-    'uhid_hid_start', 'skb_site', 'hid_open_report', 'wacom_hid_str',
-    'uhid_raw_request', 'selinux_state', 'wacom_udev_list_lock',
-    'cred_site_low21', 'worker_link', 'wacom_driver', 'selinux_avc',
-    'avc_node_site_low21',
-]
-M6_99490_SYMS = {
-    'uhid_hid_driver': 'uhid_hid_driver',
-    'uhid_hid_start': 'uhid_hid_start',
-    'uhid_raw_request': 'uhid_raw_request',
-    'hid_open_report': 'hid_open_report',
-    'selinux_state': 'selinux_state',
-    'wacom_udev_list_lock': 'wacom_udev_list_lock',
-    'wacom_driver': 'wacom_driver',
-    'worker_link': 'uhid_device_add_worker',
-}
-# 复合站点：随包裁剪符号表里没有它们，同 KMI build 间固定，继承模板。
-M6_99490_TEMPLATE_KEYS = [
-    'hid_sites', 'wacom_sites', 'data_sites', 'skb_site', 'wacom_hid_str', 'selinux_avc',
-]
-AVC_ALLOC_FNS = ['avc_node_alloc', 'avc_alloc_node', 'avc_insert', 'avc_node_insert']
-M6_98260_RELEASES = ['6.1.157-android14-11-g84ffa64b710b', '6.1.157-android14-11-g7db56fb8f741']
-
-def parse_kv(text):
-    # Parse a key=value profile into a dict (comments/blank lines dropped).
-    out = {}
-    for ln in text.splitlines():
-        if ln and not ln.startswith('#') and '=' in ln:
-            k, v = ln.split('=', 1); out[k.strip()] = v.strip()
-    return out
-
-def avc_node_site_low21(b, base, head, K):
-    targets = {K[n] for n in ALLOC_SYMS if n in K}
-    if not targets: return 0
-    for fn in AVC_ALLOC_FNS:
-        va = K.get(fn)
-        if not va: continue
-        r = _try_blret(b, base, head, va, targets)
-        if r is not None: return r & 0x1FFFFF
-    return 0
-
-def gen_99490(release, K, b, base, head, tmpl):
-    # 17-key M6 99490 profile. Returns (text, missing_keys).
-    tmpl = tmpl or {}
-    out, miss = {'release': release}, []
-    for key in M6_99490_KEYS:
-        if key == 'release': continue
-        if key in M6_99490_SYMS:
-            v = K.get(M6_99490_SYMS[key])
-            if v is None: miss.append(M6_99490_SYMS[key]); continue
-            out[key] = hx(v)
-        elif key == 'cred_site_low21':
-            v = cred_site_low21(b, base, head, K)
-            if not v: miss.append('cred_site_low21(dyn)'); continue
-            out[key] = hx(v)
-        elif key == 'avc_node_site_low21':
-            v = avc_node_site_low21(b, base, head, K)
-            if not v: miss.append('avc_node_site_low21(dyn)'); continue
-            out[key] = hx(v)
-        else:
-            v = tmpl.get(key)
-            if not v: miss.append(key + '(tmpl)'); continue
-            out[key] = v
-    return '\n'.join('%s=%s' % (k, out[k]) for k in M6_99490_KEYS) + '\n', miss
-
-def find_m6_template(payload, release):
-    # Same-KMI 99490 profile as template (prefer a different release).
-    d = Path(payload) / 'm6' / 'profiles'
-    if not d.exists(): return None, None
-    rels = [p.stem[len('99490-'):] for p in d.glob('99490-*.profile')]
-    for r in rels:
-        if kmi3(r) == kmi3(release) and r != release:
-            return r, parse_kv((d / ('99490-' + r + '.profile')).read_text(encoding='utf8'))
-    return None, None
-
-def gen_98260_status(release):
-    # 98260 links are hard-coded absolute addresses in the shipped JSON, not
-    # symbol-adaptive: a single boot.img cannot reconstruct them => always ✗.
-    if release in M6_98260_RELEASES:
-        return '✗ 98260 POSIX-timer: links 为随包硬编码绝对地址（非符号自适应），单个 boot.img 无法重建'
-    return '✗ 98260 POSIX-timer: %s 不在随包 g84ffa/g7db 支持表内（geea 已修复）' % release
-
-def find_wacom_template(payload, release):
-    """Pick a same-KMI wacom JSON template (prefer a different release)."""
-    d = Path(payload) / 'wacom' / 'profiles'
-    if not d.exists(): return None, None
-    rels = [p.stem for p in d.glob('*.json')]
-    for r in rels:
-        if kmi3(r) == kmi3(release) and r != release:
-            return r, json.loads((d / (r + '.json')).read_text(encoding='utf8'))
-    return None, None
-
 def write(out, rel):
     p = Path(out) / rel
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -773,7 +648,6 @@ def main():
     ap.add_argument('--payload', default=str(Path(__file__).resolve().parents[1] / 'app/src/main/assets/payload'))
     ap.add_argument('--data', default=None, help='symtool_data.json (default: alongside this script)')
     ap.add_argument('--kallsyms-out', default=None)
-    ap.add_argument('--no-wacom', action='store_true')
     ap.add_argument("--btf", default=None, help="raw BTF blob; default: extract embedded .BTF from image")
     ap.add_argument('--verify', action='store_true', help='compare generated profiles against payload originals')
     a = ap.parse_args()
@@ -863,21 +737,8 @@ def main():
     write(out, 'ko_syms/ko_syms-%s.txt' % rel).write_text(txt2, encoding='utf8', newline='\n')
     print('[+] ksyms %d/%d, ko_syms %d/%d' % (n, tot, n2, tot2))
     # wacom
-    if not a.no_wacom:
-        trel, tw = find_wacom_template(payload, rel)
-        if tw:
-            w = gen_wacom(rel, K, tw, cred_site, cap_last, cap_mask)
-            write(out, 'wacom/profiles/%s.json' % rel).write_text(
-                json.dumps(w, ensure_ascii=False, indent=None, separators=(',', ':')) + '\n',
-                encoding='utf8', newline='\n')
-            wtxt, wn = gen_wacom_ko_syms(rel, K, D['ko_syms_whitelist'])
-            write(out, 'wacom/ko-syms-%s.txt' % rel).write_text(wtxt, encoding='utf8', newline='\n')
-            print('[+] wacom json (template=%s) + ko-syms %d' % (trel, wn))
-        else:
-            print('[!] no same-KMI wacom template for %s (kmi=%s); skip wacom' % (rel, kmi))
-
     # 所有链的偏移源均来自本次内核的完整符号表。写出逐符号 JSON，143204/99491/98260
-    # 的动态标定由 App 解析器消费同一份符号名空间；99490 已删除。
+    # 的动态标定由 App 解析器消费同一份符号名空间。
     print('[+] full symbol map -> symbols/symbols-%s.json (%d symbols)' % (rel, len(K)))
 
     if a.verify and not verify(out, rel, token, payload):

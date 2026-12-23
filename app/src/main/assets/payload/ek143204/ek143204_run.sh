@@ -26,7 +26,6 @@ for f in profile.json ksu_stage.sh ek_finalize.sh; do
 done
 if [ "$LOADER" = kopatch ]; then
   [ -f "$D/ek-loader" ] || fail loader_missing 16
-  [ -f "$D/EK-53361" ] || fail engine_missing 17
 fi
 
 _sha() { sha256sum "$1" 2>/dev/null | cut -d" " -f1; }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Rebuild EK-98260 official timer (YuKongA/CVE-2026-98260, MIT).
-# Source: payload/src/ek98260/timer.c + official timer-extract kbuilds.
+# Source: payload/src/ek98260/timer.c + profile.h; runtime addresses come from the profile file.
 # ExtractKit patch: uid=0 fake creds -> SELinux permissive -> ek_finalize.sh only.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

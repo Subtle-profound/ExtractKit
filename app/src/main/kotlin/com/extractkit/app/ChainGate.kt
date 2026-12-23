@@ -47,12 +47,20 @@ internal object ChainGate {
         val rel = kernel.ifBlank { "未知内核" }
         return when (kind) {
             ChainKind.EK53361 -> if (Ek53361Table.forKernel(kernel) != null) null
-            else if (EkSymsStore.textFor(ctx, kernel) != null) null
-            else GateBlock("无内核匹配", "EK-53361 内置表里没有 " + rel + "，本机也还没生成过符号表；先去标定")
+            else {
+                val local = EkSymsStore.textFor(ctx, kernel)
+                if (local != null && runCatching { Ek53361Gen.build(ctx, kernel, Ek53361Table.kmiOf(kernel), local) }.getOrNull() != null) null
+                else if (local != null) GateBlock("缺符号", "EK-53361 本机标定缺少 profile 所需的五个锚点之一，或 KMI 无精确模板；该链不可跑")
+                else GateBlock("无内核匹配", "EK-53361 内置表里没有 " + rel + "，本机也还没生成过符号表；先去标定")
+            }
 
             ChainKind.EK99235 -> if (Ek99235Table.forKernel(kernel) != null) null
-            else if (EkSymsStore.textFor(ctx, kernel) != null) null
-            else GateBlock("无内核匹配", "EK-99235 内置表里没有 " + rel + "，本机也还没做过一条可用标定")
+            else {
+                val local = EkSymsStore.textFor(ctx, kernel)
+                if (local != null && runCatching { EkProfileForge.forge99235(ctx, kernel, local) }.getOrNull() != null) null
+                else if (local != null) GateBlock("缺符号", "EK-99235 本机标定缺少 7 个链接之一，或 BTF 结构字段不完整；该链不可跑")
+                else GateBlock("无内核匹配", "EK-99235 内置表里没有 " + rel + "，本机也还没做过一条可用标定；先去标定")
+            }
 
             ChainKind.EK99491 -> if (WacomBuiltin.forKernel(kernel) != null) null
             else if (CalibMatch.profileFor(kernel, WacomCalibrated.RELEASES) != null) null
@@ -72,7 +80,7 @@ internal object ChainGate {
             ChainKind.EK98260 -> if (Ek98260Runner.profileFor(kind, kernel, ctx) != null) null
             else GateBlock(
                 "无内核匹配",
-                "EK-98260：官方 timer 未编译当前内核 " + rel + "（仅支持随包 kbuild 整串匹配的 release）",
+                "EK-98260：内核 " + rel + " 没有随包 profile，本机也还没标定出可用的 17 项 profile；去「标定」页导入这颗内核的 boot.img 再生成一份",
             )
         }
     }
