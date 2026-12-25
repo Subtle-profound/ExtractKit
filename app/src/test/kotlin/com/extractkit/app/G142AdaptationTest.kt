@@ -75,6 +75,7 @@ class G142AdaptationTest {
             "skb_data_off" to "0xe0", "skb_head_off" to "0xd8", "skb_users_off" to "0xec",
             "llpatch_enabled" to "1",
             "sig_enforce_link" to "0xffffffc0827bdf98",
+            "do_ni_syscall_link" to "0xffffffc0803c06c4",
         )
         assertEquals(expected, p533)
     }

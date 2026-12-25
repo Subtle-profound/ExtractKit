@@ -35,7 +35,7 @@ class CalibBoot4Test {
         println("[p] wrote " + out.length() + " -> " + out.path)
 
         // ko-syms: header must carry this exact release, names from the family template.
-        val symsTpl = File("src/main/assets/payload/ek99491tracefs/ek99491tracefs_syms.txt").readText()
+        val symsTpl = File("src/main/assets/payload/ek99491tracefs/ek99491tracefs_syms-6.6.118-android15-8-g554929766a0d-abogki544555896-4k.txt").readText()
         val sym = WacomSyms.build(symsTpl, release, found.symbols)
         println("[p] syms=" + sym.symbols + " missing=" + sym.missing.size + " bytes=" + sym.text.length)
         sym.missing.forEach { println("[m] " + it) }

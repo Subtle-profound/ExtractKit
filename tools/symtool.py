@@ -655,15 +655,16 @@ def main():
     data_path = a.data or str(Path(__file__).with_name('symtool_data.json'))
     D = json.loads(Path(data_path).read_text(encoding='utf8'))
     payload = a.payload
+    out = a.out
 
     b = open(a.image, 'rb').read()
     print('[+] image %s (%d bytes)' % (a.image, len(b)))
-    Path(out, 'symbols').mkdir(parents=True, exist_ok=True)
-    Path(out, 'symbols', 'symbols-%s.json' % rel).write_text(json.dumps(K, ensure_ascii=False, sort_keys=True, indent=0), encoding='utf8')
-    symbols, base = parse_symbols(b)
-    K = symmap(symbols)
     banner = b.find(b'Linux version ')
     rel = b[banner:b.find(b'\x00', banner)].decode('latin1').split()[2]  # first token only
+    symbols, base = parse_symbols(b)
+    K = symmap(symbols)
+    Path(out, 'symbols').mkdir(parents=True, exist_ok=True)
+    Path(out, 'symbols', 'symbols-%s.json' % rel).write_text(json.dumps(K, ensure_ascii=False, sort_keys=True, indent=0), encoding='utf8')
     print('[+] release=%s base=%#x symbols=%d' % (rel, base, len(symbols)))
     token = token_of(rel)
     kmi = kmi3(rel)

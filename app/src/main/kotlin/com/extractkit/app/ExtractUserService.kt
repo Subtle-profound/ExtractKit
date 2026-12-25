@@ -27,6 +27,7 @@ class ExtractUserService(@Suppress("UNUSED_PARAMETER") context: Context) : IExtr
 
         /** 9.293：cwd 回退顺序。WORK_DIR 被 root 侧改成 root-only / 换标签后要能降级。 */
         val CWD_CANDIDATES = listOf(WORK_DIR, "/data/local/tmp", "/")
+        const val TMP_DIR = "/data/local/tmp"
 
         /** 9.293：sh 回退顺序（有的机器上没有 sh 这个短名）。 */
         val SH_CANDIDATES = listOf("/system/bin/sh", "sh")
@@ -209,7 +210,7 @@ class ExtractUserService(@Suppress("UNUSED_PARAMETER") context: Context) : IExtr
             for (shell in shells) {
                 try {
                     val process = startOnce(shell, cwd, command)
-                    goodCwd = cwd
+                    goodCwd = resolveCwd(cwd)
                     goodSh = shell
                     lastSpawnError = null
                     return process
@@ -222,16 +223,33 @@ class ExtractUserService(@Suppress("UNUSED_PARAMETER") context: Context) : IExtr
         throw java.io.IOException("cannot fork sh (all " + cwds.size * shells.size + " combinations failed): " + lastSpawnError)
     }
 
-    private fun startOnce(shell: String, cwd: String, command: String): Process {
+    /**
+     * 9.769: 已清的 /data/local/tmp/extract-kit 不允许被 shell 启动路径重新 mkdir。
+     * WORK_DIR 存在且可读才使用；不存在/不可用则用现存临时根，绝不创建目录。
+     */
+    private fun resolveCwd(requested: String): String {
+        val preferred = File(requested)
+        if (preferred.isDirectory && preferred.canRead()) return requested
+        if (requested == WORK_DIR) {
+            for (candidate in CWD_CANDIDATES) {
+                if (candidate == WORK_DIR) continue
+                val dir = File(candidate)
+                if (dir.isDirectory && dir.canRead()) return candidate
+            }
+        }
+        return requested
+    }
+
+    private fun startOnce(shell: String, requestedCwd: String, command: String): Process {
+        val cwd = resolveCwd(requestedCwd)
         val dir = File(cwd)
-        if (cwd == WORK_DIR) runCatching { dir.mkdirs() }
         val usable = dir.isDirectory && dir.canRead()
         val builder = ProcessBuilder(shell, "-c", command)
         if (usable) runCatching { builder.directory(dir) }
         builder.redirectErrorStream(true)
         val env = builder.environment()
-        env["PATH"] = "/system/bin:/system/xbin:/vendor/bin:" + WORK_DIR
-        env["HOME"] = if (usable) cwd else WORK_DIR
+        env["PATH"] = "/system/bin:/system/xbin:/vendor/bin:" + if (usable) cwd else TMP_DIR
+        env["HOME"] = if (usable) cwd else TMP_DIR
         return builder.start()
     }
 }

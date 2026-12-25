@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 53361 薄 post：引擎在 credchild 自证 uid=0 后以 uid0 执行本脚本。
+# 53361 薄 post：引擎在 credchild 自证 uid=0 后以 uid0 执行本脚本；SELinux 状态仅诊断。
 # 这里只做入口自检与移交；装载、注册、强证据校验、enforce 恢复全部由统一 finalizer 完成。
 # 入参字面量由 Ek53361.renderPost 按本轮资产渲染：__MGR__ / __LOADER_MODE__。
 D=${EK53361_DIR:-/data/local/tmp/ek53361}
@@ -16,11 +16,12 @@ echo "EK53361_POST_START ts=$(date +%s 2>/dev/null)"
 case "$LOADER" in kopatch|lateload) ;; *) echo "EK53361_HANDOFF=FAIL why=bad_loader loader=$LOADER"; exit 1 ;; esac
 _u=$(id -u 2>/dev/null)
 _e=$(cat /sys/fs/selinux/enforce 2>/dev/null | tr -d ' \r\n')
-if [ "$_u" != "0" ] || [ "$_e" != "0" ]; then
+case "$_e" in 0|1) ;; *) _e=unknown ;; esac
+if [ "$_u" != "0" ] || [ "$_e" = "unknown" ]; then
   echo "EK53361_HANDOFF=FAIL why=entry_gate uid=${_u:-unknown} enforce=${_e:-unknown}"
   exit 1
 fi
-echo "EK53361_ROOT_VERIFY uid=0 enforce=0"
+echo "EK53361_ROOT_VERIFY uid=0 euid=0 enforce=$_e"
 # This engine cleared SELinux; module.sig_enforce is cleared here in the same
 # uid=0 window by its own decrement primitive.  Address lookup is ONLY the
 # full symbol table (or /proc/kallsyms); no chain profile is consulted.
@@ -37,12 +38,14 @@ elif [ ! -e "$SIGPARAM" ]; then
   echo "EK53361_SIGCLEAR=skipped_absent"
 else
   _sv=$(tr -d ' \r\n' < "$SIGPARAM" 2>/dev/null)
+  case "$_sv" in 0|N|n) _sv=0 ;; esac
   if [ "$_sv" = 0 ]; then
     echo "EK53361_SIGCLEAR=already_zero"
   else
     echo "EK53361_SIGCLEAR=primitive state=${_sv:-unknown} syms=$SYMS"
     "$D/EK-53361" sigclear --syms "$SYMS"
     _sv=$(tr -d ' \r\n' < "$SIGPARAM" 2>/dev/null)
+    case "$_sv" in 0|N|n) _sv=0 ;; esac
     if [ "$_sv" != 0 ]; then
       echo "EK53361_HANDOFF=FAIL why=sigclear_failed state=${_sv:-unknown}"
       exit 11

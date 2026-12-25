@@ -253,6 +253,8 @@ internal object EkProfileForge {
      * 不在这个集合里的（4.x/5.4/5.10）连 BTF 几何都没验过，直接给「不适配」，省得白跑一遍解析。
      */
     fun supports143204(kernel: String): Boolean {
+        // Honor g160 只接受自己的 75 键官方档案，不能再生成本机 legacy 档。
+        if (EkHonorProfile.isHonor(kernel)) return false
         val kmi = kernel.substringBefore('-').split('.').take(2).joinToString(".")
         return kmi in setOf("5.15", "6.1", "6.6", "6.12", "6.18")
     }
@@ -345,11 +347,16 @@ internal object EkProfileForge {
         sb.append("  \"arch\": \"").append(jsonEsc(arch)).append("\",\n")
         sb.append("  \"label\": \"本地标定·").append(jsonEsc(kernel.substringBefore('-'))).append("\",\n")
         for (name in SYMS_143204) {
+            // Only the tracepoint symbol has a double-underscore alias in kallsyms.
+            // Never substitute another required symbol with an unrelated address.
             val v = table[name]
-                ?: table["__tracepoint_sys_exit"]
+                ?: (if (name == "tracepoint_sys_exit") table["__tracepoint_sys_exit"] else null)
                 ?: return null
             if (v == 0L) return null
-            sb.append("  \"sym_").append(name).append("\": ").append(v).append(",\n")
+            // Kernel text symbols are canonical high addresses (negative signed Longs).
+            // Emit them as quoted 0x hex, as the bundled profiles and the C parser expect.
+            val rendered = if (v < 0) "\"0x" + java.lang.Long.toHexString(v) + "\"" else v.toString()
+            sb.append("  \"sym_").append(name).append("\": ").append(rendered).append(",\n")
         }
         val order = listOf(
             "page_size", "slide_align", "slide_min", "slide_max",
@@ -365,7 +372,12 @@ internal object EkProfileForge {
         )
         for ((i, key) in order.withIndex()) {
             val v = layout[key]?.toLongOrNull() ?: return null
-            sb.append("  \"").append(key).append("\": ").append(v)
+            // The C parser rejects a negative numeric token, while the high canonical
+            // heap_va_min/max are negative signed Longs in the Kotlin layout. Emit them
+            // as quoted hex strings: pj_apply_str falls back to strtoull(...,0) for
+            // address strings, exactly like the bundled upstream profiles.
+            val rendered = if (v < 0) "\"0x" + java.lang.Long.toHexString(v) + "\"" else v.toString()
+            sb.append("  \"").append(key).append("\": ").append(rendered)
             sb.append(if (i == order.size - 1) "\n" else ",\n")
         }
         sb.append("}\n")

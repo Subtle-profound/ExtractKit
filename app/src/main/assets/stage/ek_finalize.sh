@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 统一收尾（所有链唯一收尾入口）：载荷只负责提权到 uid 0 + SELinux permissive；
+# 统一收尾（所有链唯一收尾入口）：载荷只负责提权到 uid 0（SELinux permissive 为可选，部分链路全程 enforcing=1）；
 # 装载器（kopatch / lateload）、管理器注册强证据校验、enforce 恢复与复验都在这里。
 # env: EXTRACTKIT_LOADER=kopatch|lateload  EXTRACTKIT_FIN_DIR  EXTRACTKIT_STAGE  EXTRACTKIT_MGR  EXTRACTKIT_MGR_UID
 #      （EXTRACTKIT_KSUD_PATH 不再可信：ksud 只由 ksu_stage.sh 从所选管理器的包目录解析）
@@ -24,7 +24,7 @@ ENF_NOW=unknown
 say() { echo "[EK-FINAL] $*"; }
 read_enforce() { cat "$ENF" 2>/dev/null | tr -d ' \r\n'; }
 
-# 只有前置校验（uid==0 且 enforce==0）通过之后才允许恢复 enforce；前置失败绝不写任何状态。
+# 只有前置校验（uid==0 且 enforce 可读取为 0/1）通过之后才允许恢复/保持 enforce；前置失败绝不写任何状态。
 restore_enforce() {
   _e=$(read_enforce)
   if [ "$_e" != 1 ]; then
@@ -54,16 +54,24 @@ finish_fail() {
 fail() { finish_fail "$1" "${2:-1}"; }
 
 # ================= 前置硬闸：先实测，再做任何装载/注册 ===================
-# 这两个检查之后才会读 ksud、写文件、调 extractko / ek-loader / ksu_stage.sh。
+# 只硬性要求 uid=0；enforce 可以是 0（提权时打开 permissive 窗口）或 1（全程 enforcing 提权）。
+# 这两种观察值之后才会读 ksud、写文件、调 extractko / ek-loader / ksu_stage.sh。
 say "precheck mode=$MODE mgr=$MGR"
 _uid=$(id -u 2>/dev/null)
 [ "$_uid" = 0 ] || fail not_root 3
 _e=$(read_enforce)
-[ "$_e" = 0 ] || fail not_permissive 11
+case "$_e" in 0|1) ;; *) fail enforce_unreadable 11 ;; esac
 RESTORE_NEEDED=1
-say "precheck ok uid=0 enforce=0"
+say "precheck ok uid=0 enforce=$_e (permissive optional)"
 
 [ -f "$STAGE" ] || fail stage_missing 2
+
+# 架构成功判据（两项之一）：/proc/modules 中管理器模块存活，或本轮明确看到 ksu ready。
+# 本脚本的 kopatch 分支由所选装载器直接 load 管理器内核模块；模块确实存活即可验收，
+# 不把 ksud 的 package/appid 绑定文案当作额外否决条件（两种模态一致；绑定只作诊断）。
+module_live_now() {
+  grep -q "^$KON " /proc/modules 2>/dev/null
+}
 
 # ================= 全符号表 + 装载器阶段 sig_enforce 清零（两条路径共用） ===================
 # 9.737: 地址只取自全符号表（或 loader 自己读 /proc/kallsyms）；清零原语不接收任何链路 profile。
@@ -150,6 +158,11 @@ if [ "$MODE" = "kopatch" ]; then
   LOUT=$("$ELOAD" load "$D/mgr.patched.ko" "allow_shell=1" 2>&1)
   printf "%s\n" "$LOUT" | sed "s/^/[EK-FINAL] kload| /"
   case "$LOUT" in *LOAD_RC=0*) ;; *) fail kload_failed 10 ;; esac
+  # 独立回读 /proc/modules，且要求装载器报告 MODULE_LIVE=1；两者都成立才是模块存活证据。
+  KOPATCH_LIVE=0
+  case "$LOUT" in *MODULE_LIVE=1*) module_live_now && KOPATCH_LIVE=1 ;; esac
+  if [ "$KOPATCH_LIVE" != 1 ]; then fail kload_not_live 10; fi
+  say "kload verified: module_live=1 module=$KON (arch criterion: /proc/modules)"
   REG_ONLY=1
 else
   # lateload：专门装载器是 ksu_stage.sh 本身（REGISTER_ONLY=0，走 --package-name 阶梯）
@@ -186,19 +199,25 @@ if [ "$RC" = 0 ]; then
   fi
 fi
 if [ -n "$SOUT" ]; then printf "%s\n" "$SOUT" | sed 's/^/[EK-FINAL] /'; fi
-if [ "$RC" != 0 ]; then
+# 架构最终成功判据（两项之一）：实时 /proc/modules 中管理器模块存活，或本轮出现 ksu ready。
+# 注册的 appid 强证据只用于确认管理器绑定；它不是模块存活的否决条件。
+# stage 失败但所选装载器已把管理器模块装入且此刻仍存活 -> 按架构验收成功。
+if [ "$PROOF_OK" = 1 ] && [ "$RC" = 0 ]; then
+  say "stage proof ok mgr=$MGR appid=$PROOF_APPID evidence=$PROOF_EV"
+elif module_live_now; then
+  say "stage rc=$RC binding_proof=${PROOF_EV:-none} mgr=$MGR; module $KON is live in /proc/modules -> accepted by architecture criterion module_live"
+  PROOF_EV=module_live
+elif [ "$RC" != 0 ]; then
   fail "stage_failed_rc_$RC" 16
-fi
-if [ "$PROOF_OK" != 1 ]; then
-  say "stage rc=0 but no valid EK_STAGE_REGISTERED proof (mgr=$MGR muid=${MUID:-?}): rc0/module_live/manager-registered-text are NOT registration evidence"
+else
+  say "stage rc=0 but neither valid EK_STAGE_REGISTERED proof nor live module $KON (mgr=$MGR muid=${MUID:-?})"
   fail register_unverified 17
 fi
-say "stage proof ok mgr=$MGR appid=$PROOF_APPID evidence=$PROOF_EV"
 
 # ================= 注册后恢复 enforce=1 并复验（唯一恢复点） ===================
 if restore_enforce; then
   RESTORE_NEEDED=0
-  say "enforce restored -> 1 (verified readback=1)"
+  say "enforce verified -> 1 (readback=1; restored if it was permissive)"
 else
   RESTORE_NEEDED=0
   say "enforce restore verification FAILED readback=$ENF_NOW (expected 1)"

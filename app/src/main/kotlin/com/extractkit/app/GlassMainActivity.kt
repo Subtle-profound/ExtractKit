@@ -130,7 +130,7 @@ class GlassMainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         EkTheme.load(this)
         val device = "${Build.MANUFACTURER} ${Build.MODEL}".replaceFirstChar { it.uppercase() }
-        val kernel = System.getProperty("os.version") ?: "?"
+        val kernel = KernelRelease.current().ifBlank { "?" }
         val backendPrefs = getSharedPreferences("backend", Context.MODE_PRIVATE)
         val legalPrefs = getSharedPreferences(DISCLAIMER_PREFS, Context.MODE_PRIVATE)
         if (backendPrefs.contains("useWacom") && !backendPrefs.contains("useEk99491tracefs")) {
@@ -180,12 +180,13 @@ class GlassMainActivity : ComponentActivity() {
             var backendEk99235 by remember { mutableStateOf(backendPrefs.getBoolean("useEk99235", false)) }
             var backendEk143204 by remember { mutableStateOf(backendPrefs.getBoolean("useEk143204", false)) }
             var backendEk98260 by remember { mutableStateOf(backendPrefs.getBoolean("useEk98260", false)) }
+            var backendEk97935 by remember { mutableStateOf(backendPrefs.getBoolean("useEk97935", false)) }
     var backendEk by remember { mutableStateOf(backendPrefs.getBoolean("useEk53361", false)) }
             var backendEk99491tracefsMode by remember {
                 mutableStateOf(backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs")
             }
-            val adapt = remember(backendEk99491tracefs, backendEk99235, backendEk, backendEk143204, backendEk98260, kernel) {
-                adaptLabel(kernel, backendEk99491tracefs, backendEk, backendEk99235, backendEk143204, backendEk98260)
+            val adapt = remember(backendEk99491tracefs, backendEk99235, backendEk, backendEk143204, backendEk98260, backendEk97935, kernel) {
+                adaptLabel(kernel, backendEk99491tracefs, backendEk, backendEk99235, backendEk143204, backendEk98260, backendEk97935)
             }
             val choice = remember(model.rooted, sheet) {
                 val ov = managerOverride()
@@ -197,11 +198,11 @@ class GlassMainActivity : ComponentActivity() {
             }
             // 9.66x（用户 m03701）：53361 链不再限制管理器品牌 —— 注册交给管理器自己的
             // ksud late-load，谁装了都能用；forEk53361 现在永不返回 null，所以不再需要 ?: choice。
-            val runChoice = remember(backendEk, backendEk143204, backendEk98260, sheet, model.rooted) {
+            val runChoice = remember(backendEk, backendEk143204, backendEk98260, backendEk97935, sheet, model.rooted) {
                 when {
                     // 143204 与 53361 一样要吃管理器包里的 ksud（libksud.so / ksud 二进制），
                     // 所以同样先按 KSU 家族排序。
-                    backendEk || backendEk143204 || backendEk98260 -> ManagerChooser.forEk53361(
+                    backendEk || backendEk143204 || backendEk98260 || backendEk97935 -> ManagerChooser.forEk53361(
                         installedPkgs(), MANAGERS.keys.toList(), MANAGERS, managerOverride(),
                     )
                     else -> choice
@@ -307,6 +308,7 @@ class GlassMainActivity : ComponentActivity() {
                 backendEk99491tracefs, backendEk99491tracefsMode, backendEk, backendEk99235,
                 ek143204 = backendEk143204,
                 ek98260 = backendEk98260,
+                ek97935 = backendEk97935,
             ),
                 adaptLabel = adapt,
                 banner = model.banner,
@@ -420,6 +422,7 @@ class GlassMainActivity : ComponentActivity() {
                         backendEk99235 = backendPrefs.getBoolean("useEk99235", false)
                         backendEk143204 = backendPrefs.getBoolean("useEk143204", false)
                         backendEk98260 = backendPrefs.getBoolean("useEk98260", false)
+                        backendEk97935 = backendPrefs.getBoolean("useEk97935", false)
             backendEk = backendPrefs.getBoolean("useEk53361", false)
                         backendEk99491tracefsMode = backendPrefs.getString("wacomMode", "tracefs") ?: "tracefs"
                         loaderMode = backendPrefs.getString("loaderMode", "kopatch") ?: "kopatch"
@@ -437,6 +440,7 @@ class GlassMainActivity : ComponentActivity() {
                             ek99235 = backendEk99235,
                             ek143204 = backendEk143204,
                             ek98260 = backendEk98260,
+                            ek97935 = backendEk97935,
                         ),
                         onClose = { UiStore.closeSheet() },
                     )
@@ -473,7 +477,7 @@ class GlassMainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** 主页内核适配一律显示「已适配」：具体内置名单在「内置内核表」里看。 */
+    /** 当前选中的链在这颗内核上能否跑，与执行前 ChainGate 共用同一判定。 */
     private fun adaptLabel(
         kernel: String,
         wacom: Boolean = false,
@@ -481,7 +485,11 @@ class GlassMainActivity : ComponentActivity() {
         ek99235: Boolean = false,
         ek143204: Boolean = false,
         ek98260: Boolean = false,
-    ): String = "已适配"
+        ek97935: Boolean = false,
+    ): String {
+        val kind = selectedChainKind(wacom, ek, ek99235, ek143204, ek98260, ek97935)
+        return ChainGate.block(this, kind, kernel)?.title ?: "已适配"
+    }
 
 
     private fun open(cls: Class<*>, autorun: Boolean = false) {

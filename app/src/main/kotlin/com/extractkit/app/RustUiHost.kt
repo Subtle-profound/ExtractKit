@@ -70,12 +70,12 @@ internal class SceneActions(
 
     fun flags(): BooleanArray {
         val p = backendPrefs
-        return booleanArrayOf(p.getBoolean("useEk53361", false), p.getBoolean("useEk99235", false), p.getBoolean("useEk143204", false), p.getBoolean("useEk98260", false), p.getBoolean("useEk99491tracefs", false))
+        return booleanArrayOf(p.getBoolean("useEk53361", false), p.getBoolean("useEk99235", false), p.getBoolean("useEk143204", false), p.getBoolean("useEk98260", false), p.getBoolean("useEk97935", false), p.getBoolean("useEk99491tracefs", false))
     }
 
     fun selectedKind(): ChainKind {
-        val f = flags() // 53361, 99235, 143204, 98260, 99491
-        return selectedChainKind(wacom = f[4], ek = f[0], ek99235 = f[1], ek143204 = f[2], ek98260 = f[3])
+        val f = flags() // 53361, 99235, 143204, 98260, 97935, 99491
+        return selectedChainKind(wacom = f[5], ek = f[0], ek99235 = f[1], ek143204 = f[2], ek98260 = f[3], ek97935 = f[4])
     }
 
     fun managerChoice(): ManagerChoice {
@@ -94,6 +94,7 @@ internal class SceneActions(
             .putBoolean("useEk99235", kind == ChainKind.EK99235)
             .putBoolean("useEk143204", kind == ChainKind.EK143204)
             .putBoolean("useEk98260", kind == ChainKind.EK98260)
+            .putBoolean("useEk97935", kind == ChainKind.EK97935)
             .apply()
         UiStore.closeSheet()
     }
@@ -157,7 +158,7 @@ internal class SceneActions(
             id == "c_share" -> calib.shareProfile()
             id.startsWith("chain:") -> {
                 val nm = id.removePrefix("chain:")
-                val kind = when (nm) { "EK53361" -> ChainKind.EK53361; "EK99235" -> ChainKind.EK99235; "EK143204" -> ChainKind.EK143204; "EK98260" -> ChainKind.EK98260; else -> ChainKind.EK99491 }
+                val kind = when (nm) { "EK53361" -> ChainKind.EK53361; "EK99235" -> ChainKind.EK99235; "EK143204" -> ChainKind.EK143204; "EK98260" -> ChainKind.EK98260; "EK97935" -> ChainKind.EK97935; else -> ChainKind.EK99491 }
                 pickChain(kind)
             }
             id.startsWith("loader:") -> { backendPrefs.edit().putString(PREF_LOADER, id.removePrefix("loader:")).apply(); UiStore.closeSheet() }
@@ -295,7 +296,7 @@ internal fun sceneData(activity: GlassMainActivity, model: RunModel, calib: Cali
     val d = v.download
     val chain = a.selectedKind()
     val choice = a.managerChoice()
-    val kernel = calib.kernel.takeIf { it != "未解析" && it.isNotBlank() } ?: runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
+    val kernel = calib.kernel.takeIf { it != "未解析" && it.isNotBlank() } ?: KernelRelease.current()
     val match = runCatching { OtaKernelIndex.match(activity, kernel) }.getOrNull()
     val loader = a.backendPrefs.getString(PREF_LOADER, "kopatch") ?: "kopatch"
     val logs = model.logs.filter { LogFmt.visible(it) }

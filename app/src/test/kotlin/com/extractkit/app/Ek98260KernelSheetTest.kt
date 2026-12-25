@@ -25,7 +25,8 @@ class Ek98260KernelSheetTest {
         assertTrue(src.contains("private val M6_BOOT_KERNELS = Ek98260Runner.SUPPORTED"))
         assertTrue("6.6.118-android15-8-g554929766a0d-abogki544555896-4k" in Ek98260Runner.SUPPORTED)
         assertTrue("6.1.157-android14-11-geea2a15bc40e" in Ek98260Runner.SUPPORTED)
-        assertFalse("5.15.194-android13-8-gd1cdcc28f0f7" in Ek98260Runner.SUPPORTED)
+        assertTrue("5.15.194-android13-8-gd1cdcc28f0f7" in Ek98260Runner.SUPPORTED)
+        assertTrue("6.12.58-android16-6-g142ddad31e60-abogki576095858-4k" in Ek98260Runner.SUPPORTED)
     }
 
     @Test fun `kernel rows keep only the kernel version and local marker`() {
@@ -42,11 +43,12 @@ class Ek98260KernelSheetTest {
 
     @Test fun `sheet header names the selected chain not the running kernel`() {
         val names = mapOf(
-            ChainKind.EK53361 to "53361 AF_UNIX GC",
-            ChainKind.EK99235 to "99235 tracefs",
-            ChainKind.EK99491 to "99491 Wacom",
-            ChainKind.EK143204 to "143204 OOO-queue",
-            ChainKind.EK98260 to "98260 POSIX-timer",
+            ChainKind.EK53361 to "CVE-2026-53361",
+            ChainKind.EK99491 to "CVE-2026-99491",
+            ChainKind.EK99235 to "CVE-2026-99235",
+            ChainKind.EK143204 to "CVE-2026-143204",
+            ChainKind.EK98260 to "CVE-2026-98260",
+            ChainKind.EK97935 to "CVE-2026-97935",
         )
         for ((kind, name) in names) {
             assertEquals(name, chainDisplayName(kind))
@@ -58,6 +60,8 @@ class Ek98260KernelSheetTest {
         assertEquals(ChainKind.EK143204, selectedChainKind(ek143204 = true))
         assertEquals(ChainKind.EK98260, selectedChainKind(ek98260 = true))
         assertEquals(ChainKind.EK98260, selectedChainKind(wacom = true, ek98260 = true))
+        assertEquals(ChainKind.EK97935, selectedChainKind(ek97935 = true))
+        assertTrue("六个显示名都只能是纯 CVE 编号", names.values.all { it.matches(Regex("CVE-2026-[0-9]+")) })
         val host = File("src/main/kotlin/com/extractkit/app/RustUiHost.kt").readText()
         val scene = File("../ui-rust/src/scene.rs").readText()
         // 新宿主把所选链路的名字写进 k_title；Rust 面板标题直接读 k_title，不再显示运行内核名。

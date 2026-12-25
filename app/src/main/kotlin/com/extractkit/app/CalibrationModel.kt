@@ -60,10 +60,10 @@ internal fun parseHex(raw: String?, fallback: Int): Int {
     return text.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: fallback
 }
 
-/** 五条可用链的固定展示名：标定结果 chainRows 与空态 UI 共用，避免两处名单漂移。 */
+/** 六条可用链的固定展示名（纯 CVE 编号）：标定结果 chainRows 与空态 UI 共用。 */
 internal val CHAIN_NAMES = listOf(
-    "53361 AF_UNIX GC", "99235 tracefs", "99491 Wacom",
-    "143204 OOO-queue", "98260 POSIX-timer",
+    "CVE-2026-53361", "CVE-2026-99491", "CVE-2026-99235",
+    "CVE-2026-143204", "CVE-2026-98260", "CVE-2026-97935",
 )
 
 /** 标定页对每条链只展示两种统一结论；失败细节仍写入解析日志。 */
@@ -109,7 +109,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
     /** 98260 的本机 profile 状态（按本机 boot 动态生成 17 项 profile）。 */
     var m698260Label by mutableStateOf("未标定"); private set
     var m698260Ok by mutableStateOf(false); private set
-    /** 五条可用链的逐条结论：链路名 → CHAIN_READY 或 CHAIN_BLOCKED。标定页列表直接读它。 */
+    /** 六条可用链的逐条结论：链路名 → CHAIN_READY 或 CHAIN_BLOCKED。标定页列表直接读它。 */
     val chainRows = mutableStateListOf<Pair<String, String>>()
     /** 导入 boot 后从解析出的完整符号表判断是否含 sig_enforce；null 表示尚未得到符号表。 */
     var sigEnforce by mutableStateOf<Boolean?>(null); private set
@@ -182,6 +182,7 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
             var c99491: String? = null
             var c143204: String? = null
             var c98260: String? = null
+            var c97935: String? = null
             try {
                 log("opening file...")
                 var header = withContext(Dispatchers.IO) { readHeader(resolver, uri) }
@@ -402,6 +403,30 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 buildM6Profiles(kern, found?.relativeBase ?: 0L)
                 c98260 = if (m698260Ok) "✓ " + m698260Label else "✗ " + m698260Label
 
+                // 97935：从本机镜像、嵌入 kallsyms 与 BTF 现场推导完整档案并保存。
+                run {
+                    val parsed = btf
+                    val app = getApplication<Application>()
+                    if (parsed == null || syms.isEmpty() || release == "?") {
+                        c97935 = if (Ek97935Runner.profileFor(ChainKind.EK97935, release, app) != null) "✓ 随包精确档案" else "缺 BTF 或符号表（不可跑）"
+                        log("! 97935: 本机标定缺 BTF/符号表；$c97935")
+                    } else {
+                        val pointer = parsed.struct("hist_field")?.members?.none { it.name == "fn_num" } == true
+                        val base = Ek97935Runner.template(app, pointer)
+                        val built = if (base == null) Ek97935Calibration(false, reason = "随包模板缺失") else Ek97935Calibrator.derive(release, kern, parsed, syms, base, base)
+                        if (!built.ok || built.profile == null) {
+                            c97935 = "标定失败：${built.reason ?: "未知"}"
+                            log("! 97935: $c97935")
+                        } else if (!Ek97935Profiles.save(app, release, built.profile)) {
+                            c97935 = "档案写入失败"
+                            log("! 97935: 推导完成但档案未通过校验或无法写入")
+                        } else {
+                            c97935 = "✓ profile 已生成（${built.values.size} 项）"
+                            log("✓ 97935 profile: ${built.values.size} 项，${built.profile.toByteArray().size} B，已保存 · ${Ek97935Profiles.assetName(release)}")
+                        }
+                    }
+                }
+
                 // 旧式 ConfigGen profile 只保留“保存/分享”能力，不再决定页面结论或向设备下发配置。
                 if (offsets != null && syms.isNotEmpty()) profile = buildProfile()
 
@@ -409,22 +434,23 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
                 // 六条链各自有结论，任一条拿到可用参数就算这台有得跑（9.688，用户 m11905）。
                 chainRows.clear()
                 chainRows.add(CHAIN_NAMES[0] to chainStatusLabel(c53361))
-                chainRows.add(CHAIN_NAMES[1] to chainStatusLabel(c99235))
-                chainRows.add(CHAIN_NAMES[2] to chainStatusLabel(c99491))
+                chainRows.add(CHAIN_NAMES[1] to chainStatusLabel(c99491))
+                chainRows.add(CHAIN_NAMES[2] to chainStatusLabel(c99235))
                 chainRows.add(CHAIN_NAMES[3] to chainStatusLabel(c143204))
                 chainRows.add(CHAIN_NAMES[4] to chainStatusLabel(c98260))
-                val chainOk = listOf(c53361, c99235, c99491, c143204, c98260).count { it?.startsWith("✓") == true }
+                chainRows.add(CHAIN_NAMES[5] to chainStatusLabel(c97935))
+                val chainOk = listOf(c53361, c99491, c99235, c143204, c98260, c97935).count { it?.startsWith("✓") == true }
                 if (chainOk > 0) {
                     ready = true
                     canSave = true
                 } else {
-                    fail("标定失败：五条链都没拿到可用参数（缺 BTF、缺符号表，或 KMI 不适配）")
+                    fail("标定失败：六条链都没拿到可用参数（缺 BTF、缺符号表，或 KMI 不适配）")
                 }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 fail("标定失败：" + (t.message ?: t.javaClass.simpleName))
             } finally {
-                // 导入失败或中途取消时也给出五条链的确定结论，不留下上一轮或空白状态。
+                // 导入失败或中途取消时也给出六条链的确定结论，不留下上一轮或空白状态。
                 if (chainRows.isEmpty()) CHAIN_NAMES.forEach { chainRows.add(it to CHAIN_BLOCKED) }
                 busy = false
             }
@@ -447,6 +473,19 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
      * 常量项照上游写死，最后跑一遍 uar 自己的几何自检 —— 过了才落盘，运行期只认 release 全串相等。
      */
     private fun build143204Profile() {
+        if (EkHonorProfile.isHonor(release)) {
+            // g160 运行的是 Honor 源生 C 引擎，只认随包官方 75 键档案；
+            // 不能再用旧 forge 生成 legacy 缓存，否则同一 release 会出现两份互相冲突的档案。
+            if (Ek143204.honorProfile(getApplication(), release) == null) {
+                ek143204Label = "Honor 官方档案缺失或损坏"
+                log("! 143204 Honor: 随包官方档案缺失、校验失败或与 $release 不匹配；该链不可跑")
+                return
+            }
+            ek143204Ok = true
+            ek143204Label = "Honor 官方源档案（75 键，静态绑定）"
+            log("✓ 143204 Honor: 官方 75 键档案校验通过，使用源生 C 引擎（不生成 legacy 本机档）")
+            return
+        }
         if (!EkProfileForge.supports143204(release)) {
             ek143204Label = if (release == "?" || release.isBlank()) "缺版本串" else "KMI 不适配"
             log("! 143204 skipped: 这条链只适配 5.15/6.1/6.6/6.12/6.18（39 位 VA + 整套 slide/heap 常量；5.15 与 6.x 的偏移都能从镜像现场推），本机是 $release")
@@ -463,7 +502,11 @@ class CalibrationModel(app: Application) : AndroidViewModel(app) {
             log("! 143204 skipped: 本机 kallsyms 没扫出来")
             return
         }
-        val missing = EkProfileForge.SYMS_143204.filter { (syms[it] ?: 0L) == 0L }
+        val missing = EkProfileForge.SYMS_143204.filter { name ->
+            // kallsyms exports tracepoints with a leading double underscore.
+            val v = syms[name] ?: if (name == "tracepoint_sys_exit") syms["__tracepoint_sys_exit"] else null
+            (v ?: 0L) == 0L
+        }
         if (missing.isNotEmpty()) {
             ek143204Label = "缺符号 " + missing.size + " 个"
             log("! 143204: 本机 kallsyms 缺 " + missing.joinToString() + "（上游 profile.c 这五个都是必填）")

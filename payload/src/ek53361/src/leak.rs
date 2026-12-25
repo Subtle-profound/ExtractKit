@@ -1667,7 +1667,6 @@ pub const IDX_WORKER_HI: u16 = 2289;
 /// Link-time address of uhid_device_add_worker's CFI jump table entry for
 /// the g142 6.12.58 build (link 0xffffffc080ea55a4). Override for another
 /// vmlinux/profile.
-pub const LINKED_WORKER_CFI_JT_G142: u64 = 0xffff_ffc0_80ea_55a4;
 
 fn canonical_text(v: u64) -> bool {
     v != 0 && (v >> 48) == 0xffff

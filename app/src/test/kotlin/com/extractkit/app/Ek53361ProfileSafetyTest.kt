@@ -11,6 +11,7 @@ import org.junit.Test
 class Ek53361ProfileSafetyTest {
     // token -> cred_uid_off。g3cb4 是 maybe-dirty 调试构建（cred 头多 0x20 调试字段），其余为生产布局。
     private val fixed61 = linkedMapOf(
+        "g01d7b7f7ad74" to "0x4",
         "g3306a328b7be" to "0x4",
         "g8ad5c88ab453" to "0x4",
         "g3cb4124251e1" to "0x24",

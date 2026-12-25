@@ -35,6 +35,7 @@ internal object Ek53361Table {
         else "离线标定·未真机验证（tested=false，随包 profile）"
 
     val ENTRIES: List<Entry> = listOf(
+        Entry("g01d7b7f7ad74", "6.1.157-android14-11-g01d7b7f7ad74", "ek53361-g01d7b7f7ad74.profile", tested = false, bindMiss = null),
         Entry("g082e5a98dac1", "6.6.89-android15-8-g082e5a98dac1-abogki463734347-4k", "ek53361-g082e5a98dac1.profile", tested = false, bindMiss = null),
         Entry("g08de1e2b38ba", "6.1.157-android14-11-g08de1e2b38ba", "ek53361-g08de1e2b38ba.profile", tested = false, bindMiss = null),
         Entry("g0908354dac1b", "6.6.118-android15-8-g0908354dac1b-ab16143355-4k", "ek53361-g0908354dac1b.profile", tested = false, bindMiss = null),

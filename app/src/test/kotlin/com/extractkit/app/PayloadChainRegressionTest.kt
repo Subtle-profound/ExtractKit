@@ -14,9 +14,9 @@ class PayloadChainRegressionTest {
 
     @Test fun bundled99235HarnessSupportsTheRootCommandBridgeWithoutAKo() {
         val bin = bytes("assets/payload/ek99235/ek99235")
-        assertEquals(389136, bin.size)
+        assertEquals(386640, bin.size)
         assertEquals(
-            "5c7f9cb540f7804e8e5d51b94fbcdfc5a6c6e2b2e3db6fb3cf942f704c98c2b0",
+            "afd57ec9d587ffa7eab70a0e62eb491ab983c2909ac1c3b2d5240cd58227f064",
             MessageDigest.getInstance("SHA-256").digest(bin).joinToString("") { "%02x".format(it) },
         )
         val literals = bin.toString(Charsets.ISO_8859_1)
@@ -76,29 +76,82 @@ class PayloadChainRegressionTest {
     @Test fun tracefsChainFailMarkersExistInThePinnedPayload() {
         val source = text("kotlin/com/extractkit/app/ExtractEngine.kt")
         val bin = bytes("assets/payload/ek99491tracefs/ek99491tracefs-6.6").toString(Charsets.ISO_8859_1)
-        val line = source.lineSequence().first { it.contains("failMarkers = listOf(") && it.contains("[-] ksu:") }
-        for (m in listOf("PARKED", "[-] oracle miss", "[-] ksu: ", "real_cred did not take the forged cred", "already ran a fire run")) {
+        val line = source.lineSequence().first { it.contains("failMarkers = listOf(") && it.contains("PARKED (reboot required)") }
+        for (m in listOf("[-] cred leak failed", "PARKED (reboot required)", "SIGCLEAR=failed", "[-] ksu: sig_enforce clear failed", "[-] ksu: permissive window failed", "[-] ksu: finalizer missing", "[-] ksu: finalize failed", "[-] ksu: finalizer did not complete")) {
             assertTrue("payload lacks $m", bin.contains(m))
             assertTrue("failMarkers lacks $m", line.contains("\"$m\""))
         }
-        // 旧标记在 wacom 载荷里根本不存在，等于从未起作用。
-        assertFalse(line.contains("[-] forged cred"))
-        assertFalse(line.contains("[-] selinux"))
+        // 私有 direct-vals 写节奏的失败串不属于恢复后的上游引擎。
+        for (m in listOf("real uid did not become zero", "exec capability boundary incomplete", "exec ambient not zero", "finalizer handoff failed", "permissive window not proven", "direct vals path")) {
+            assertFalse("stale private marker $m remains in the payload", bin.contains(m))
+            assertFalse("stale private marker $m remains in failMarkers", line.contains("\"$m\""))
+        }
     }
 
     @Test fun tracefsPayloadNeverAbortsOnRemovedInlineSymsCheck() {
         val source = text("kotlin/com/extractkit/app/ExtractEngine.kt")
-        // 9.731 起 ksu 参数必须能进入提权：统一 finalizer 接管前，载荷旧 ko_syms_check
-        // 占位恒失败；载荷中不得再有该调用或旧报错文案。
         val exp = File("../payload/src/ek99491/exp.c").readText()
-        val handoff = File("../payload/src/ek99491/handoff.c").readText()
-        assertFalse("载荷恢复了启动即退的旧预检调用", exp.contains("ko_syms_check("))
-        assertFalse("远端仍输出旧 ko-syms precheck 报错", exp.contains("ko-syms precheck"))
-        assertFalse("handoff 仍保留恒失败的旧预检占位", handoff.contains("ko symbol check moved to ek-loader"))
-        // 管道必须开启 pipefail，真实非零退出码才能进入 stream 的 reason 诊断。
-        val chain = source.lineSequence().first { it.contains("val chainCmd =") && it.contains("set -o pipefail") }
-        assertTrue("99491 管道未开启 pipefail", chain.contains("set -o pipefail; cd /data/local/tmp && env "))
-        assertTrue("finalizer 标记判定丢失", source.contains("""val finSeen = one("grep -cxF " + Ek53361.shSingleQuote(finLine)"""))
+        for (upstream in listOf("static int pchain_first(", "static int oracle_free_alloc(", "static int uchain_re(", "static int nt_write(", "static int run_tracefs(", "getenv(\"EK_FINALIZE_SH\")")) {
+            assertTrue("restored engine lacks $upstream", exp.contains(upstream))
+        }
+        assertFalse("local private direct-vals writer remains", exp.contains("direct_uaf_write_ex"))
+        assertFalse("local private direct-vals allocator remains", exp.contains("build_direct_uaf"))
+        assertFalse("local ambient-cap workaround remains", exp.contains("arm_ambient_for_exec"))
+        assertFalse("local handoff stub remains", File("../payload/src/ek99491/handoff.c").exists())
+        val chainIdx = source.lineSequence().indexOfFirst { it.contains("val chainCmd =") && it.contains("set -o pipefail") }
+        val chain = source.lineSequence().drop(chainIdx).take(2).joinToString(" ")
+        assertTrue("99491 pipeline lost pipefail", chain.contains("set -o pipefail; cd /data/local/tmp && env "))
+        assertTrue("restored upstream engine must receive the EK_FINALIZE_SH variable name it actually reads", source.contains("\" EK_FINALIZE_SH=/data/local/tmp/extract-kit/ek_finalize.sh\" +"))
+        assertTrue("restored upstream engine must run explicit tracefs mode", chain.contains("--mode tracefs --ksu --syms "))
+        assertTrue("restored engine needs its explicit full symbol table", chain.contains("--ksu --syms "))
+        assertTrue("upstream sigclear consumes the CLI symbol path", exp.contains("o->syms_path") && exp.contains("--syms PATH"))
+        assertTrue("host deploys the same pinned symbol table passed to --syms", exp.contains("static int run_tracefs(") && source.contains("--syms \" + Ek53361.shSingleQuote(ksymsPath)"))
+        assertTrue("finalizer marker check is missing", source.contains("""val finSeen = one("grep -cxF " + Ek53361.shSingleQuote(finLine)"""))
+    }
+
+    @Test fun tracefsLeakDescriptorAcceptsSignedNegativeWords() {
+        val exp = File("../payload/src/ek99491/exp.c").readText()
+        val bin = bytes("assets/payload/ek99491tracefs/ek99491tracefs-6.6").toString(Charsets.ISO_8859_1)
+        // tracefs non-mainline：泄漏后由 fork 的 pchain/uchain 把 cred/caps 写到目标，并以子进程读回验证。
+        for (upstream in listOf("pchain_first(&pa", "uchain_re(&cp", "oracle_free_alloc(", "nt_write(", "child ids zeroed", "cred writes did not land", "abort_armed_and_park(", "park_holder();")) {
+            assertTrue("restored exp lacks upstream state machine: $upstream", exp.contains(upstream))
+        }
+        for (marker in listOf("PARKED (reboot required)", "child ids zeroed", "[-] cred leak failed", "oracle miss; verified fallback burst", "SIGCLEAR=off_primitive")) {
+            assertTrue("upstream ELF lacks $marker", bin.contains(marker))
+        }
+        for (private in listOf("direct_uaf_write_ex", "build_direct_uaf", "arm_ambient_for_exec", "g_pair_cred", "--verify=sysfs0", "direct vals path")) {
+            assertFalse("private implementation remains: $private", exp.contains(private) || bin.contains(private))
+        }
+    }
+
+    @Test fun restoredUpstreamPayloadMatchesPinnedSourceAndFinalizerBoundary() {
+        val source = text("kotlin/com/extractkit/app/PayloadCatalog.kt")
+        val engine = text("kotlin/com/extractkit/app/ExtractEngine.kt")
+        val bin = bytes("assets/payload/ek99491tracefs/ek99491tracefs-6.6")
+        assertEquals(131704, bin.size)
+        assertTrue("ExtractEngine WACOM_SIZE must equal the pinned asset size", engine.contains("private const val WACOM_SIZE = " + bin.size))
+        assertEquals("e9d6d715f0a4a8edf00e0e8941e9d68ac543b26500b9953fe3bcea7f771e3170", MessageDigest.getInstance("SHA-256").digest(bin).joinToString("") { "%02x".format(it) })
+        val exp = File("../payload/src/ek99491/exp.c").readText()
+        val literals = bin.toString(Charsets.ISO_8859_1)
+        for (s in listOf("[+] ksu ready", "EK_FINALIZE_SH", "SIGCLEAR=off_primitive", "PARKED (reboot required)", "[-] cred leak failed", "[-] ksu: finalizer did not complete", "child ids zeroed", "--mode=tracefs", "oracle miss; verified fallback burst")) {
+            assertTrue("restored upstream payload lacks $s", literals.contains(s))
+        }
+        for (s in listOf("EXTRACTKIT_FINALIZE_SH", "verify=sysfs0", "direct vals path", "real uid did not become zero", "permissive window not proven", "completing exec bounding set", "exec ambient not zero", "exec capability boundary incomplete")) {
+            assertFalse("forbidden legacy marker in payload: $s", literals.contains(s))
+        }
+        assertTrue("sig_enforce address must come from the upstream CLI symbol table", exp.contains("o->syms_path") && exp.contains("CVE99491_SYMS"))
+        val klook = File("../payload/src/common/ksyms_lookup.h").readText()
+        assertTrue("proc kallsyms is the relocated fallback", klook.contains("\"/proc/kallsyms\""))
+        assertTrue("common lookup accepts the deployed full table", klook.contains("getenv(\"EXTRACTKIT_SYMS\")"))
+        assertTrue("three-object upstream engine exposes finalizer boundary", exp.contains("getenv(\"EK_FINALIZE_SH\")"))
+        assertTrue("upstream tracefs run must exist", exp.contains("static int run_tracefs("))
+        assertTrue("upstream pchain must exist", exp.contains("pchain_first("))
+        assertTrue("upstream uchain must exist", exp.contains("uchain_re("))
+        assertTrue("upstream oracle must verify reclaimed pages", exp.contains("oracle_free_alloc("))
+        for (private in listOf("direct_uaf_write_ex", "build_direct_uaf", "arm_ambient_for_exec", "g_pair_cred")) {
+            assertFalse("private code must be gone: $private", exp.contains(private))
+        }
+        assertTrue("asset catalog must carry the rebuilt hash", source.contains("e9d6d715f0a4a8edf00e0e8941e9d68ac543b26500b9953fe3bcea7f771e3170"))
     }
 
     @Test fun wacomManagerCliIsResolvedPerRunAndShellQuoted() {
@@ -107,7 +160,7 @@ class PayloadChainRegressionTest {
         assertTrue(patch.contains("mgrCliPath = null"))
         assertFalse(patch.contains("if (mgrCliPath == null)"))
         assertTrue(patch.contains("SAFE_LIB_NAME.matches(name)"))
-        assertTrue(source.contains("if (!SAFE_LIB_NAME.matches(so))"))
+        assertTrue(source.contains("if (!SAFE_LIB_NAME.matches(so) || so.toByteArray(Charsets.UTF_8).size > 127)"))
         assertTrue(source.contains("val qCli = Ek53361.shSingleQuote(cliPath)"))
         // 9.7xx: 工作区门从「ls -ld / rm -rf / mkdir / 再看一次」五次往返收成一条幂等命令。
         assertTrue(source.contains("val dirProbe = one("))

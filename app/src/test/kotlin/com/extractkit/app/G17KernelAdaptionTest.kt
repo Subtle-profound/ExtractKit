@@ -50,7 +50,7 @@ class G17KernelAdaptionTest {
         val e53361 = Ek53361Table.forKernel(rel)
         assertNotNull("Ek53361Table 不认 g17", e53361)
         assertEquals("g17aaa32c57d4", e53361!!.token)
-        assertAsset(Ek53361Table.assetPath(e53361), 693, "5bdddb9bf0eee1f5c196e94721a3807adeb0b55abe4376d7dea2a0bb9329f3aa")
+        assertAsset(Ek53361Table.assetPath(e53361), 731, "1a73c95a0cb3a2abb5e8124c776984cb0cc8d54d11567f770a4447dd7c024232")
         assertAsset("payload/ksyms/ek-g17aaa32c57d4.ksyms", 4475926, "ce39809fe82302de9ee543a7096f75e62cd1446a359b2bfe7ee2193e75675d80")
 
 

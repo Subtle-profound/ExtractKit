@@ -1,11 +1,18 @@
 #!/system/bin/sh
-# EK-98260：官方 timer fake 凭据窗口（uid=0 + Permissive）→ 统一 finalizer。
+# EK-98260：官方 timer fake 凭据窗口（uid=0，不断言 SELinux 状态）→ 统一 finalizer。
 # 本脚本不装载模块；EXTRACTKIT_LOADER=kopatch|lateload 由 ek_finalize.sh 执行。
 set -u
-SELF_DIR=${0%/*}
-COMMON_SH=${COMMON_SH:-$SELF_DIR/ek98260_common.sh}
-[ -r "$COMMON_SH" ] || { echo '[FAIL] missing ek98260_common.sh'; exit 2; }
-. "$COMMON_SH"
+# 9.763：原 ek98260_common.sh 合并进本脚本，单文件下发；仅日志/步骤/失败出口，不装载模块。
+WORK=${WORK:-/data/local/tmp/ek98260/work}
+BUNDLE=${BUNDLE:-/data/local/tmp/ek98260/bundle}
+MGR=${MGR:-$BUNDLE/mgr}
+mkdir -p "$WORK" 2>/dev/null || true
+emit() { printf '@@%s|%s|%s\n' "${1:-}" "${2:-}" "${3:-}"; }
+step() { emit STEP "${1:-}" "${2:-}"; printf '==> %s %s\n' "${1:-}" "${2:-}"; }
+ok() { emit OK "${1:-}" "${2:-}"; printf '[OK] %s %s\n' "${1:-}" "${2:-}"; }
+fail() { emit FAIL "${1:-}" "${2:-}"; printf '[FAIL] %s %s\n' "${1:-}" "${2:-}"; exit "${3:-1}"; }
+chmodx() { chmod 755 "$@" 2>/dev/null || true; }
+need_file() { [ -r "$1" ] || fail missing_file "$1" 2; }
 BUNDLE=${BUNDLE:-/data/local/tmp/ek98260/bundle}
 WORK=${WORK:-/data/local/tmp/ek98260/work}
 BIN=${BIN:-$BUNDLE/bin}
@@ -29,7 +36,7 @@ for f in "$EXP" "$FINALIZE" "$STAGE" "$KSUD"; do need_file "$f"; done
 if [ "$LMODE" = kopatch ]; then [ -s "${SYMS:-}" ] || fail no_syms "$SYMS" 2; fi
 chmodx "$EXP"
 ok preflight "release=$rel mode=$LMODE mgr=$PKG"
-step root_window "official timer: uid=0 + permissive"
+step root_window "official timer: uid=0"
 FL=$WORK/ek98260-official.log
 rm -f "$FL"
 export WORK BUNDLE MGR PKG RELEASE EXTRACTKIT_LOADER="$LMODE" EXTRACTKIT_STAGE="$STAGE" EXTRACTKIT_FIN_DIR="$FIN_DIR"
@@ -49,10 +56,10 @@ done
 while IFS= read -r line || [ -n "$line" ]; do printf '[official-timer] %s\n' "$line"; done < "$FL"
 [ "$done" = 1 ] || fail timeout "official timer/finalizer did not finish" 5
 step verify "root window and finalizer proof"
-grep -q '^\[+\] EK98260_ROOT_WINDOW uid=0 euid=0 enforce=0$' "$FL" || fail root_window_unverified "" 6
+grep -qE '^\[+\] EK98260_ROOT_WINDOW uid=0 euid=0 enforce=[01]$' "$FL" || fail root_window_unverified "" 6
 OKLINE="EK_FINALIZE=OK mode=$LMODE mgr=$PKG enforce=1 registered=verified"
 [ "$(grep -cxF "$OKLINE" "$FL")" = 1 ] || fail finalize_unverified "" 6
 if grep -q '^EK_FINALIZE=FAIL' "$FL"; then fail finalize_unverified "" 6; fi
 ok finalize "$OKLINE"
 echo KSU_CHAIN_OK
-emit DONE final "official timer -> uid=0 enforce=0 -> $LMODE loader -> registered enforce=1"
+emit DONE final "official timer -> uid=0 -> $LMODE loader -> registered enforce=1"

@@ -101,27 +101,27 @@ class RunModelTest {
     fun backendLabelFollowsPref() {
         // 9.323: the chain list shows the vulnerability number plus its principle, so the
         // backend label carries the CVE id instead of the internal chain id.
-        assertEquals("CVE-2026-99491 · tracefs 分支", backendOf())
+        assertEquals("CVE-2026-99491", backendOf())
         // 9.527（m21649）：99491 只保留 tracefs 一支，标签不再随 prefs 分叉；
         // 旧装机残留的 "real_cred"/"no-tracefs" 也必须落到同一个标签。
-        assertEquals("CVE-2026-99491 · tracefs 分支", backendOf(wacom = true))
-        assertEquals("CVE-2026-99491 · tracefs 分支",
+        assertEquals("CVE-2026-99491", backendOf(wacom = true))
+        assertEquals("CVE-2026-99491",
             backendOf(wacom = true, wacomMode = "tracefs"))
-        assertEquals("CVE-2026-99491 · tracefs 分支",
+        assertEquals("CVE-2026-99491",
             backendOf(wacom = true, wacomMode = "real_cred"))
-        assertEquals("CVE-2026-99491 · tracefs 分支",
+        assertEquals("CVE-2026-99491",
             backendOf(wacom = true, wacomMode = "no-tracefs"))
     }
 
     @Test
     fun backendLabelHasDedicated99235Arm() {
         // 9.535: 99235 是独立第 4 条链路，标签必须与另外三条区分。
-        assertEquals("CVE-2026-99235 · tracefs hist UAF",
+        assertEquals("CVE-2026-99235",
             backendOf(ek99235 = true))
-        assertEquals("CVE-2026-99235 · tracefs hist UAF",
+        assertEquals("CVE-2026-99235",
             backendOf(wacom = true, ek99235 = true))
         // 53361 仍然压过 99235。
-        assertEquals("CVE-2026-53361 · 内核提权链",
+        assertEquals("CVE-2026-53361",
             backendOf(wacom = true, ek99235 = true, ek = true))
     }
 
@@ -172,7 +172,8 @@ class RunModelTest {
         // 每次落定都会探一次模块作为诊断：1 定义 + 1 在 settleOnModule 内。
         assertEquals(2, Regex("moduleObservation\\(").findAll(src).count())
         // 一个定义 + 每处链裁决调用 settleOnModule(managerPkg, outcome)。
-        assertEquals(5, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
+        // 9.758：EK-97935 也由 settleOnModule 强裁决，计数 5 → 6。
+        assertEquals(6, Regex("settleOnModule\\(managerPkg, outcome\\)").findAll(src).count())
         assertTrue(src.contains("failHeadline(chain.stage) to chainFailureText(chain.stage, chain.detail)"))
         // 99491 tracefs raw 已固定禁用：RunModel 不再读取旧的 raw 开关，也不再有 raw 分支。
         assertFalse(src.contains("useEk99491TracefsRaw"))
@@ -235,7 +236,7 @@ class RunModelTest {
         assertTrue(start.contains("if (plan == null)"))
         // 门口不过：只留 notice，不建 run#N、不开日志文件、不动 busy 之外的运行态。
         assertTrue(start.indexOf("return@launch") < start.indexOf("beginRun(app, plan, managerPkg)"))
-        assertEquals("CVE-2026-53361 · 内核提权链", backendOf(ek = true, ek99235 = true))
+        assertEquals("CVE-2026-53361", backendOf(ek = true, ek99235 = true))
         assertFalse(src.contains("runCalib("))
     }
     @Test

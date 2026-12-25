@@ -1,0 +1,19 @@
+# EK-98260 calibrated kernel profile (editable text; link-time addresses)
+release=6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k
+static_timer_site=0xffffffc080517bec
+timer_site_low21=0x117bec
+copy_process_low21=0x1f2938
+selinux_state=0xffffffc0827d6520
+panic_on_warn=0xffffffc08253afe0
+root_user=0xffffffc082562958
+init_user_ns=0xffffffc0825626e0
+init_ucounts=0xffffffc0825642f0
+init_groups=0xffffffc082563e20
+off_task_cred=0x900
+cred_req=0xb8
+cred_alloc=0xc0
+timer_alloc=0x100
+task_alloc_bytes=0x1440
+task_alloc_max=0x1640
+cred_uid_off=0x8
+selinux_cred_off=0x8

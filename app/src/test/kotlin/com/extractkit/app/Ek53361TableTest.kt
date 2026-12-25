@@ -49,7 +49,7 @@ class Ek53361TableTest {
 
     @Test
     fun everyEntryIsUniqueAndWellFormed() {
-        assertEquals(28, Ek53361Table.ENTRIES.size)
+        assertEquals(29, Ek53361Table.ENTRIES.size)
         assertEquals(Ek53361Table.ENTRIES.size, Ek53361Table.ENTRIES.map { it.token }.toSet().size)
         assertEquals(Ek53361Table.ENTRIES.size, Ek53361Table.ENTRIES.map { it.file }.toSet().size)
         Ek53361Table.ENTRIES.forEach { e ->

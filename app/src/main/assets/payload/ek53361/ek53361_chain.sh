@@ -237,7 +237,31 @@ n=0
 while [ "$n" -lt 8 ]; do
   n=$((n+1))
   echo "EK53361_STAGE=capwrite run=$n"
-  "$E" --profile "$P" chain2 --attempts 200 --gate 0 --safegate 1 --skbhost 1 --wtarg "credinfo:$SPEC" --target coremode >"$D/capwrite.log" 2>&1
+  rm -f "$D/capwrite.log"
+  # capwrite 可能长时间无回包，输出又重定向到文件；单轮限时并实时报进度，超时立即杀引擎，不盲目重试。
+  "$E" --profile "$P" chain2 --attempts 200 --gate 0 --safegate 1 --skbhost 1 --wtarg "credinfo:$SPEC" --target coremode >"$D/capwrite.log" 2>&1 &
+  CWPID=$!
+  t=0
+  while kill -0 "$CWPID" 2>/dev/null && [ "$t" -lt 1800 ]; do
+    sleep 0.1
+    t=$((t+1))
+    if [ $((t % 100)) -eq 0 ]; then
+      echo "EK53361_CAPWRITE_TRY=$((t / 10))s pid=$CWPID size=$(wc -c < "$D/capwrite.log" 2>/dev/null) last=$(tail -n 1 "$D/capwrite.log" 2>/dev/null)"
+    fi
+  done
+  if kill -0 "$CWPID" 2>/dev/null; then
+    kill -9 "$CWPID" 2>/dev/null
+    wait "$CWPID" 2>/dev/null
+    echo "EK53361_CAPWRITE_TIMEOUT=1 run=$n after=180s"
+    echo "EK53361_CAPWRITE_RC=timeout"
+    tail -n 12 "$D/capwrite.log" 2>/dev/null
+    echo "EK53361_RESULT=R3 ok=0 why=capwrite_timeout"
+    exit 1
+  fi
+  wait "$CWPID"
+  CWRC=$?
+  echo "EK53361_CAPWRITE_RC=$CWRC"
+  tail -n 6 "$D/capwrite.log" 2>/dev/null
   AFTER=$(fired)
   [ -n "$AFTER" ] || AFTER=0
   echo "EK53361_CAPWRITE run=$n before=$BEFORE after=$AFTER"
@@ -443,7 +467,7 @@ if [ -s "$CHF" ]; then
       exit 1
     fi
     ROOT_OK=0
-    grep -qxF 'EK53361_ROOT_VERIFY uid=0 enforce=0' "$PL" 2>/dev/null && ROOT_OK=1
+    grep -qE '^EK53361_ROOT_VERIFY uid=0 euid=0 enforce=[01]$' "$PL" 2>/dev/null && ROOT_OK=1
     FIN_OK=0
     FIN_COUNT=$(grep -c '^EK_FINALIZE=' "$PL" 2>/dev/null)
     [ -n "$FIN_COUNT" ] || FIN_COUNT=0

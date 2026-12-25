@@ -40,8 +40,8 @@ class WacomSymsTest {
     @Test
     fun familyPicksTemplate() {
         assertTrue(WacomSyms.templateAsset("6.12").endsWith("ek99491tracefs_syms-6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k.txt"))
-        assertTrue(WacomSyms.templateAsset("6.6").endsWith("ek99491tracefs_syms.txt"))
-        assertTrue(WacomSyms.templateAsset(null).endsWith("ek99491tracefs_syms.txt"))
+        assertTrue(WacomSyms.templateAsset("6.6").endsWith("ek99491tracefs_syms-6.6.118-android15-8-g554929766a0d-abogki544555896-4k.txt"))
+        assertTrue(WacomSyms.templateAsset(null).endsWith("ek99491tracefs_syms-6.6.118-android15-8-g554929766a0d-abogki544555896-4k.txt"))
     }
 
     @Test
@@ -71,6 +71,24 @@ class WacomSymsTest {
         assertTrue("union asset must have >= 400 names, got " + names.size, names.size >= 400)
         assertTrue(names.contains("_stext"))
         assertTrue(names.contains("__x64_sys_close")) // x86 entry kept for forward-compat
+    }
+
+    @Test
+    fun validatorRejectsTablesTheCPatcherWouldReject() {
+        val addrs = mapOf(
+            "_printk" to 0x2000L,
+            "prepare_creds" to 0x3000L,
+            "synchronize_rcu" to 0x4000L,
+        )
+        val release = "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"
+        val good = WacomSyms.build(template, release, addrs).text
+        assertTrue(WacomSyms.validate(good, release).toString(), WacomSyms.validate(good, release).isEmpty())
+        assertTrue(WacomSyms.validate(good, release.replace("g554", "g555")).isNotEmpty())
+        assertTrue(WacomSyms.validate(good.replace("symbol_count: 3", "symbol_count: 2"), release).isNotEmpty())
+        assertTrue(WacomSyms.validate(good.replace("_printk 2000", "_printk 0"), release).isNotEmpty())
+        assertTrue(WacomSyms.validate(good.replace("_printk 2000", "_printk nope"), release).isNotEmpty())
+        assertTrue(WacomSyms.validate(good.replace("format: 1", "format: 2"), release).isNotEmpty())
+        assertTrue(WacomSyms.validate(good + "_printk 2000\n", release).isNotEmpty())
     }
 
     @Test

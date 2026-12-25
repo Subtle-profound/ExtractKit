@@ -71,8 +71,24 @@ static_score() {
 WRITE=0
 case "$DRYRUN:$PROBE_ONLY" in 0:0) WRITE=1;; esac
 if [ "$WRITE" = 1 ]; then
-  WORK=$(mktemp -d /data/local/tmp/extractkit-stage.XXXXXX 2>/dev/null) || { echo "[ksu] cannot create private work dir"; exit 2; }
-  chmod 700 "$WORK" 2>/dev/null
+  # mktemp can be unavailable on stripped Android images. Keep it as the
+  # first choice, but fall back to an atomic mkdir with a urandom nonce.
+  # Never fall back to a predictable name: this directory holds root copies.
+  if command -v mktemp >/dev/null 2>&1; then
+    WORK=$(mktemp -d /data/local/tmp/extractkit-stage.XXXXXX 2>/dev/null) || WORK=""
+  fi
+  if [ -z "$WORK" ]; then
+    _tok=$(od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+    [ -n "$_tok" ] || { echo "[ksu] cannot generate private work dir nonce"; exit 2; }
+    WORK="/data/local/tmp/extractkit-stage.$_tok"
+    if ! (umask 077; mkdir "$WORK"); then
+      echo "[ksu] cannot create private work dir: $WORK" >&2
+      ls -ld /data/local/tmp >&2 2>/dev/null || true
+      grep '^Cap' /proc/self/status >&2 2>/dev/null || true
+      exit 2
+    fi
+  fi
+  chmod 700 "$WORK" 2>/dev/null || { echo "[ksu] cannot secure private work dir"; exit 2; }
 fi
 
 # Resolve package directories exactly: <root>/<install-hash>/<pkg> or <pkg>-<suffix>.

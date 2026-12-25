@@ -167,14 +167,16 @@ internal suspend fun observeKsudModule(waitMs: Long, intervalMs: Long = 150L): M
 internal suspend fun awaitKsudModuleLoaded(waitMs: Long, intervalMs: Long = 150L): Boolean =
     observeKsudModule(waitMs, intervalMs) == ModuleObservation.LOADED
 
-/** 五条链的唯一选中判定：路由、首页标签与内置表标题共用，未显式选择时为 99491。 */
+/** 已启用链的唯一选中判定：路由、首页标签与内置表标题共用，未显式选择时为 99491。 */
 internal fun selectedChainKind(
     wacom: Boolean = false,
     ek: Boolean = false,
     ek99235: Boolean = false,
     ek143204: Boolean = false,
     ek98260: Boolean = false,
+    ek97935: Boolean = false,
 ): ChainKind = when {
+    ek97935 -> ChainKind.EK97935
     ek98260 -> ChainKind.EK98260
     ek143204 -> ChainKind.EK143204
     ek -> ChainKind.EK53361
@@ -189,15 +191,17 @@ internal fun backendOf(
     ek99235: Boolean = false,
     ek143204: Boolean = false,
     ek98260: Boolean = false,
+    ek97935: Boolean = false,
 ): String =
     when {
         // 与 selectedChain() 的路由顺序保持一致。
-        ek98260 -> "CVE-2026-98260 · POSIX timer UAF"
-        ek143204 -> "CVE-2026-143204 · TCP OOO-queue UAF"
-        ek -> "CVE-2026-53361 · 内核提权链"
-        ek99235 -> "CVE-2026-99235 · tracefs hist UAF"
-        wacom -> "CVE-2026-99491 · tracefs 分支"
-        else -> "CVE-2026-99491 · tracefs 分支"
+        ek97935 -> "CVE-2026-97935"
+        ek98260 -> "CVE-2026-98260"
+        ek143204 -> "CVE-2026-143204"
+        ek -> "CVE-2026-53361"
+        ek99235 -> "CVE-2026-99235"
+        wacom -> "CVE-2026-99491"
+        else -> "CVE-2026-99491"
     }
 
 /**
@@ -598,7 +602,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
         persistLogs = true
         Shell.setTracer(::log)
         val kernel = withContext(Dispatchers.IO) {
-            runCatching { Shell.exec("uname -r").second.trim() }.getOrDefault("")
+            runCatching { Shell.exec("uname -r") }.getOrNull()?.takeIf { it.first == 0 }?.second?.trim() ?: KernelRelease.current()
         }
         if (kernel.isBlank()) {
             log("· 读不到内核版本（uname -r 无输出）；不拦，继续")
@@ -639,6 +643,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
             ek99235 = b.getBoolean("useEk99235", false),
             ek143204 = b.getBoolean("useEk143204", false),
             ek98260 = b.getBoolean("useEk98260", false),
+            ek97935 = b.getBoolean("useEk97935", false),
         )
     }
 
@@ -667,6 +672,7 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             when (plan.kind) {
+                ChainKind.EK97935 -> runEk97935(plan.kind, managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK98260 -> runEkM6(plan.kind, managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK143204 -> runEk143204(managerPkg.orEmpty(), plan.kernel)
                 ChainKind.EK53361 -> runEk53361(managerPkg.orEmpty(), plan.kernel)
@@ -756,6 +762,20 @@ internal class RunModel(app: Application) : AndroidViewModel(app) {
      * 第五条链（CVE-2026-143204）。与 53361 的差异全在载荷侧：uar 拿到 uid0 后不退出，
      * 由它 fork 出的 post.sh（uid 0）跑 ksu_stage.sh 并把 uar 杀掉，这里只等 verdict 行。
      */
+    /** 97935 的引擎只做到 uid=0/permissive；最终判定必须来自统一 finalizer 的强证据行。 */
+    private suspend fun runEk97935(kind: ChainKind, managerPkg: String, kernel: String) {
+        val app = getApplication<Application>()
+        val label = "EK-97935（tracefs hist named-trigger UAF）"
+        val mode = app.getSharedPreferences("backend", Context.MODE_PRIVATE).getString("loaderMode", "kopatch") ?: "kopatch"
+        log("==== start: " + label + " mode=" + mode + " · kernel=" + kernel + " · mgr=" + managerPkg + " ====")
+        val outcome = withContext(Dispatchers.IO) {
+            Ek97935Runner.run(app, kind, managerPkg, kernel, ::log, ::stage, onPhase = ::markPhase, loaderMode = mode)
+        }
+        log("---- result: " + outcome.stage + " ok=" + outcome.ok + " ----")
+        logDetail(outcome.detail)
+        settleOnModule(managerPkg, outcome)
+    }
+
     private suspend fun runEkM6(kind: ChainKind, managerPkg: String, kernel: String) {
         val app = getApplication<Application>()
         val label = "EK-98260（POSIX timer k_itimer UAF）"

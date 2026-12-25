@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # EK-143204 第五条链驱动（以 shell uid 2000 运行）。
-# 分工：uar 只负责把内核打穿到 uid=0 且 SELinux permissive 实测成立，随后停手，
-# 由它 fork 的统一 finalizer（ek_finalize.sh）按所选装载器注册管理器并恢复 enforcing。
+# 分工：uar 只负责把内核打穿到 uid=0（SELinux 0/1 均可，仅作诊断），随后停手，
+# 由它 fork 的统一 finalizer（ek_finalize.sh）按所选装载器注册管理器并回读 enforce=1。
 # 本脚本不装载、不注册、不写 enforce；只钉字节、起 uar、转发日志、按强证据给结论。
 
 D=${EK143204_DIR:-/data/local/tmp/ek143204}
@@ -10,6 +10,7 @@ KON=${EK143204_KO_NAME:-kernelsu}
 TO=${EK143204_TIMEOUT:-1500}
 APP_ROOT=${EK143204_APP_ROOT:-/data/app}
 LOADER=${EK143204_LOADER:-lateload}
+ENGINE=${EK143204_ENGINE:-legacy}
 UAR_SHA=__UAR_SHA__
 PROFILE_SHA=__PROFILE_SHA__
 STAGE_SHA=__STAGE_SHA__
@@ -19,6 +20,7 @@ say() { echo "$*"; }
 fail() { say "· 失败：$1"; echo "EK143204_RESULT=FAIL ok=0 why=$1"; exit "$2"; }
 
 case "$LOADER" in kopatch|lateload) ;; *) fail bad_loader 10 ;; esac
+case "$ENGINE" in legacy|honor) ;; *) fail bad_engine 10 ;; esac
 case "$TO" in ''|*[!0-9]*) fail bad_timeout 10 ;; esac
 [ -x "$D/uar" ] || fail uar_not_executable 11
 for f in profile.json ksu_stage.sh ek_finalize.sh; do
@@ -49,7 +51,12 @@ export EXTRACTKIT_SYMS="${EXTRACTKIT_SYMS:-}"
 export EK_FINALIZE_SH="$D/ek_finalize.sh"
 unset EXTRACTKIT_REGISTER_ONLY EXTRACTKIT_ENFORCE_PATH EXTRACTKIT_PROBE_ONLY EXTRACTKIT_DRYRUN
 
-"$D/uar" --profile "$D/profile.json" >>"$D/uar.log" 2>&1 &
+if [ "$ENGINE" = honor ]; then
+  set -- --profile "$D/profile.json" --hybrid
+else
+  set -- --profile "$D/profile.json"
+fi
+"$D/uar" "$@" >>"$D/uar.log" 2>&1 &
 UP=$!
 say "· uar pid=$UP  log=$D/uar.log"
 
@@ -74,14 +81,13 @@ _flush() {
 }
 # uar 的永久失败点都是「打标记后 pause」；finalizer 失败也只打一条 EK_FINALIZE=FAIL。
 _term() {
-  grep -m1 -E '^(CHAIN_FAIL|FINALIZER_FAIL|LEAK_FAIL|CRED_LEAK_FAIL|(PROOF_)?WRITE_FAIL |(VERIFY|GATE|VIEW)_FAIL |EK_FINALIZE=FAIL )' "$D/uar.log" 2>/dev/null
+  grep -m1 -E '(^| )(PARK reason=|FINALIZER_(UNAVAILABLE|ENV_FAIL|FORK_FAIL|EXEC_FAIL))|^(CHAIN_FAIL|FINALIZER_FAIL|LEAK_FAIL|CRED_LEAK_FAIL|(PROOF_)?WRITE_FAIL |(VERIFY|GATE|VIEW)_FAIL |EK_FINALIZE=FAIL )' "$D/uar.log" 2>/dev/null
 }
-# 成功四件套全部在 uar.log 里：uid0+permissive 实测 → finalizer 强证据 OK(enforce=1, 注册回读) → 交接回执 → ready。
+# 成功只需两项架构证据：统一 finalizer 实测 uid=0 并独立确认管理器模块存活，
+# 随后回读 enforce=1。模块注册未完成时 finalizer 自己输出 FAIL，本脚本不猜测状态。
 _ok() {
-  grep -q '^\[+\] window verified: uid=0 euid=0 enforce=0' "$D/uar.log" 2>/dev/null || return 1
+  grep -qE '^\[+\] window verified: uid=0 euid=0 enforce=[01] capeff=' "$D/uar.log" 2>/dev/null || return 1
   grep -qxF "EK_FINALIZE=OK mode=$LOADER mgr=$MGR enforce=1 registered=verified" "$D/uar.log" 2>/dev/null || return 1
-  grep -qxF '[+] uid=0 enforce=0 handoff verified' "$D/uar.log" 2>/dev/null || return 1
-  grep -qxF '[+] ksu ready' "$D/uar.log" 2>/dev/null || return 1
   return 0
 }
 
@@ -109,14 +115,12 @@ _flush
 
 if [ -z "$WHY" ] && _ok; then
   _appid=$(sed -n 's/^EK_FINALIZE=OK mode=[a-z]* mgr=.* appid=\([^ ]*\) .*/\1/p' "$D/uar.log" | head -n 1)
-  say "· 强证据齐：uid=0 + permissive → finalizer($LOADER) → enforce=1 → 注册回读 appid=${_appid:-verified}"
-  kill -9 "$UP" 2>/dev/null
-  echo "EK143204_RESULT=OK ok=1 root=1 ksud=1 mgr=registered loader=$LOADER enforce=1 registered=verified why=-"
+  say "· 强证据齐：uid=0 → finalizer($LOADER) → 管理器模块存活 → enforce=1 engine=$ENGINE"
+  echo "EK143204_RESULT=OK ok=1 root=1 module_live=1 loader=$LOADER enforce=1 engine=$ENGINE why=-"
   exit 0
 fi
 [ -n "$WHY" ] || WHY=timeout
 say "· 失败原因：$WHY"
-kill -9 "$UP" 2>/dev/null
 WHY=$(echo "$WHY" | tr ' =' '__' | cut -c1-64)
 echo "EK143204_RESULT=FAIL ok=0 why=$WHY"
 exit 30

@@ -51,6 +51,7 @@ object StageMap {
         "holding zombie",
         "kernel_state_corrupted",
         "no successful plant",
+        "parked (reboot required)",
     )
 
     /** 明确的内核异常。 */

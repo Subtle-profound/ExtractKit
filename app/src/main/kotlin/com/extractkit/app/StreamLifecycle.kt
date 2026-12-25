@@ -70,8 +70,10 @@ internal object StreamLifecycle {
             "EK_ID=" + qid,
             "EK_DIR=" + quote(DIR),
             "EK_PID=\"\$EK_DIR/\$EK_ID.pid\"",
+            // 9.769: 只在真正需要托管时建目录，并在每次用完自己的 pid 文件后尝试 rmdir；
+            // rmdir 只会删除空目录，绝不碰其它并发流或用户文件。
             "if mkdir -p \"\$EK_DIR\" 2>/dev/null; then chmod 700 \"\$EK_DIR\" 2>/dev/null; : > \"\$EK_PID\" 2>/dev/null; fi",
-            "if [ ! -f \"\$EK_PID\" ] || [ ! -w \"\$EK_PID\" ]; then exec sh -c " + qcmd + "; fi",
+            "if [ ! -f \"\$EK_PID\" ] || [ ! -w \"\$EK_PID\" ]; then rmdir \"\$EK_DIR\" 2>/dev/null; exec sh -c " + qcmd + "; fi",
             // setsid 若需要 fork，$! 指向立刻退出的包装进程；让内层 sh 先把自己的 $$ 写进 sidecar 文件再 exec 原命令。
             "rm -f \"\$EK_PID.inner\" 2>/dev/null",
             "if command -v setsid >/dev/null 2>&1; then setsid sh -c 'echo \$\$ > \"\$1\"; exec sh -c \"\$2\"' sh \"\$EK_PID.inner\" " + qcmd + " & else sh -c " + qcmd + " & fi",
@@ -87,6 +89,7 @@ internal object StreamLifecycle {
             "wait \"\$EK_CHILD\"",
             "EK_RC=\$?",
             "rm -f \"\$EK_PID\" \"\$EK_TMP\" \"\$EK_PID.inner\" 2>/dev/null",
+            "rmdir \"\$EK_DIR\" 2>/dev/null || :",
             "exit \$EK_RC",
         ).joinToString("\n")
     }
@@ -108,11 +111,11 @@ internal object StreamLifecycle {
             "ek_start() { sed 's/.*) //' \"/proc/\$1/stat\" 2>/dev/null | cut -d' ' -f20; }",
             "ek_field() { sed 's/.*) //' \"/proc/\$1/stat\" 2>/dev/null | cut -d' ' -f\"\$2\"; }",
             "ek_emit() { echo \"EKTERM id=\$EK_ID \$*\"; }",
-            "ek_cleanup() { rm -f \"\$EK_PID\" \"\$EK_PID\".tmp.* 2>/dev/null; }",
-            "ek_rmtmp() { rm -f \"\$EK_PID\".tmp.* 2>/dev/null; }",
+            "ek_cleanup() { rm -f \"\$EK_PID\" \"\$EK_PID\".tmp.* 2>/dev/null; rmdir \"\$EK_DIR\" 2>/dev/null || :; }",
+            "ek_rmtmp() { rm -f \"\$EK_PID\".tmp.* 2>/dev/null; rmdir \"\$EK_DIR\" 2>/dev/null || :; }",
             "i=0",
             "while [ ! -s \"\$EK_PID\" ] && [ \"\$i\" -lt 10 ]; do sleep 0.1 2>/dev/null || sleep 1; i=\$((i + 1)); done",
-            "if [ ! -s \"\$EK_PID\" ]; then ek_emit \"result=no-pidfile\"; exit 0; fi",
+            "if [ ! -s \"\$EK_PID\" ]; then ek_rmtmp; rmdir \"\$EK_DIR\" 2>/dev/null || :; ek_emit \"result=no-pidfile\"; exit 0; fi",
             "LINE=\$(head -n 1 \"\$EK_PID\" 2>/dev/null)",
             "case \"\$LINE\" in \"EKSTREAM1 id=\$EK_ID \"*) : ;; *) ek_emit \"result=pidfile-mismatch\"; exit 0 ;; esac",
             "W=; C=; G=; B=; WS=; CS=",

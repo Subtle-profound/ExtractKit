@@ -63,9 +63,25 @@ internal object WacomCalibStore {
         }
     }
 
+    /** Decode without silently replacing malformed UTF-8 (the C reader requires real JSON text). */
+    private fun validUtf8(bytes: ByteArray): String? {
+        val s = String(bytes, Charsets.UTF_8)
+        return if (s.toByteArray(Charsets.UTF_8).contentEquals(bytes)) s else null
+    }
+
+    /** Only a complete profile for this exact build may enter or leave the persistent cache. */
+    internal fun usableProfile(bytes: ByteArray, kernel: String): String? {
+        if (bytes.isEmpty() || bytes.size > WacomCalib.MAX_PROFILE_BYTES) return null
+        val text = validUtf8(bytes) ?: return null
+        val rel = releaseIn(bytes) ?: return null
+        if (!RelMatch.same(rel, kernel) || WacomCalib.validate(text).isNotEmpty()) return null
+        return text
+    }
+
     fun save(ctx: Context, release: String, json: String): File? {
         if (release.isBlank()) return null
         val bytes = json.toByteArray(Charsets.UTF_8)
+        if (usableProfile(bytes, release) == null || releaseIn(bytes) != release) return null
         return try {
             dir(ctx).mkdirs()
             val f = fileFor(ctx, release)
@@ -88,14 +104,14 @@ internal object WacomCalibStore {
         if (exact.isFile) {
             val bytes = runCatching { exact.readBytes() }.getOrNull()
             val rel = bytes?.let { releaseIn(it) }
-            if (bytes != null && rel != null && RelMatch.same(rel, kernel)) return bytes
+            if (bytes != null && rel != null && RelMatch.same(rel, kernel) && usableProfile(bytes, kernel) != null) return bytes
         }
         val all = dir(ctx).listFiles { f -> f.isFile && f.name.startsWith("p-") && f.name.endsWith(".json") }
             ?: return null
         for (f in all) {
             val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
             val rel = releaseIn(bytes) ?: continue
-            if (RelMatch.same(rel, kernel)) return bytes
+            if (RelMatch.same(rel, kernel) && usableProfile(bytes, kernel) != null) return bytes
         }
         return null
     }
@@ -113,7 +129,13 @@ internal object WacomCalibStore {
         val files = dir(ctx).listFiles { f -> f.isFile && f.name.startsWith("p-") && f.name.endsWith(".json") }
             ?: return emptyList()
         return files.sortedByDescending { it.lastModified() }
-            .mapNotNull { f -> runCatching { releaseIn(f.readBytes()) }.getOrNull() }
+            .mapNotNull { f ->
+                runCatching {
+                    val bytes = f.readBytes()
+                    val release = releaseIn(bytes) ?: return@runCatching null
+                    if (usableProfile(bytes, release) == null) null else release
+                }.getOrNull()
+            }
             .distinct()
     }
 
@@ -135,6 +157,7 @@ internal object WacomCalibStore {
      */
     fun saveSyms(ctx: Context, release: String, text: String): File? {
         if (release.isBlank()) return null
+        if (WacomSyms.validate(text, release).isNotEmpty()) return null
         return try {
             symsDir(ctx).mkdirs()
             val f = symsFile(ctx, release)
@@ -145,21 +168,27 @@ internal object WacomCalibStore {
         }
     }
 
-    /** 9.407: 表头 release 与这台机同一 build 就给（全串优先，其次 RelMatch）。 */
+    /** The C header check is exact; avoid returning a cached table for a different release string. */
+    private fun usableSyms(bytes: ByteArray, kernel: String): ByteArray? {
+        if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return null
+        val text = validUtf8(bytes) ?: return null
+        return if (WacomSyms.validate(text, kernel).isEmpty()) bytes else null
+    }
+
     fun symsFor(ctx: Context, kernel: String): ByteArray? {
         if (kernel.isBlank()) return null
         val exact = symsFile(ctx, kernel)
         if (exact.isFile) {
             val bytes = runCatching { exact.readBytes() }.getOrNull()
             val rel = bytes?.let { symsReleaseIn(it) }
-            if (bytes != null && rel != null && RelMatch.same(rel, kernel)) return bytes
+            if (bytes != null && rel != null && rel == kernel) usableSyms(bytes, kernel)?.let { return it }
         }
         val all = symsDir(ctx).listFiles { f -> f.isFile && f.name.startsWith("s-") && f.name.endsWith(".txt") }
             ?: return null
         for (f in all) {
             val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
             val rel = symsReleaseIn(bytes) ?: continue
-            if (RelMatch.same(rel, kernel)) return bytes
+            if (rel == kernel) usableSyms(bytes, kernel)?.let { return it }
         }
         return null
     }

@@ -203,8 +203,13 @@ object BootImage {
             if (typeOff + typeLen > strOff) continue
             val total = hdrLen + strOff + strLen
             if (total <= 0L || total > Int.MAX_VALUE.toLong()) continue
-            if (at.toLong() + total > image.size.toLong()) continue
-            val blob = image.copyOfRange(at, at + total.toInt())
+            // Trimmed debug-string tails are legal in release boot Images: types are complete,
+            // string suffix is absent. Zero-pad only the missing tail, never missing types.
+            val typesEnd = at.toLong() + hdrLen + typeOff + typeLen
+            if (at.toLong() + total > image.size.toLong() && typesEnd > image.size.toLong()) continue
+            val blob = ByteArray(total.toInt())
+            val available = minOf(total.toInt(), image.size - at)
+            System.arraycopy(image, at, blob, 0, available)
             // 与 symtool.parse_btf 相同的逐记录校验；半截/未知 kind/坏字符串的候选继续往后找。
             try {
                 Btf.parse(blob)

@@ -63,7 +63,7 @@ internal object Ek143204Table {
         Entry("6.6.118-android15-8-g554929766a0d-abogki544555896-4k", "ek143204-554929766a0d.json", upstreamVerified = false),
         Entry("6.6.118-android15-8-ga812a1946391-abogki576098434-4k", "ek143204-a812a1946391.json", upstreamVerified = false),
         Entry("6.6.118-android15-8-gf17133276a57-abogki518694926-4k", "ek143204-f17133276a57.json", upstreamVerified = false),
-        Entry("6.6.139-android15-8-g160d27909d27-abogki586174352-4k", "ek143204-160d27909d27.json", upstreamVerified = false),
+        Entry("6.6.139-android15-8-g160d27909d27-abogki586174352-4k", "ek143204-160d27909d27.json", upstreamVerified = true),
         Entry("6.12.58-android16-6-g42fcf008ff5c-abogki504518581-4k", "ek143204-42fcf008ff5c.json", upstreamVerified = false),
         Entry("6.12.58-android16-6-g142ddad31e60-abogki576095858-4k", "ek143204-142ddad31e60.json", upstreamVerified = false),
         Entry("6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k", "ek143204-pd2618-gdf8d34.json", upstreamVerified = true),

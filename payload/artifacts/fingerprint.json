@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "note": "出厂原生资产的指纹基线。size/sha256 由 tools/check-artifacts.py --write 维护；required/forbidden 是人工研判的不变量。9.740：非 53361 链各由自身引擎在 uid=0 + Permissive 窗口清零 sig_enforce；地址只取完整符号表或 /proc/kallsyms，不读链路 profile。ek-loader sigclear 只做全表可见性核对与 sysfs 尝试，失败即拒绝，不再 fork 引擎。EK-53361 仅随 53361 链供其 post 自清和自身 kaslrleak；99235 内置独立 UHID KASLR 泄漏与 tracefs 保留高位写。独立 ek-extractko 由 payload/src/extractko 构建，不复用运行时引擎；不含装载/注册/权限写。",
+  "note": "出厂原生资产的指纹基线。size/sha256 由 tools/check-artifacts.py --write 维护；required/forbidden 是人工研判的不变量。9.740：非 53361 链各由自身引擎在 uid=0 + Permissive 窗口清零 sig_enforce；地址只取完整符号表或 /proc/kallsyms，不读链路 profile。ek-loader sigclear 只做全表可见性核对与 sysfs 尝试，失败即拒绝，不再 fork 引擎。EK-53361 仅随 53361 链供其 post 自清和自身 kaslrleak；99235 内置独立 UHID KASLR 泄漏与 tracefs 保留高位写。独立 ek-extractko 由 payload/src/extractko 构建，不复用运行时引擎；不含装载/注册/权限写。 9.758：新增 EK-97935 tracefs hist UAF 引擎指纹；只允许 uid=0+euid=0 且 enforce 可读为 0/1 后经 EXTRACTKIT_FINALIZE_SH 交唯一最终器，不含模块装载或管理器解析。",
   "artifacts": [
     {
       "path": "payload/ek53361/EK-53361",
-      "size": 611120,
-      "sha256": "8b2cd065ebfe1eaabdf57e2b234636022422e73dc0b826618b8f8fc55f52fafd",
+      "size": 615208,
+      "sha256": "579691f956aa77847ce0fb58be4c1c19c6f2ac3acc88225470860e7464042334",
       "origin": "ExtractKit-53361 完整 Rust 源 payload/src/ek53361；9.740 自身 post 在 uid=0 + Permissive 后以全表查询的链接地址驱动 sigclear（skb dataref 32 位递减），清零并回读后交统一 finalizer；extractko.rs 由独立辅助二进制共享源码编译；Rust release LTO/strip 双次一致",
       "reproducible": "yes",
       "required": [
@@ -30,8 +30,8 @@
     },
     {
       "path": "payload/ek99235/ek99235",
-      "size": 389136,
-      "sha256": "5c7f9cb540f7804e8e5d51b94fbcdfc5a6c6e2b2e3db6fb3cf942f704c98c2b0",
+      "size": 386640,
+      "sha256": "afd57ec9d587ffa7eab70a0e62eb491ab983c2909ac1c3b2d5240cd58227f064",
       "origin": "CVE-2026-99235 完整 Rust 源 payload/src/ek99235；9.740 内置自研 UHID KASLR 泄漏，自有 sigclear 仅从全表/ /proc 取址，以 tracefs H2 一次性写保留高 7 字节并清 sig_enforce 低字节，回读后 sh -c CVE99235_CMD 交统一 finalizer，撤旧凭据；Rust release LTO/strip 双次一致",
       "reproducible": "yes",
       "required": [
@@ -55,39 +55,49 @@
     },
     {
       "path": "payload/ek99491tracefs/ek99491tracefs-6.6",
-      "size": 377200,
-      "sha256": "10c862691c6bbae8a045480aa90a4f261175436ca00ee665bbd20b9fb0d32178",
-      "origin": "payload/src/ek99491 C 源（exp.c + handoff.c + 共用 ksyms_lookup.h）；9.732 去掉启动预检，9.740 在自身 uid=0 + Permissive 窗口读回 32 位原值，经 uinput EV_ABS 写保留高 3 字节并清 sig_enforce，回读后 oracle_shutdown 并交 finalizer；NDK r27b 静态 strip 双次一致",
+      "size": 131704,
+      "sha256": "e9d6d715f0a4a8edf00e0e8941e9d68ac543b26500b9953fe3bcea7f771e3170",
+      "origin": "payload/src/ek99491：恢复 git HEAD 的完整上游 Aoki-Shinshi tracefs non-mainline 引擎（exp.c + 上游 ko_patch.c + ksu_boot.c 三对象）；kmem 泄漏后以 pchain/uchain/uinput carrier + oracle 回收验证写 cred/caps，成功后交 ExtractKit 外部唯一 finalizer；私有 direct-vals/ambient writer 与 handoff.c 已删除。全表/proc 地址清零 sig_enforce 并回读，NDK r29 API24 PIE strip 双次一致",
       "reproducible": "yes",
       "required": [
         "[+] ksu ready",
         "EK_FINALIZE_SH",
-        "tracefs",
         "SIGCLEAR=off_primitive",
-        "[*] sigclear: word="
+        "--mode=tracefs",
+        "PARKED (reboot required)",
+        "[-] cred leak failed",
+        "child ids zeroed",
+        "oracle miss; verified fallback burst",
+        "[-] ksu: finalizer did not complete"
       ],
       "forbidden": [
+        "EXTRACTKIT_FINALIZE_SH",
+        "direct vals path",
+        "verify=sysfs0",
+        "real uid did not become zero",
+        "permissive window not proven",
+        "exec capability boundary incomplete",
         "ko-syms precheck",
         "ko symbol check moved to ek-loader",
         "ko_syms_check",
-        "finit_module",
         "EK-53361",
         "ek53361",
-        "kaslrleak"
+        "kaslrleak",
+        "ksu.cfg"
       ]
     },
     {
       "path": "payload/ek143204/uar",
       "size": 337488,
-      "sha256": "27366ce44719e010ff9350fee3a2423a4af4d6dae1d3e502f12107522c43b17c",
+      "sha256": "edf4211bd4d579c7568a3cd7ed412a8381bdfe5c06f39d33572117166f5b5235",
       "origin": "AwesomeHyper/CVE-2026-143204（GPL-2.0）+ payload/src/ek143204 保护性补丁；9.740 在窗口验证后自行从全表/ /proc 查 sig_enforce，以 stage B 32 位减一保留高位清零并回读，再交 EK_FINALIZE_SH；统一收尾无链内装载/注册；NDK 静态 strip 双次一致",
       "reproducible": "yes",
       "required": [
         "CVE-2026-143204",
         "EK_FINALIZE_SH",
         "FINALIZER_FAIL",
-        "uid=0 enforce=0",
-        "handoff verified",
+        "uid=0 euid=0 enforce=%c capeff=%#",
+        "[+] uid=0 handoff verified",
         "--profile",
         "SIGCLEAR=off_primitive",
         "SIGCLEAR=already_zero"
@@ -105,6 +115,30 @@
         "EK-53361",
         "ek53361",
         "kaslrleak"
+      ]
+    },
+    {
+      "path": "payload/ek143204/uar-honor",
+      "size": 429552,
+      "sha256": "96c5b28a3e31a520d12ffdadeea4e49241f8dd583b4380a432603849822519a5",
+      "origin": "zxcvbnm23333/CVE-2026-143204-honor-6.6.139-unprivileged（GPL-2.0-only，commit be6cbd9fc045bba0eb0d92e394dc38d92b7239ca）完整 C 源码 payload/src/ek143204-honor；9.764 仅对官方 Honor 6.6.139 g160 档案启用，裁剪 helper/链内装载，实测 uid=0 + enforce 0或1 可读后 fork/exec EK_FINALIZE_SH，父进程驻留保活危险对象；NDK r27b 静态 strip 双次逐字节一致",
+      "reproducible": "yes",
+      "required": [
+        "CVE-2026-143204",
+        "EK_FINALIZE_SH",
+        "FINALIZER_FORKED",
+        "[+] window verified: uid=0 euid=0 enforce=%c capeff=%s",
+        "/system/bin/sh",
+        "--hybrid"
+      ],
+      "forbidden": [
+        "helper-marker.txt",
+        "ksu_late_load",
+        "finit_module",
+        "UAR_POST_SH",
+        "--allow-shell",
+        "finit_module",
+        "[!] gate a="
       ]
     },
     {
@@ -148,6 +182,28 @@
         "delete_module",
         "EK53361"
       ]
+    },
+    {
+      "path": "payload/ek97935/bin/ek97935",
+      "size": 2086984,
+      "sha256": "642d184d5b37a03a4accd87edfb492d70483d7a6d158a89b2a4d7be3506e73da",
+      "origin": "payload/src/ek97935 完整 C 源（cve97935.c、profile.c、profile.h）与 tools/rebuild-97935.sh；上游 GPL-2.0-only，适配后剥离管理器解析、kallsyms 视图、模块装载与 endgame，仅在 uid=0+euid=0+enforce=0 后调用 EXTRACTKIT_FINALIZE_SH 并驻留维持伪造对象。静态链接，双次重编逐字节一致。",
+      "required": [
+        "EK97935_ROOT_WINDOW uid=0 euid=0 enforce=%d",
+        "EK97935_HOLD",
+        "EXTRACTKIT_FINALIZE_SH",
+        "FINALIZER_FAIL"
+      ],
+      "forbidden": [
+        "finit_module",
+        "ksu_late_load",
+        "resolve_manager",
+        "LATE_LOAD_END",
+        "--allow-shell",
+        "/proc/modules",
+        "endgame_result"
+      ],
+      "reproducible": "yes"
     }
   ]
 }

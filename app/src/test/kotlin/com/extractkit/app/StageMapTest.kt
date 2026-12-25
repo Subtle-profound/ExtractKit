@@ -3,6 +3,7 @@ package com.extractkit.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -165,5 +166,14 @@ class StageMapTest {
         // 形如 "[5/10] 写原语落地"：下标从 1 开始、总数为 10
         val label = StageMap.label(reclaim)
         assertEquals("[${reclaim.order + 1}/10] ${reclaim.title}", label)
+    }
+
+    @Test
+    fun upstreamTracefsParkedLineIsRecognizedAsParked() {
+        // 上游失败后留在 armed 状态，必须立即终止等待，不能误判成普通 EOF。
+        val hit = StageMap.classify("[-] cred writes did not land; PARKED (reboot required)")
+        assertNotNull(hit)
+        assertTrue(hit!!.parked)
+        assertNull(hit.stage)
     }
 }

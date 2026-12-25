@@ -113,10 +113,11 @@ class CalibrationModelTest {
     // 9.702：六条链展示与动态适配联动的纯契约（不依赖 Android 运行时）。
     @Test
     fun chainNamesCoverAllSixChainsInStableOrder() {
-        assertEquals(5, CHAIN_NAMES.size)
-        assertEquals("53361 AF_UNIX GC", CHAIN_NAMES[0])
-        assertEquals("98260 POSIX-timer", CHAIN_NAMES[4])
-        assertEquals("53361 AF_UNIX GC,99235 tracefs,99491 Wacom,143204 OOO-queue,98260 POSIX-timer", CHAIN_NAMES.joinToString(","))
+        assertEquals(6, CHAIN_NAMES.size)
+        assertEquals("CVE-2026-53361", CHAIN_NAMES[0])
+        assertEquals("CVE-2026-97935", CHAIN_NAMES[5])
+        assertEquals("CVE-2026-53361,CVE-2026-99491,CVE-2026-99235,CVE-2026-143204,CVE-2026-98260,CVE-2026-97935", CHAIN_NAMES.joinToString(","))
+        assertTrue(CHAIN_NAMES.none { it.contains("·") || it.contains("内核提权") })
     }
 
     // 9.741：标定页只展示统一的链路可跑/不可跑，不再输出旧结论文案。

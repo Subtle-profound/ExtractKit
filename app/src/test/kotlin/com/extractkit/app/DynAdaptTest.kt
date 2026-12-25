@@ -23,14 +23,14 @@ class DynAdaptTest {
         val p = payload()
         val files = File(p, "profiles").listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".profile") }
         assertEquals(Ek98260Runner.SUPPORTED.toSet(), files.mapNotNull { Ek98260Profiles.parse(it.readBytes())?.get("release") }.toSet())
-        assertEquals(23, files.size)
+        assertEquals(30, files.size)
     }
 
     @Test fun `official source keeps fake root then hands only to ExtractKit finalizer`() {
         val t = File(src(), "timer.c").readText()
         assertTrue(t.contains("EXTRACTKIT_FINALIZE_SH"))
         assertTrue(t.contains("/sys/fs/selinux/enforce"))
-        assertTrue(t.contains("[+] EK98260_ROOT_WINDOW uid=0 euid=0 enforce=0"))
+        assertTrue(t.contains("[+] EK98260_ROOT_WINDOW uid=0 euid=0 enforce=%d"))
         assertTrue(t.contains("execve(\"/system/bin/sh\", av, environ)"))
         assertTrue(t.contains("[+] plant%d slide=0x%llx"))
         assertTrue(t.contains("!getenv(\"EXTRACTKIT_FINALIZE_SH\") && write_ksu_script()"))
@@ -38,9 +38,18 @@ class DynAdaptTest {
         assertTrue(t.indexOf("EK98260_ROOT_WINDOW") < t.indexOf("execve(\"/system/bin/sh\", av, environ)"))
     }
 
+    @Test fun `credential re-exec preserves the profile and finalizer environment`() {
+        val t = File(src(), "timer.c").readText()
+        val child = t.substring(t.indexOf("const char *cmode = shell_mode"), t.indexOf("_exit(127)", t.indexOf("const char *cmode = shell_mode")))
+        assertTrue(child.contains("extern char **environ"))
+        assertTrue(child.contains("execve(\"/proc/self/exe\", av, environ)"))
+        assertFalse(child.contains("PATH=/system/bin:/system/xbin"))
+        assertFalse(child.contains("execve(\"/proc/self/exe\", av, ep)"))
+    }
+
     @Test fun `kept assets are official timer prep and thin scripts only`() {
         val names = Ek98260Runner.BUNDLED_NAMES
-        assertEquals(setOf("ek98260", "ek98260prep", "ek98260_common.sh", "ek98260_chain.sh"), names.toSet())
+        assertEquals(setOf("ek98260", "ek98260prep", "ek98260_chain.sh"), names.toSet())
         val bin = File(payload(), "bin")
         assertEquals(setOf("ek98260", "ek98260prep"), bin.listFiles()!!.map { it.name }.toSet())
         assertTrue(File(bin, "ek98260").readBytes().take(4).toByteArray().contentEquals(byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte())))
@@ -52,7 +61,7 @@ class DynAdaptTest {
         assertTrue(text.contains("case \"\$LMODE\" in kopatch|lateload"))
         assertTrue(text.contains("EXTRACTKIT_FINALIZE_SH"))
         assertTrue(text.contains("\"\$EXP\" fake"))
-        assertTrue(text.contains("EK98260_ROOT_WINDOW uid=0 euid=0 enforce=0"))
+        assertTrue(text.contains("EK98260_ROOT_WINDOW uid=0 euid=0 enforce=[01]"))
         assertTrue(text.contains("EK_FINALIZE=OK mode=\$LMODE mgr=\$PKG enforce=1 registered=verified"))
         assertTrue(text.contains("fail finalize_unverified"))
         assertFalse(text.contains("finit_module"))

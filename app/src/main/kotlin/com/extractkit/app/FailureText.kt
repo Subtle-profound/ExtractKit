@@ -83,7 +83,7 @@ internal fun failHeadline(stage: String): String = when {
     stage.startsWith("EK99235_") ->
         EK99235_SHORT[stage.removePrefix("EK99235_")] ?: ("EK-99235 " + stage.removePrefix("EK99235_"))
     stage == "WACOM_UNSUPPORTED" -> "内核不支持"
-    stage == "WACOM_UNMATCHED" -> "无内核匹配"
+    stage == "WACOM_UNMATCHED" -> "未适配·去标定"
     stage.startsWith("WACOM_") -> "内核不匹配"
     else -> "链路失败"
 }

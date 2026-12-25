@@ -36,6 +36,8 @@ internal object Ek143204 {
     const val DIR = "/data/local/tmp/ek143204"
 
     private const val UAR_ASSET = "payload/ek143204/uar"
+    /** Honor 6.6.139 官方档案专用：完整上游 C 源码经 ExtractKit 边界改造后静态重建。 */
+    private const val HONOR_UAR_ASSET = "payload/ek143204/uar-honor"
     private const val RUN_ASSET = "payload/ek143204/ek143204_run.sh"
     /** 与 99491/99235 共用同一份 stage（不复制，避免两处实现漂移）。 */
     private const val STAGE_ASSET = "stage/ksu_stage.sh"
@@ -59,6 +61,13 @@ internal object Ek143204 {
     private fun asset(ctx: Context, name: String): ByteArray? =
         runCatching { ctx.assets.open(name).use { it.readBytes() } }.getOrNull()
 
+    /** 只读随包官方档案并通过 75 键门；不读 filesDir 的旧格式缓存。 */
+    internal fun honorProfile(ctx: Context, kernel: String): ByteArray? {
+        if (!EkHonorProfile.isHonor(kernel)) return null
+        val bytes = asset(ctx, EkHonorProfile.ASSET) ?: return null
+        return if (EkHonorProfile.parse(bytes, kernel) != null) bytes else null
+    }
+
     suspend fun run(
         ctx: Context,
         managerPkg: String,
@@ -68,8 +77,12 @@ internal object Ek143204 {
         onPhase: ((RunPhase) -> Unit)? = null,
         loaderMode: String = "lateload",
     ): Outcome {
-        val uar = asset(ctx, UAR_ASSET)
-            ?: return Outcome(false, "EK143204_NO_UAR", "apk 里缺少 $UAR_ASSET")
+        // 新引擎的全部常量只对官方 Honor 6.6.139 g160 档案成立；其余内核仍由旧引擎处理。
+        val honor = EkHonorProfile.isHonor(kernel)
+        val engine = if (honor) "honor" else "legacy"
+        val engineAsset = if (honor) HONOR_UAR_ASSET else UAR_ASSET
+        val uar = asset(ctx, engineAsset)
+            ?: return Outcome(false, "EK143204_NO_UAR", "apk 里缺少 $engineAsset")
         val runTpl = asset(ctx, RUN_ASSET)
             ?: return Outcome(false, "EK143204_NO_RUN", "apk 里缺少 $RUN_ASSET")
         val stage = asset(ctx, STAGE_ASSET)
@@ -89,12 +102,18 @@ internal object Ek143204 {
             return Outcome(false, "EK143204_NO_MANAGER", "没有根管理器包名，装不了 ksud")
         }
 
-        // profile 两个来源（9.690 用户 m12731 恢复全内核表）：本机标定生成的那份优先，其次才是随包的 28 条内置表。
-        // 两者都只认 uname -r 全串相等 —— 上游 profile.c 就是 strcmp，近似匹配会被它自己拒跑。
-        val hit = Ek143204Table.forRelease(kernel)
-        val localProf = Ek143204Store.bytesFor(ctx, kernel)
+        // Honor g160 用完整 C 源，只吃自己的 75 键档案；其余 release 仍先本地 legacy 再旧表。
+        // 所有来源都只认 uname -r 全串相等 —— 上游 profile.c 就是 strcmp，近似匹配会被它自己拒跑。
+        val hit = if (honor) null else Ek143204Table.forRelease(kernel)
+        val localProf = if (honor) null else Ek143204Store.bytesFor(ctx, kernel)
         val profLabel: String
         val prof: ByteArray = when {
+            honor -> {
+                val official = honorProfile(ctx, kernel)
+                    ?: return Outcome(false, "EK143204_HONOR_PROFILE", "143204：Honor 官方 75 键档案缺失、损坏或与 $kernel 不匹配")
+                profLabel = "Honor 官方源档案 · " + kernel
+                official
+            }
             localProf != null -> {
                 profLabel = "本机标定 · " + Ek143204Store.releaseIn(localProf).orEmpty().take(40)
                 localProf
@@ -122,7 +141,7 @@ internal object Ek143204 {
             finalizeSha = sha256Hex(fin),
         ).toByteArray(Charsets.UTF_8)
 
-        log("· ek143204: 内核 $kernel → profile $profLabel")
+        log("· ek143204: 内核 $kernel → profile $profLabel · 引擎 $engine")
         log("· ek143204: uar ${uar.size} B / profile ${prof.size} B / run ${run.size} B / stage ${stage.size} B / finalizer ${fin.size} B")
         log("· ek143204: 管理器 $managerPkg（装载器 $mode；注册走 stage/ksu_stage.sh，与其余五链同一份）")
         log("· ek143204: 全符号表 " + ksyms.size + " B（kopatch / 装载器清零共用）")
@@ -158,7 +177,8 @@ internal object Ek143204 {
         onPhase?.invoke(RunPhase.EXEC)
         val symsEnv = "EXTRACTKIT_SYMS=" + shellWord(symsPath) + " "
         val cmd = symsEnv + "EK143204_MGR=" + shellWord(managerPkg) + " EK143204_DIR=" + DIR +
-            " EK143204_LOADER=" + mode + " EK143204_TIMEOUT=" + (DEADLINE_SEC - 60) + " sh $RUN"
+            " EK143204_LOADER=" + mode + " EK143204_ENGINE=" + engine +
+            " EK143204_TIMEOUT=" + (DEADLINE_SEC - 60) + " sh $RUN"
         val session = Shell.stream(cmd, tracked = true)
             ?: return Outcome(false, "EK143204_NO_SHELL", Shell.error() ?: "UserService 未连接")
 
@@ -205,7 +225,10 @@ internal object Ek143204 {
                 }
                 log(line)
                 when {
-                    line.startsWith("EK143204_RESULT=") -> result = line.removePrefix("EK143204_RESULT=")
+                    line.startsWith("EK143204_RESULT=") -> {
+                        result = line.removePrefix("EK143204_RESULT=")
+                        break
+                    }
                     line.startsWith("EK143204_") -> notes.appendLine(line)
                     line.startsWith("· 等待") -> onStage("143204 载荷运行中" + line.removePrefix("· 等待").substringBefore("："))
                     line.contains("EK-FINAL") -> onStage("143204 统一收尾")
@@ -214,7 +237,9 @@ internal object Ek143204 {
         } finally {
             cleanupQuietly { reader.interrupt() }
             val cleanEof = eof && readError.get() == null
-            if (cleanEof) cleanupQuietly { session.close() } else cleanupQuietly { session.terminate() }
+            // 引擎在 uid=0 后驻留保活危险对象，shell 已给出裁决时不能 terminate 驻留进程；
+            // 只关闭本地会话。真正的失败只能来自裁决缺失或 finalizer 的明确失败行。
+            if (result.isNotEmpty() || cleanEof) cleanupQuietly { session.close() } else cleanupQuietly { session.terminate() }
         }
 
         readError.get()?.let {

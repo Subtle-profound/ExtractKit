@@ -45,12 +45,12 @@ class Ek143204Test {
         assertNull(Ek143204Table.forRelease(vivo + " "))
         assertNull(Ek143204Table.forRelease(""))
         assertNull("本机 5.15.180 是另一颗内核，HAN-Root 只给了参数表没给我们的符号", Ek143204Table.forRelease("5.15.180-android13-8-g1c54d617912d"))
-        assertEquals("28 = 1 上游 + 27 本机生成", 28, Ek143204Table.ENTRIES.size)
-        assertEquals("1 条上游发布", 1, Ek143204Table.upstreamCount())
-        assertEquals("27 条本机生成", 27, Ek143204Table.generatedCount())
+        assertEquals("28 = 2 上游 + 26 本机生成", 28, Ek143204Table.ENTRIES.size)
+        assertEquals("2 条上游发布：vivo PD2618 与 Honor PTP-AN10", 2, Ek143204Table.upstreamCount())
+        assertEquals("26 条本机生成", 26, Ek143204Table.generatedCount())
         assertEquals(
-            "上游只剩 vivo PD2618 这一份",
-            setOf("ek143204-pd2618-gdf8d34.json"),
+            "上游只有 vivo PD2618 与 Honor PTP-AN10 两份",
+            setOf("ek143204-pd2618-gdf8d34.json", "ek143204-160d27909d27.json"),
             Ek143204Table.ENTRIES.filter { it.upstreamVerified }.map { it.file }.toSet(),
         )
         assertFalse("g5489 不在表里", Ek143204Table.ENTRIES.any { it.file.contains("g5489") })
@@ -123,6 +123,28 @@ class Ek143204Test {
     }
 
     @Test
+    fun generatedProfileEmitsHighHeapAddressesAsCParserAcceptedStrings() {
+        val btf = Btf.parse(File("src/test/resources/g17aaa32c57d4.btf").readBytes())
+        val layout = EkProfileForge.structure143204(btf)!!
+        assertEquals("-549755813888", layout["heap_va_min"])
+        assertEquals("-274877906944", layout["heap_va_max"])
+        val table = mapOf(
+            "anon_pipe_buf_ops" to 0x10L, "sock_ofree" to 0x20L, "selinux_state" to 0x30L,
+            "module_notify_list" to 0x40L, "tracepoint_sys_exit" to 0x50L,
+        )
+        val json = EkProfileForge.forge143204("6.6.118-android15-8-g554929766a0d-abogki544555896-4k", table, layout)!!
+        assertTrue(json, json.contains("\"heap_va_min\": \"0xffffff8000000000\""))
+        assertTrue(json, json.contains("\"heap_va_max\": \"0xffffffc000000000\""))
+        assertFalse("pj_apply_num rejects minus tokens", json.contains(": -"))
+        val bytes = json.toByteArray(Charsets.UTF_8)
+        assertNotNull("current generated profile must pass the cache gate", Ek143204Store.usableProfile(bytes, "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"))
+        val stale = json.replace("\"0xffffff8000000000\"", "-549755813888")
+        assertNull("old negative heap token must be rejected", Ek143204Store.usableProfile(stale.toByteArray(Charsets.UTF_8), "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"))
+        assertNull(Ek143204Store.usableProfile(json.replace("  \"cred_uid_off\": 4,\n", "").toByteArray(Charsets.UTF_8), "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"))
+        assertNull(Ek143204Store.usableProfile(bytes, "6.6.118-android15-8-g554929766a0b-abogki544555896-4k"))
+    }
+
+    @Test
     fun renderRunFillsOnlySixtyFourLowerHex() {
         val tmpl = asset("payload/ek143204/ek143204_run.sh").readText()
         val sha = "0123456789abcdef".repeat(4)
@@ -146,8 +168,12 @@ class Ek143204Test {
         assertTrue(sh.contains("EK143204_RESULT=OK ok=1"))
         assertTrue(sh.contains("EK143204_RESULT=FAIL ok=0 why="))
         assertTrue("没有起 uar", sh.contains("--profile"))
-        assertTrue("没有回收 uar", sh.contains("kill -9"))
-        // 9.719：链内 post 已删，驱动只认 uar.log 四件套；/proc/modules 不再参与判定。
+        // 9.764：父引擎在 uid=0 后驻留保活危险对象，普通 uid 的 kill -9 既不可靠也会截断
+        // finalizer 会话；驱动只读日志和裁决，不靠杀掉引擎声称清理成功。
+        assertFalse("不得用 kill -9 截断驻留引擎", sh.contains("kill -9"))
+        assertTrue("必须切换到 Honor 官方档案的 hybrid 模式", sh.contains("set -- --profile \"\$D/profile.json\" --hybrid"))
+        assertTrue("引擎选择必须严格受控", sh.contains("legacy|honor"))
+        // 架构两证：实测根窗口 + 唯一 finalizer 的模块存活/enforce 恢复收据。
         assertTrue(sh.contains("EK_FINALIZE_SH"))
         assertTrue(sh.contains("export EXTRACTKIT_LOADER"))
         assertTrue(sh.contains("_ok()"))
@@ -178,6 +204,27 @@ class Ek143204Test {
     }
 
     @Test
+    fun honorHybridUsesCompleteSourceAndUnifiedFinalizer() {
+        val b = asset("payload/ek143204/uar-honor").readBytes()
+        assertEquals(429552, b.size)
+        assertEquals(0x7f, b[0].toInt() and 0xff)
+        assertEquals(2, (b[16].toInt() and 0xff) or ((b[17].toInt() and 0xff) shl 8))       // ET_EXEC
+        assertEquals(183, (b[18].toInt() and 0xff) or ((b[19].toInt() and 0xff) shl 8))     // EM_AARCH64
+        val text = String(b, Charsets.ISO_8859_1)
+        assertFalse("静态 aarch64，不依赖 Android 动态链接器", text.contains("/system/bin/linker64"))
+        assertTrue("缺少 Honor hybrid 原语标记", text.contains("HYB_START") && text.contains("CRED_ALL_OK"))
+        assertTrue("缺少根窗口实测行", text.contains("[+] window verified: uid=0 euid=0 enforce=%c capeff=%s"))
+        assertTrue("缺少共享 finalizer 入口", text.contains("EK_FINALIZE_SH") && text.contains("FINALIZER_FORKED"))
+        assertFalse("旧 helper 驻留程序不得随新引擎装载", text.contains("helper-marker.txt") || text.contains("ksud late-load"))
+        val srcDir = File("../payload/src/ek143204-honor")
+        val hybrid = File(srcDir, "hybrid_143466.c").readText()
+        assertFalse("引擎内不得再装载模块或启动 helper", hybrid.contains("h_launch_helper") || hybrid.contains("finit_module"))
+        assertFalse("不再写私有 hybrid 日志", hybrid.contains("HYBRID_LOG\", H_LOG_DEFAULT"))
+        assertTrue("必须从共享 finalizer 收尾", hybrid.contains("h_launch_finalizer") && hybrid.contains("execl(\"/system/bin/sh\", \"sh\", fin"))
+        assertTrue("完整上游源码必须可继续修改", listOf("uar_61821.c", "race_61821.inc", "hybrid_143466.c", "hybrid_143466.h", "profile.c", "profile.h").all { File(srcDir, it).isFile })
+    }
+
+    @Test
     fun uarIsAStaticAarch64Executable() {
         val b = asset("payload/ek143204/uar").readBytes()
         // uar 以上游 67,625 B 源码为底，裁掉链内旧 late-load 段、
@@ -200,8 +247,8 @@ class Ek143204Test {
         assertTrue("缺窗口失败标记", text.contains("CHAIN_FAIL"))
         assertTrue("缺收尾失败标记", text.contains("FINALIZER_FAIL"))
         assertTrue("缺统一收尾交接路径", text.contains("EK_FINALIZE_SH"))
-        assertTrue("缺窗口强证据", text.contains("[+] window verified: uid=0 euid=0 enforce=0"))
-        assertTrue("缺交接回执", text.contains("[+] uid=0 enforce=0 handoff verified"))
+        assertTrue("缺uid0窗口强证据", text.contains("[+] window verified: uid=0 euid=0 enforce=%c capeff=%#"))
+        assertTrue("缺交接回执", text.contains("[+] uid=0 handoff verified"))
         assertTrue("缺 ready", text.contains("[+] ksu ready"))
         assertFalse("不得残留链内旧 late-load", text.contains("ksu_late_load"))
         assertFalse(
@@ -268,17 +315,40 @@ class Ek143204Test {
     @Test
     fun noHeavyArtifactsAreShipped() {
         val files = dir("payload/ek143204").walkTopDown().filter { it.isFile }.toList()
-        // 9.737：旧链内 post 已删；uar 335,440 B + 驱动脚本 + 28 份内置 profile = 30 个文件。
-        assertEquals("uar + 驱动脚本 + 28 份 profile", 30, files.size)
+        // 9.764：官方 Honor 6.6.139 的完整源码引擎与旧 28 档兼容引擎同时保留；
+        // 两者按 exact release 选择，绝不把 g160 常量拿去跑别的内核。
+        assertEquals("两份引擎 + 驱动脚本 + 28 份 profile", 31, files.size)
         assertEquals(
             "profile 份数必须与内置表条数一致（多一份是死资产，少一份 Gate 会误拒）",
             Ek143204Table.ENTRIES.size,
             files.count { it.parentFile?.name == "profiles" },
         )
-        assertTrue("143204 资产总量超 420 KB", files.sumOf { it.length() } < 420_000L)
+        assertTrue("143204 资产总量超 850 KB", files.sumOf { it.length() } < 850_000L)
         assertTrue(
             "不该随包 BTF / ksyms / ko",
             files.none { it.name.endsWith(".btf") || it.name.endsWith(".ko") || it.name.startsWith("ksyms") },
         )
+    }
+
+    @Test
+    fun realHighKernelSymbolsForgeToWritableQuotedHexProfile() {
+        val btf = Btf.parse(File("src/test/resources/g17aaa32c57d4.btf").readBytes())
+        val layout = EkProfileForge.structure143204(btf)!!
+        // Canonical arm64 kernel text addresses have bit 63 set; parseSyms stores them as negative Longs.
+        val table = mapOf(
+            "anon_pipe_buf_ops" to 0xffffffc081184208UL.toLong(),
+            "sock_ofree" to 0xffffffc080693458UL.toLong(),
+            "selinux_state" to 0xffffffc0823ba418UL.toLong(),
+            "module_notify_list" to 0xffffffc08220c868UL.toLong(),
+            "tracepoint_sys_exit" to 0xffffffc082335800UL.toLong(),
+        )
+        val rel = "6.6.118-android15-8-g554929766a0d-abogki544555896-4k"
+        val json = EkProfileForge.forge143204(rel, table, layout)!!
+        assertFalse("negative symbol token is rejected by the C parser", json.contains(": -"))
+        assertTrue(json, json.contains("\"sym_sock_ofree\": \"0xffffffc080693458\""))
+        assertTrue(json, json.contains("\"sym_tracepoint_sys_exit\": \"0xffffffc082335800\""))
+        assertNotNull("real calibrator output must pass the cache gate", Ek143204Store.usableProfile(json.toByteArray(Charsets.UTF_8), rel))
+        assertNull("quoted decimal must stay rejected", Ek143204Store.usableProfile(json.replace("\"0xffffffc080693458\"", "\"12345\"").toByteArray(Charsets.UTF_8), rel))
+        assertNull("negative symbol token must stay rejected", Ek143204Store.usableProfile(json.replace("\"0xffffffc080693458\"", "-1362246568").toByteArray(Charsets.UTF_8), rel))
     }
 }

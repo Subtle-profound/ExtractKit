@@ -118,64 +118,80 @@ const REQUIRED_ADDRESSES: [&str; 7] = [
 ];
 
 impl Profile {
-    #[allow(dead_code)]
-    pub fn g142() -> Self {
+    fn empty() -> Self {
         Self {
-            release: RELEASE_G142.to_string(),
-            trace_event_reg: 0xffffffc0_8057ba20,
-            global_trace: 0xffffffc0_826040e0,
-            named_triggers: 0xffffffc0_826061f8,
-            trigger_hist_cmd: 0xffffffc0_82606710,
-            init_task: 0xffffffc0_8255dac0,
-            ok_to_free_tracepoints: 0xffffffc0_827c0e24,
-            selinux_state: 0xffffffc0_827e7a60,
-            task_cred: 0x900, task_real_cred: 0x8f8, task_tasks: 0x638, task_pid: 0x708,
-            cred_usage: 0, cred_uid: 8, cred_gid: 0x0c, cred_suid: 0x10, cred_sgid: 0x14,
-            cred_euid: 0x18, cred_egid: 0x1c, cred_fsuid: 0x20, cred_fsgid: 0x24,
-            cred_security: 0x80, cred_user: 0x88, cred_user_ns: 0x90, cred_ucounts: 0x98, cred_group: 0xa0,
-            cred_cap_inh: 0x30, cred_cap_perm: 0x38, cred_cap_eff: 0x40, cred_cap_bset: 0x48, cred_cap_amb: 0x50,
-            tef_call: 0x10, tef_tr: 0x28, tef_triggers: 0x38, tef_flags: 0x48, tef_sm_ref: 0x54, tef_tm_ref: 0x58,
-            evd_list: 0x40, evd_priv: 0x30, evd_cmdops: 0x18, evd_named: 0x58, evd_name: 0x50,
-            htd_file: 0xe0, tec_class: 0x10, tec_tp: 0x18, tec_flags: 0x60,
-            tclass_system: 0, tclass_probe: 8, tclass_reg: 0x18, tclass_fields: 0x30,
-            fef_link: 0, fef_name: 0x10, fef_type: 0x18, fef_filter_type: 0x20,
-            fef_offset: 0x24, fef_size: 0x28, fef_is_signed: 0x2c, fef_len: Some(0x30),
-            tp_name: 0, tp_static_call_key: 0x18, tp_iterator: 0x28, tp_funcs: 0x48,
-            tpf_func: 0, tpf_data: 8, tpf_prio: 0x10, tpf_stride: 0x18, cred_off: 0x400,
-        }
-    }
-
-    /// Link-time addresses and BTF layout of the target 6.6.139 kernel.
-    pub fn target() -> Self {
-        Self {
-            release: RELEASE_TARGET.to_string(),
-            trace_event_reg: 0xffffffc0_801811a8,
-            global_trace: 0xffffffc0_82236fb0,
-            named_triggers: 0xffffffc0_82239140,
-            trigger_hist_cmd: 0xffffffc0_82239658,
-            init_task: 0xffffffc0_8219e080,
-            ok_to_free_tracepoints: 0xffffffc0_823c007c,
-            selinux_state: 0xffffffc0_823db420,
-            task_cred: 0x820, task_real_cred: 0x818, task_tasks: 0x550, task_pid: 0x618,
-            cred_usage: 0, cred_uid: 8, cred_gid: 0x0c, cred_suid: 0x10, cred_sgid: 0x14,
-            cred_euid: 0x18, cred_egid: 0x1c, cred_fsuid: 0x20, cred_fsgid: 0x24,
-            cred_security: 0x80, cred_user: 0x88, cred_user_ns: 0x90, cred_ucounts: 0x98, cred_group: 0xa0,
-            cred_cap_inh: 0x30, cred_cap_perm: 0x38, cred_cap_eff: 0x40, cred_cap_bset: 0x48, cred_cap_amb: 0x50,
-            tef_call: 0x10, tef_tr: 0x28, tef_triggers: 0x38, tef_flags: 0x48, tef_sm_ref: 0x54, tef_tm_ref: 0x58,
-            evd_list: 0x40, evd_priv: 0x30, evd_cmdops: 0x18, evd_named: 0x58, evd_name: 0x50,
-            htd_file: 0xe0, tec_class: 0x10, tec_tp: 0x18, tec_flags: 0x60,
-            tclass_system: 0, tclass_probe: 8, tclass_reg: 0x18, tclass_fields: 0x30,
-            fef_link: 0, fef_name: 0x10, fef_type: 0x18, fef_filter_type: 0x20,
-            fef_offset: 0x24, fef_size: 0x28, fef_is_signed: 0x2c, fef_len: Some(0x30),
-            tp_name: 0, tp_static_call_key: 0x18, tp_iterator: 0x28, tp_funcs: 0x48,
-            tpf_func: 0, tpf_data: 8, tpf_prio: 0x10, tpf_stride: 0x18, cred_off: 0x400,
+            task_cred: 0,
+            task_real_cred: 0,
+            task_tasks: 0,
+            task_pid: 0,
+            cred_usage: 0,
+            cred_uid: 0,
+            cred_gid: 0,
+            cred_suid: 0,
+            cred_sgid: 0,
+            cred_euid: 0,
+            cred_egid: 0,
+            cred_fsuid: 0,
+            cred_fsgid: 0,
+            cred_security: 0,
+            cred_user: 0,
+            cred_user_ns: 0,
+            cred_ucounts: 0,
+            cred_group: 0,
+            cred_cap_inh: 0,
+            cred_cap_perm: 0,
+            cred_cap_eff: 0,
+            cred_cap_bset: 0,
+            cred_cap_amb: 0,
+            tef_call: 0,
+            tef_tr: 0,
+            tef_triggers: 0,
+            tef_flags: 0,
+            tef_sm_ref: 0,
+            tef_tm_ref: 0,
+            evd_list: 0,
+            evd_priv: 0,
+            evd_cmdops: 0,
+            evd_named: 0,
+            evd_name: 0,
+            htd_file: 0,
+            tec_class: 0,
+            tec_tp: 0,
+            tec_flags: 0,
+            tclass_system: 0,
+            tclass_probe: 0,
+            tclass_reg: 0,
+            tclass_fields: 0,
+            fef_link: 0,
+            fef_name: 0,
+            fef_type: 0,
+            fef_filter_type: 0,
+            fef_offset: 0,
+            fef_size: 0,
+            fef_is_signed: 0,
+            fef_len: None,
+            tp_name: 0,
+            tp_static_call_key: 0,
+            tp_iterator: 0,
+            tp_funcs: 0,
+            tpf_func: 0,
+            tpf_data: 0,
+            tpf_prio: 0,
+            tpf_stride: 0,
+            cred_off: 0,
+            release: String::new(),
+            trace_event_reg: 0,
+            global_trace: 0,
+            named_triggers: 0,
+            trigger_hist_cmd: 0,
+            init_task: 0,
+            ok_to_free_tracepoints: 0,
+            selinux_state: 0,
         }
     }
 
     pub fn from_text(text: &str) -> Result<Self, String> {
-        let mut profile = Self::g142();
-        profile.release.clear();
-        profile.fef_len = None;
+        let mut profile = Self::empty();
         let mut nums: HashMap<String, u64> = HashMap::new();
         let mut release_seen = false;
         for (index, raw) in text.lines().enumerate() {
@@ -348,23 +364,15 @@ impl Profile {
         Ok(profile)
     }
 
-    /// Load the optional process profile. No profile and no require flag is
-    /// the only path that returns Ok(None) and thereby selects g142 in main.
-    pub fn from_env() -> Result<Option<Self>, String> {
-        let path = match std::env::var("CVE99235_PROFILE") {
-            Ok(path) if path.trim().is_empty() => return Err("CVE99235_PROFILE is empty; refusing default profile".to_string()),
-            Ok(path) => Some(path),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(std::env::VarError::NotUnicode(_)) => return Err("CVE99235_PROFILE is not valid UTF-8".to_string()),
-        };
-        let Some(path) = path else {
-            if std::env::var("CVE99235_REQUIRE_PROFILE").map(|v| v.trim() == "1").unwrap_or(false) {
-                return Err("CVE99235_REQUIRE_PROFILE=1 but CVE99235_PROFILE is not set; refusing".to_string());
-            }
-            return Ok(None);
-        };
+    /// A profile is mandatory: there is no compiled-in fallback layout.
+    pub fn from_env() -> Result<Self, String> {
+        let path = std::env::var("CVE99235_PROFILE")
+            .map_err(|_| "CVE99235_PROFILE is required; refusing without a profile".to_string())?;
+        if path.trim().is_empty() {
+            return Err("CVE99235_PROFILE is empty; refusing without a profile".to_string());
+        }
         let running = kernel_release()?;
-        Self::load_for_release(path.trim(), &running).map(Some)
+        Self::load_for_release(path.trim(), &running)
     }
 }
 
@@ -531,44 +539,18 @@ cred_off=0x400\n";
         }
         assert!(Profile::from_env().unwrap_err().contains("profile release mismatch"));
         unsafe { std::env::set_var("CVE99235_RELEASE", RELEASE_G52) };
-        assert_eq!(Profile::from_env().unwrap().unwrap().trace_event_reg, 0xffffffc0_805eb5f8);
+        assert_eq!(Profile::from_env().unwrap().trace_event_reg, 0xffffffc0_805eb5f8);
         unsafe { std::env::set_var("CVE99235_PROFILE", dir.join("missing")) };
         assert!(Profile::from_env().unwrap_err().contains("profile"));
         unsafe { std::env::remove_var("CVE99235_PROFILE") };
-        assert!(Profile::from_env().unwrap_err().contains("CVE99235_REQUIRE_PROFILE=1"));
+        assert!(Profile::from_env().unwrap_err().contains("CVE99235_PROFILE is required"));
         unsafe {
             std::env::remove_var("CVE99235_REQUIRE_PROFILE");
             std::env::remove_var("CVE99235_RELEASE");
         }
-        assert!(Profile::from_env().unwrap().is_none());
+        assert!(Profile::from_env().is_err());
         let _ = fs::remove_file(path);
         let _ = fs::remove_dir(dir);
-    }
-
-    #[test]
-    fn target_profile_has_the_extracted_links() {
-        let p = Profile::target();
-        assert_eq!(p.release, RELEASE_TARGET);
-        assert_eq!(p.trace_event_reg, 0xffffffc0_801811a8);
-        assert_eq!(p.global_trace, 0xffffffc0_82236fb0);
-        assert_eq!(p.named_triggers, 0xffffffc0_82239140);
-        assert_eq!(p.trigger_hist_cmd, 0xffffffc0_82239658);
-        assert_eq!(p.init_task, 0xffffffc0_8219e080);
-        assert_eq!(p.ok_to_free_tracepoints, 0xffffffc0_823c007c);
-        assert_eq!(p.selinux_state, 0xffffffc0_823db420);
-    }
-
-    #[test]
-    fn no_profile_defaults_are_the_original_g142_links() {
-        let p = Profile::g142();
-        assert_eq!(p.release, RELEASE_G142);
-        assert_eq!(p.trace_event_reg, 0xffffffc0_8057ba20);
-        assert_eq!(p.global_trace, 0xffffffc0_826040e0);
-        assert_eq!(p.named_triggers, 0xffffffc0_826061f8);
-        assert_eq!(p.trigger_hist_cmd, 0xffffffc0_82606710);
-        assert_eq!(p.init_task, 0xffffffc0_8255dac0);
-        assert_eq!(p.ok_to_free_tracepoints, 0xffffffc0_827c0e24);
-        assert_eq!(p.selinux_state, 0xffffffc0_827e7a60);
     }
 
     #[test]

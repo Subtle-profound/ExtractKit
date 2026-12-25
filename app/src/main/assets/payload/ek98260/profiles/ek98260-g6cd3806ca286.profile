@@ -1,0 +1,19 @@
+# EK-98260 calibrated kernel profile (editable text; link-time addresses)
+release=5.15.197-g6cd3806ca286-dirty
+static_timer_site=0xffffffc0082b41d4
+timer_site_low21=0xb41d4
+copy_process_low21=0x150c74
+selinux_state=0xffffffc00b181e58
+panic_on_warn=0xffffffc00ad9ae10
+root_user=0xffffffc00adc2f80
+init_user_ns=0xffffffc00afc1110
+init_ucounts=0xffffffc00adc4800
+init_groups=0xffffffc00adc4338
+off_task_cred=0x798
+cred_req=0xb0
+cred_alloc=0xc0
+timer_alloc=0x108
+task_alloc_bytes=0x1480
+task_alloc_max=0x1480
+cred_uid_off=0x4
+selinux_cred_off=0x0

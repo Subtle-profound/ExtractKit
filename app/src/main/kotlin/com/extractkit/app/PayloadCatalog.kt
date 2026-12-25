@@ -25,31 +25,30 @@ object Payloads {
         "payload/ek99491tracefs/ek99491tracefs-" + f,
         sha256,
         note.ifEmpty() {
-            "static arm64, wacom HID UAF -> cred patch -> our ksu_stage runs as uid=0 (single pass)"
+            "arm64 PIE, Aoki-Shinshi direct input_dev UAF -> cred/caps/AVC -> external finalizer"
         },
     )
 
     val WACOM: Map<String, Payload> = mapOf(
-        // 全从 profile 读），上游原本就是针对 6.12.58 写的，6.6 才是适配出来的。所以 6.12 不需要
-        // 另编一份二进制：同一份 131,776 B 走这个别名条目，常量由 WacomBuiltin 里
-        // 6.12.58-…-gdf8d34cadbf7 那份 profile 提供。
+        // Aoki-Shinshi 99491 单文件动态 PIE 按本机 boot 标定 JSON 取输入设备/凭据偏移，
+        // 6.12 与 6.6 共用一份二进制；sig_enforce 地址只从完整符号表或 /proc/kallsyms 读取。
         "6.12" to Payload(
             "ek99491tracefs-6.6",
             "payload/ek99491tracefs/ek99491tracefs-6.6",
-            "10c862691c6bbae8a045480aa90a4f261175436ca00ee665bbd20b9fb0d32178",
+            "e9d6d715f0a4a8edf00e0e8941e9d68ac543b26500b9953fe3bcea7f771e3170",
             "9.402: same 99491 binary as 6.6 (release + profile decide every offset), now also mapped for family 6.12",
         ),
-        // 上游的 UAF 路径是 uhid/timer 通用的，逐 build 的只有结构偏移和符号地址。
+        // Aoki-Shinshi 的 input_dev direct-vals UAF 是通用的，逐 build 的只有结构偏移与符号链接。
         "6.1" to Payload(
             "ek99491tracefs-6.6",
             "payload/ek99491tracefs/ek99491tracefs-6.6",
-            "10c862691c6bbae8a045480aa90a4f261175436ca00ee665bbd20b9fb0d32178",
+            "e9d6d715f0a4a8edf00e0e8941e9d68ac543b26500b9953fe3bcea7f771e3170",
             "9.425: same upstream 99491 binary; calibrate a 6.1 boot.img first so the profile and ko-syms table exist",
         ),
         "6.6" to wacom(
             "6.6",
-            sha256 = "10c862691c6bbae8a045480aa90a4f261175436ca00ee665bbd20b9fb0d32178",
-            note = "9.732: rebuilt from payload/src/ek99491 (exp.c + handoff.c); the obsolete inline ko_syms_check startup precheck and its always-failing stub are removed. The payload only reaches uid=0 + permissive and hands off to the unified finalizer; loading and registration belong to the selected loader.",
+            sha256 = "e9d6d715f0a4a8edf00e0e8941e9d68ac543b26500b9953fe3bcea7f771e3170",
+            note = "9.744: Aoki-Shinshi direct input_dev.val UAF + tracefs fresh-node AVC + external unique finalizer; uid/euid=0 and CapEff/CapBnd/CapAmb verified before exec, sig_enforce cleared from full table with sysfs readback. Loading and registration stay in the selected loader.",
         ),
     )
 

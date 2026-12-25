@@ -16,8 +16,9 @@ class Ek53361HandoffTest {
         for (forbidden in listOf("extractko", "ksu_late_load", "late-load", "patch --no-enforce", "setenforce", "/proc/modules", "REG_ONLY=1", "MGR_STATE")) {
             assertFalse("thin post must not contain loader logic: $forbidden", post.contains(forbidden))
         }
-        assertTrue(post.contains("if [ \"\$_u\" != \"0\" ] || [ \"\$_e\" != \"0\" ]"))
-        assertTrue(post.indexOf("EK53361_ROOT_VERIFY uid=0 enforce=0") < post.indexOf("sh \"\$FINAL\""))
+        assertTrue(post.contains("case \"\$_e\" in 0|1) ;; *) _e=unknown ;; esac"))
+        assertTrue(post.contains("if [ \"\$_u\" != \"0\" ] || [ \"\$_e\" = \"unknown\" ]"))
+        assertTrue(post.indexOf("EK53361_ROOT_VERIFY uid=0 euid=0 enforce=\$_e") < post.indexOf("sh \"\$FINAL\""))
         for (required in listOf(
             "export EXTRACTKIT_LOADER=\"\$LOADER\"", "EXTRACTKIT_MGR=\"\$MGR\"",
             "EXTRACTKIT_STAGE=\"\$STAGE\"", "EXTRACTKIT_KO_NAME=\"\$KON\"",
@@ -46,7 +47,7 @@ class Ek53361HandoffTest {
         }
         assertTrue(chain.contains("LOADER=\${EK53361_LOADER:-lateload}"))
         assertTrue(chain.contains("echo \"EK53361_RESULT=R9 ok=0 why=bad_loader\""))
-        assertTrue(chain.contains("grep -qxF 'EK53361_ROOT_VERIFY uid=0 enforce=0' \"\$PL\""))
+        assertTrue(chain.contains("grep -qE '^EK53361_ROOT_VERIFY uid=0 euid=0 enforce=[01]$' \"\$PL\""))
         assertTrue(chain.contains("FIN_COUNT=\$(grep -c '^EK_FINALIZE=' \"\$PL\""))
         assertTrue(chain.contains("if [ \"\$FIN_COUNT\" = \"1\" ] && grep -qxF \"EK_FINALIZE=OK mode=\$LOADER mgr=\$MGR enforce=1 registered=verified\" \"\$PL\""))
         assertTrue(chain.contains("if [ \"\$ROOT_OK\" = 1 ] && [ \"\$FIN_OK\" = 1 ] && [ \"\$ENF_AFTER\" = 1 ]; then"))

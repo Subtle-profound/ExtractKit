@@ -145,7 +145,8 @@ class RunLogPipelineTest {
         // 9.674：链把 stdout 尾巴再贴一遍时，② 里已流过的行不再落第二遍。
         val src = main("RunModel.kt")
         // 9.682：第五条链（EK-143204）同样只把 detail 交 logDetail，计数 3 → 4。
-        assertEquals(5, Regex(Regex.escape("logDetail(outcome.detail)")).findAll(src).count())
+        // 9.758：新接入的第六条链 EK-97935 同样只交 detail，计数 5 → 6。
+        assertEquals(6, Regex(Regex.escape("logDetail(outcome.detail)")).findAll(src).count())
         assertFalse(src.contains("log(outcome.detail)"))
         assertTrue(src.contains("private fun logDetail(detail: String) {"))
         assertTrue(src.contains("seenThisRun.contains(t)"))
@@ -252,7 +253,8 @@ class RunLogPipelineTest {
         val uarFile = listOf("src/main/assets/payload/ek143204/uar", "app/src/main/assets/payload/ek143204/uar").map { java.io.File(it) }.first { it.isFile }
         val uarBytes = uarFile.readBytes().toString(Charsets.ISO_8859_1)
         assertTrue("uar 缺 ready 标记", uarBytes.contains("[+] ksu ready"))
-        assertTrue("uar 缺交接回执", uarBytes.contains("[+] uid=0 enforce=0 handoff verified"))
+        assertTrue("uar 缺交接回执", uarBytes.contains("[+] uid=0 handoff verified"))
+        assertTrue("uar 窗口日志必须记录实际 enforce 状态", uarBytes.contains("[+] window verified: uid=0 euid=0 enforce=%c capeff=%#"))
         val verdict = src("src/main/kotlin/com/extractkit/app/RunModel.kt")
         assertTrue(verdict.contains("\"[+] ksu ready · 成功（判据："))
         assertFalse("判定不得再按模块/日志宽匹成功", verdict.contains("val success = loaded || chainReady"))

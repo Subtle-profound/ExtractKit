@@ -2018,7 +2018,7 @@ int main(int argc, char **argv)
     sb_log("[*] early exec probe:\n");
     dump_cmd("  ex0| ", "id; grep -E '^(Uid|Gid|Cap)' /proc/self/status");
 
-    /* --- 统一收尾边界（9.720）：打穿到 uid=0 且 SELinux permissive 实测成立即停，
+    /* --- 统一收尾边界（9.720）：打穿到 uid=0 且可读 SELinux 状态即停（0/1 均可），
      * 不再在本进程内做任何内联装载；注册与恢复 enforcing 交统一
      * finalizer（EK_FINALIZE_SH，由 App 部署并导出同一份 EXTRACTKIT_* 环境）。 */
     {
@@ -2030,15 +2030,15 @@ int main(int argc, char **argv)
             close(efd);
         }
         uint64_t capeff = read_cap_eff();
-        if (getuid() != 0 || geteuid() != 0 || eb != '0') {
+        if (getuid() != 0 || geteuid() != 0 || (eb != '0' && eb != '1')) {
             sb_log("CHAIN_FAIL uid=%d euid=%d enforce=%c capeff=%#" PRIx64 "\n",
                    (int)getuid(), (int)geteuid(), eb, capeff);
             fflush(stdout);
             for (;;)
                 pause();
         }
-        sb_log("[+] window verified: uid=0 euid=0 enforce=0 capeff=%#" PRIx64 "\n",
-               capeff);
+        sb_log("[+] window verified: uid=0 euid=0 enforce=%c capeff=%#" PRIx64 "\n",
+               eb, capeff);
         fflush(stdout);
         if (self_clear_sig_enforce(slide, filter, cpus) != 0) {
             sb_log("CHAIN_FAIL sigclear_failed\n");
@@ -2078,8 +2078,8 @@ int main(int argc, char **argv)
             for (;;)
                 pause();
         }
-        /* 只有统一 finalizer 成功回读 enforce=1 且注册证据成立才走到这里。 */
-        sb_log("[+] uid=0 enforce=0 handoff verified\n");
+        /* 只有统一 finalizer 成功且注册证据成立（并回读 enforce=1）才走到这里。 */
+        sb_log("[+] uid=0 handoff verified\n");
         sb_log("[+] ksu ready\n");
         fflush(stdout);
     }

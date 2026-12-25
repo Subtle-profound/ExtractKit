@@ -3,14 +3,14 @@ package com.extractkit.app
 /**
  * 9.404: the ko-syms table is now produced by calibration as well.
  *
- * Why: under --ksu the payload's first step is ko_syms_check(), and the table's
+ * Why: the privileged finalizer's ko_patch path calls ko_syms_check(), and the table's
  * ---------------------------------------------------------------
  *   # kernel_release: <uname -r>
  * ---------------------------------------------------------------
  * header must equal the running release exactly (ko_patch.c:397 validate_syms_header).
- * A table from another build fails with syms_release and exp.c:6000 returns 2
- * BEFORE the UAF, so the chain never even arms. We only ship tables for the builds
- * we pinned; every other kernel has to get one from its own boot.img.
+ * A table from another build fails with syms_release inside the finalizer, after the
+ * payload has already reached uid=0/permissive. Only complete tables for this exact
+ * release may leave the cache; other kernels generate their own from boot.img.
  *
  * The name set is not the same across families (6.12 has _noprof / sized_strscpy /
  * __fortify_panic), so the template is picked by kernel family, and only the
@@ -23,7 +23,7 @@ internal object WacomSyms {
         "payload/ek99491tracefs/ek99491tracefs_syms-6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k.txt"
 
     /** 6.6 (and older families): no _noprof symbols. */
-    const val ASSET_66: String = "payload/ek99491tracefs/ek99491tracefs_syms.txt"
+    const val ASSET_66: String = "payload/ek99491tracefs/ek99491tracefs_syms-6.6.118-android15-8-g554929766a0d-abogki544555896-4k.txt"
 
     fun templateAsset(family: String?): String = if (family == "6.12") ASSET_612 else ASSET_66
 
@@ -48,11 +48,63 @@ internal object WacomSyms {
         .distinct()
         .toList()
 
+    /**
+     * Mirror validate_syms_header() and the row shape ko_patch parses. Only
+     * complete tables emitted for this exact release may be cached or deployed.
+     */
+    fun validate(text: String, release: String): List<String> {
+        val p = ArrayList<String>()
+        if (text.isEmpty()) return listOf("symbol table is empty")
+        if (release.isBlank() || release.any { it.isWhitespace() }) return listOf("release must be one non-blank token")
+        var fmt = -1
+        var hdr = ""
+        var declared = -1
+        var entries = 0
+        val seen = HashSet<String>()
+        for (raw in text.split('\n')) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            if (raw.toByteArray(Charsets.UTF_8).size > 510) { p.add("symbol table line exceeds C line buffer"); break }
+            if (line.startsWith("#")) {
+                val colon = line.indexOf(':')
+                if (colon < 0) continue
+                when (line.substring(1, colon).trim()) {
+                    "format" -> {
+                        if (fmt != -1) p.add("duplicate format header")
+                        fmt = line.substring(colon + 1).trim().toIntOrNull() ?: -2
+                    }
+                    "kernel_release" -> {
+                        if (hdr.isNotEmpty()) p.add("duplicate kernel_release header")
+                        hdr = line.substring(colon + 1).trim()
+                    }
+                    "symbol_count" -> {
+                        if (declared != -1) p.add("duplicate symbol_count header")
+                        declared = line.substring(colon + 1).trim().toIntOrNull() ?: -2
+                    }
+                }
+                continue
+            }
+            entries++
+            val cols = line.split(Regex("[ \\t]+"))
+            if (cols.size != 2 || !Regex("(?:0[xX])?[0-9A-Fa-f]+").matches(cols[1])) {
+                p.add("malformed symbol row: " + line.take(80))
+            } else if (cols[1].trimStart('0', 'x', 'X').isEmpty()) {
+                p.add("zero symbol address: " + cols[0])
+            }
+            if (!seen.add(cols[0])) p.add("duplicate symbol: " + cols[0])
+        }
+        if (fmt != 1) p.add("symbol table format must be 1")
+        if (hdr.isEmpty()) p.add("symbol table has no kernel_release header")
+        else if (hdr != release) p.add("symbol table kernel_release does not equal running release")
+        if (declared <= 0 || declared != entries) p.add("symbol_count must equal non-comment rows (declared=" + declared + ", entries=" + entries + ")")
+        return p.distinct()
+    }
+
     data class Built(val text: String, val symbols: Int, val missing: List<String>)
 
     /**
-     * Same shape as the pinned tables: format/kernel_release/symbol_count header plus
-     * "<name> <hex>" rows. symbol_count counts the emitted rows (the validator compares
+     * Same shape as the pinned tables: format/kernel_release/symbol_count/note header plus
+     * "<name> <hex>" rows; the validator checks format, exact release, and declared row count. symbol_count counts the emitted rows (the validator compares
      * it with the real entry count), and names absent from this kallsyms are dropped.
      */
     fun build(template: String, release: String, addrs: Map<String, Long>): Built {

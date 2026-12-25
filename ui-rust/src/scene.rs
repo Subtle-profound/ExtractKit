@@ -398,16 +398,16 @@ impl Scene {
         match sheet {
             Sheet::Backend => {
                 let selected = self.s("chain_kind");
-                let items = [("EK53361", "CVE-2026-53361 · AF_UNIX GC", "越界写 · cred 提权"), ("EK99491", "CVE-2026-99491 · tracefs", "tracefs 触发 · input_dev 伪造"), ("EK99235", "CVE-2026-99235 · tracefs UAF", "hist 伪造事件 · 任意地址写 cred"), ("EK143204", "CVE-2026-143204 · TCP OOO-queue", "UAF · 32 位减法写 cred"), ("EK98260", "CVE-2026-98260 · POSIX timer", "k_itimer UAF · 动态适配内核")];
+                let items = [("EK53361", "CVE-2026-53361", "AF_UNIX GC 越界写 · cred 提权"), ("EK99491", "CVE-2026-99491", "tracefs 触发 · input_dev 伪造"), ("EK99235", "CVE-2026-99235", "tracefs hist 伪造事件 · 任意地址写 cred"), ("EK143204", "CVE-2026-143204", "TCP OOO-queue UAF · 32 位减法写 cred"), ("EK98260", "CVE-2026-98260", "POSIX timer / k_itimer UAF · 动态适配"), ("EK97935", "CVE-2026-97935", "tracefs hist named-trigger UAF · 精确 build 档案")];
                 for (id, title, sub) in items { if clipped(top, 70.0, y) { self.list_row(hits, p, &format!("chain:{id}"), title, sub, ix, top, inner, selected == id); } top += 70.0; }
-                if clipped(top, 42.0, y) { p.text(ix + 4.0, top + 8.0, inner - 8.0, 38.0, "十秒推入所选链资产，仅在 uid=0 且强制模式关闭后统一装载。", 11.0, &self.sub(), false, 0); } top += 64.0;
+                if clipped(top, 42.0, y) { p.text(ix + 4.0, top + 8.0, inner - 8.0, 38.0, "推入所选链资产，达到 uid=0 后停手，再交所选装载器与统一 finalizer 注册管理器。", 11.0, &self.sub(), false, 0); } top += 64.0;
             }
             Sheet::Loader => {
                 let mode = self.s("loader_mode");
                 for (id, title, sub) in [("kopatch", "ek-loader · finit_module", "修补 ko 后由内核模块接口装载"), ("lateload", "ksud · late-load", "交给已选管理器的内核模块动态装载")] {
                     if clipped(top, 76.0, y) { self.list_row(hits, p, &format!("loader:{id}"), title, sub, ix, top, inner, mode == id); } top += 76.0;
                 }
-                if clipped(top, 48.0, y) { p.text(ix + 4.0, top + 10.0, inner - 8.0, 44.0, "装载器仅在所选链达到 uid=0 和 Permissive 窗口后启用。", 11.0, &self.sub(), false, 0); }
+                if clipped(top, 48.0, y) { p.text(ix + 4.0, top + 10.0, inner - 8.0, 44.0, "装载器仅在所选链达到 uid=0 后启用；SELinux 是否临时切 Permissive 由链决定，不是必需窗口。", 11.0, &self.sub(), false, 0); }
             }
             Sheet::Kernel => {
                 let sel = self.s("chain_kind"); let mut items: Vec<(String, String, String)> = Vec::new();
@@ -620,6 +620,56 @@ pub fn call(args: &str, now: u64) -> String {
 }
 fn sx_fixed(x: f32) -> f32 { x }
 impl Scene {
+    /** 首次启动的阅读确认页。文本随视口滚动，滑轨拉到底后由上层自动确认。 */
+    fn draw_disclaimer(&mut self, hits: &mut Vec<Hit>, p: &mut Paint) {
+        let w = self.w; let h = self.h;
+        p.layer = 0; p.alpha = 1.0; p.clip_top = 0.0; p.clip_bottom = h;
+        p.rect(0.0, 0.0, w, h, 0.0, &self.hex("#0B1220", "#F4F7FB"), "", 0.0, 1.0);
+        p.text(24.0, 42.0, w - 48.0, 38.0, "使用前请阅读并确认", 24.0, &self.ink(), true, 0);
+        p.text(24.0, 84.0, w - 48.0, 22.0, "ExtractKit · 授权范围与风险提示", 12.0, &self.sub(), false, 0);
+
+        let vx = 24.0; let vy = 120.0; let vw = w - 48.0; let vh = (h - 306.0).max(120.0);
+        p.rect(vx, vy, vw, vh, 18.0, &self.card(), &self.card_stroke(), 0.8, 1.0);
+        let lines: &[&str] = &[
+            "1. 请仅在您拥有或已获得明确授权的设备上使用 ExtractKit。",
+            "2. 本应用通过系统公开或半公开的漏洞原语获取临时内核权限，用于您主动发起的安全研究与设备维护。",
+            "3. 提权过程会修改内核对象与安全策略。不同固件、热补丁与后台应用都可能影响结果。",
+            "4. 失败可能造成内核崩溃、设备重启、卡死、数据损坏或无法开机。请事先完整备份重要数据并确认有恢复方案。",
+            "5. 运行期间请不要锁屏、切换用户、断开授权服务或手动结束进程；载荷驻留是维持状态的一部分。",
+            "6. 提权成功后仅由统一收尾入口按您选择的装载器注册管理器，并尝试恢复 SELinux 强制模式。",
+            "7. 内核档案只对表内精确匹配的版本生效。拿不准时请先到标定页核对，不要混用其他固件的档案或符号表。",
+            "8. 本应用不承诺特定设备一定成功，也不对设备损坏、保修失效或数据丢失承担责任。",
+            "9. 运行日志与诊断信息只在本机生成；只有您主动导出或分享时才会离开设备。",
+            "10. 您应自行确认当地法律法规、设备保修条款与所在组织的安全政策是否允许此类操作。",
+            "",
+            "继续操作即表示您已理解上述说明，并自愿承担相关风险。",
+        ];
+        let line_h = 24.0; let content_h = lines.len() as f32 * line_h + 28.0;
+        self.legal_scroll_max = (content_h - vh).max(0.0);
+        self.legal_scroll = self.legal_scroll.clamp(0.0, self.legal_scroll_max);
+        self.tap(hits, "legal:scroll", vx, vy, vw, vh);
+        p.clip_top = vy + 1.0; p.clip_bottom = vy + vh - 1.0;
+        for (i, line) in lines.iter().enumerate() {
+            let y = vy + 16.0 + i as f32 * line_h - self.legal_scroll;
+            if y + line_h >= vy && y <= vy + vh {
+                p.text(vx + 16.0, y, vw - 32.0, line_h, line, 13.0, &self.ink(), false, 0);
+            }
+        }
+        p.clip_top = 0.0; p.clip_bottom = h;
+
+        let rx = 30.0; let rw = w - 60.0; let rh = 48.0; let ry = h - 128.0;
+        self.legal_rail = (rx, ry, rw, rh);
+        self.tap(hits, "legal:rail", rx, ry, rw, rh);
+        let hint = if self.legal_confirm_since.is_some() { "已确认，即将进入 ExtractKit" } else { "阅读后请将滑块拖到最右端确认" };
+        p.text(30.0, ry - 32.0, w - 60.0, 22.0, hint, 12.0, &self.sub(), false, 0);
+        p.rect(rx, ry, rw, rh, 24.0, &self.hex("#18263D", "#E3ECF8"), &self.card_stroke(), 0.8, 1.0);
+        let kw = 44.0; let travel = (rw - 8.0 - kw).max(1.0);
+        let fill_w = kw + travel * self.legal_slider.clamp(0.0, 1.0);
+        p.rect(rx + 2.0, ry + 2.0, fill_w, rh - 4.0, 22.0, &self.accent_soft(), "", 0.0, 1.0);
+        let kx = rx + 4.0 + travel * self.legal_slider.clamp(0.0, 1.0);
+        p.rect(kx, ry + 4.0, kw, rh - 8.0, 20.0, &self.accent(), "", 0.0, 1.0);
+        p.text(kx, ry + 14.0, kw, 22.0, if self.legal_slider >= 0.86 { "✓" } else { "›" }, 18.0, &self.hex("#07111F", "#FFFFFF"), true, 1);
+    }
     fn hit(&self, id: &str, _y: f32) -> bool { self.hits.iter().any(|h| h.id == id) }
     fn frame(&mut self, p: &mut Paint) {
         self.hits.clear();

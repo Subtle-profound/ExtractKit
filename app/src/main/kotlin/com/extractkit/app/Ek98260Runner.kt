@@ -21,16 +21,19 @@ internal object Ek98260Runner {
     const val OFFICIAL_REVISION = "ddea8125eeda2dfaf374764ccaf7c45ddc441394"
 
     internal val BINS = listOf("ek98260", "ek98260prep")
-    internal val SCRIPTS = listOf("ek98260_common.sh", "ek98260_chain.sh")
+    // 9.763：日志助手直接内嵌在 chain.sh，减少一次推送与一个可被替换的设备侧文件。
+    internal val SCRIPTS = listOf("ek98260_chain.sh")
     internal val BUNDLED_NAMES: List<String> get() = BINS + SCRIPTS
 
     /** 随包 profile 的 release 列表；仅用于展示与测试，不参与运行期校验。 */
     internal val SUPPORTED = listOf(
-        "6.12.69-android16-6-g5fd39602326e-ab16372235-4k",
-        "6.6.118-android15-8-g554929766a0d-abogki544555896-4k",
+        "5.15.194-android13-8-gd1cdcc28f0f7",
+        "5.15.197-g6cd3806ca286-dirty",
         "6.1.128-android14-11-g52c266270871",
         "6.1.128-android14-11-gdb3dc12cc397",
+        "6.1.157-android14-11-g01d7b7f7ad74",
         "6.1.157-android14-11-g08de1e2b38ba",
+        "6.1.157-android14-11-g12ec16899c1d",
         "6.1.157-android14-11-g17aaa32c57d4",
         "6.1.157-android14-11-g2646292297b1",
         "6.1.157-android14-11-g3306a328b7be",
@@ -40,8 +43,13 @@ internal object Ek98260Runner {
         "6.1.157-android14-11-gce4e205aeafb",
         "6.1.157-android14-11-geea2a15bc40e",
         "6.1.157-android14-11-maybe-dirty",
-        "6.1.157-android14-11-g01d7b7f7ad74",
+        "6.12.58-android16-6-g142ddad31e60-abogki576095858-4k",
+        "6.12.58-android16-6-g42fcf008ff5c-abogki504518581-4k",
+        "6.12.58-android16-6-gdf8d34cadbf7-abogki584560711-4k",
+        "6.12.69-android16-6-g5fd39602326e-ab16372235-4k",
+        "6.12.81-android16-6-g890797cbdad4-abogki586174351-4k",
         "6.6.118-android15-8-g0908354dac1b-ab16143355-4k",
+        "6.6.118-android15-8-g554929766a0d-abogki544555896-4k",
         "6.6.118-android15-8-g893e848657cc-4k",
         "6.6.118-android15-8-ga812a1946391-abogki576098434-4k",
         "6.6.118-android15-8-gf17133276a57-abogki518694926-4k",
@@ -106,7 +114,8 @@ internal object Ek98260Runner {
         val sn = symsName(kernel)
             ?: return Outcome(false, "EK98260_NO_SYMS", "$label：没有 $kernel 的全符号表")
         val syms = "$BUNDLE/syms/$sn"
-        val symsBytes = asset(ctx, "payload/ksyms/$sn")
+        val symsBytes = EkSymsStore.textFor(ctx, kernel)
+            ?: asset(ctx, "payload/ksyms/$sn")
             ?: return Outcome(false, "EK98260_NO_SYMS", "$label：缺少 payload/ksyms/$sn（两条装载路径的装载器清零都需要）")
         pushes.add(Triple(syms, symsBytes, false))
         pushes.add(Triple("$BUNDLE/ek98260.profile", profileBytes, false))
@@ -145,7 +154,7 @@ internal object Ek98260Runner {
             " FLAVOR=" + shellWord(spec.flavor) + " RELEASE=" + shellWord(kernel) + " SYMS=$syms" +
             " EXTRACTKIT_LOADER=$mode EXTRACTKIT_STAGE=/data/local/tmp/extract-kit/ksu_stage.sh" +
             " EXTRACTKIT_FIN_DIR=/data/local/tmp/ekfin EXTRACTKIT_KSUD_PATH=$MGR/ksud" +
-            " EXTRACTKIT_FINALIZE_SH=/data/local/tmp/extract-kit/ek_finalize.sh COMMON_SH=$BUNDLE/scripts/ek98260_common.sh "
+            " EXTRACTKIT_FINALIZE_SH=/data/local/tmp/extract-kit/ek_finalize.sh "
             .let { it + " EXTRACTKIT_98260_PROFILE=$BUNDLE/ek98260.profile " }
         onPhase?.invoke(RunPhase.EXEC)
         val session = Shell.stream(env + "sh $script", tracked = true)

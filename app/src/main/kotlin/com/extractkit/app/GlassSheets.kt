@@ -174,6 +174,7 @@ internal fun BackendSheet(onClose: () -> Unit) {
     var useEk99235 by remember { mutableStateOf(prefs.getBoolean("useEk99235", false)) }
     var useEk143204 by remember { mutableStateOf(prefs.getBoolean("useEk143204", false)) }
     var useEk98260 by remember { mutableStateOf(prefs.getBoolean("useEk98260", false)) }
+    var useEk97935 by remember { mutableStateOf(prefs.getBoolean("useEk97935", false)) }
     var wacomMode by remember { mutableStateOf(prefs.getString("wacomMode", "tracefs") ?: "tracefs") }
 
     // 99491 tracefs 是默认（未选其它链时）。9.527（m21649）：99491 只保留 tracefs 一支。
@@ -184,6 +185,7 @@ internal fun BackendSheet(onClose: () -> Unit) {
         ek99235: Boolean = false,
         ek143204: Boolean = false,
         ek98260: Boolean = false,
+        ek97935: Boolean = false,
     ) {
         useEk99491tracefs = wacom
         wacomMode = mode
@@ -191,6 +193,7 @@ internal fun BackendSheet(onClose: () -> Unit) {
         useEk99235 = ek99235
         useEk143204 = ek143204
         useEk98260 = ek98260
+        useEk97935 = ek97935
         prefs.edit()
             .putBoolean("useEk99491tracefs", wacom)
             .putString("wacomMode", mode)
@@ -198,28 +201,29 @@ internal fun BackendSheet(onClose: () -> Unit) {
             .putBoolean("useEk99235", ek99235)
             .putBoolean("useEk143204", ek143204)
             .putBoolean("useEk98260", ek98260)
+            .putBoolean("useEk97935", ek97935)
             .apply()
         // instead of leaving the sheet open on top of the card it just changed.
         onClose()
     }
 
     Sheet("执行链路", onClose) {
-        val plain = !useEk53361 && !useEk99235 && !useEk143204 && !useEk98260
+        val plain = !useEk53361 && !useEk99235 && !useEk143204 && !useEk98260 && !useEk97935
         RowItem(
-            "CVE-2026-53361 · 内核提权链",
+            "CVE-2026-53361",
             "AF_UNIX GC 越界写 · 改 cred 提权",
             if (useEk53361) SheetOk else SheetSub,
             { pick(ek = true) },
             null,
         )
         RowItem(
-            "CVE-2026-99491 · tracefs 分支", "tracefs 触发 · input_dev 伪造 · 越界写 cred",
+            "CVE-2026-99491", "tracefs 触发 · input_dev 伪造 · 越界写 cred",
             if (plain) SheetOk else SheetSub,
             { pick(wacom = true, mode = "tracefs") },
             null,
         )
         RowItem(
-            "CVE-2026-99235 · tracefs hist UAF",
+            "CVE-2026-99235",
             "tracefs hist 伪造事件 · 任意内核地址写 cred",
             if (useEk99235) SheetOk else SheetSub,
             { pick(ek99235 = true) },
@@ -228,17 +232,24 @@ internal fun BackendSheet(onClose: () -> Unit) {
         // 第五条链：一句写它自己的原理（不套 99235 那套 selinux+cred 五写），宽度控制在一行内；
         // release 是整串匹配，表内没有的内核只能在标定页拿这颗镜像现场生成。
         RowItem(
-            "CVE-2026-143204 · TCP OOO-queue UAF",
+            "CVE-2026-143204",
             "purge 释放父仍持指针的 skb · 32 位减法写 cred",
             if (useEk143204) SheetOk else SheetSub,
             { pick(ek143204 = true) },
             null,
         )
         RowItem(
-            "CVE-2026-98260 · POSIX timer UAF",
+            "CVE-2026-98260",
             "POSIX timer UAF · k_itimer 伪造 cred",
             if (useEk98260) SheetOk else SheetSub,
             { pick(ek98260 = true) },
+            null,
+        )
+        RowItem(
+            "CVE-2026-97935",
+            "named-trigger UAF · 任意内核地址写 cred",
+            if (useEk97935) SheetOk else SheetSub,
+            { pick(ek97935 = true) },
             null,
         )
     }
@@ -690,10 +701,11 @@ private val M6_BOOT_KERNELS = Ek98260Runner.SUPPORTED
 /** 链路展示名：与标定结果共用 CHAIN_NAMES，标题和列表都由此判定。 */
 internal fun chainDisplayName(kind: ChainKind): String = when (kind) {
     ChainKind.EK53361 -> CHAIN_NAMES[0]
-    ChainKind.EK99235 -> CHAIN_NAMES[1]
-    ChainKind.EK99491 -> CHAIN_NAMES[2]
+    ChainKind.EK99491 -> CHAIN_NAMES[1]
+    ChainKind.EK99235 -> CHAIN_NAMES[2]
     ChainKind.EK143204 -> CHAIN_NAMES[3]
     ChainKind.EK98260 -> CHAIN_NAMES[4]
+    ChainKind.EK97935 -> CHAIN_NAMES[5]
 }
 
 internal fun kernelSheetTitle(kind: ChainKind): String = chainDisplayName(kind) + " · 内置内核表"
@@ -725,6 +737,12 @@ internal fun KernelSheet(
             val ver = if (cut > 0) rel.substring(0, cut) else rel
             val rest = if (cut > 0) rel.substring(cut + 1) else ""
             Triple(ver, rest, Ek53361Table.forKernel(cur)?.token == ent.token)
+        }
+        ChainKind.EK97935 -> Ek97935Runner.SUPPORTED.map { rel ->
+            val cut = rel.indexOf("-android")
+            val ver = if (cut > 0) rel.substring(0, cut) else rel
+            val rest = if (cut > 0) rel.substring(cut + 1) else ""
+            Triple(ver, rest, rel == cur)
         }
         ChainKind.EK98260 -> M6_BOOT_KERNELS.map { rel ->
             val cut = rel.indexOf("-android")

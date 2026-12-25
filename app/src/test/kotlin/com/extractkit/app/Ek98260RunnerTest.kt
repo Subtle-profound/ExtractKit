@@ -15,16 +15,17 @@ class Ek98260RunnerTest {
         for (rel in Ek98260Runner.SUPPORTED) {
             assertEquals("ek98260-official", Ek98260Runner.profileFor(ChainKind.EK98260, rel))
         }
-        assertEquals(23, Ek98260Runner.SUPPORTED.size)
+        assertEquals(30, Ek98260Runner.SUPPORTED.size)
         assertTrue(target in Ek98260Runner.SUPPORTED)
         assertNull(Ek98260Runner.profileFor(ChainKind.EK98260, "99.1-custom"))
-        assertNull(Ek98260Runner.profileFor(ChainKind.EK98260, "5.15.194-android13-8-gd1cdcc28f0f7"))
+        assertEquals("ek98260-official", Ek98260Runner.profileFor(ChainKind.EK98260, "5.15.194-android13-8-gd1cdcc28f0f7"))
+        assertNull(Ek98260Runner.profileFor(ChainKind.EK98260, "5.15.999-custom"))
         assertNull(Ek98260Runner.profileFor(ChainKind.EK53361, target))
     }
 
     @Test fun everyBundledProfileIsStrictAndMatchesItsRelease() {
         val files = File(root, "profiles").listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".profile") }
-        assertEquals(23, files.size)
+        assertEquals(30, files.size)
         assertEquals(Ek98260Runner.SUPPORTED.toSet(), files.map { Ek98260Profiles.parse(it.readBytes())!!.getValue("release") }.toSet())
         for (f in files) {
             val values = Ek98260Profiles.parse(f.readBytes())!!
@@ -83,6 +84,6 @@ class Ek98260RunnerTest {
         assertFalse(route.contains("finit_module"))
         assertFalse(route.contains("check_armed"))
         assertFalse(route.contains("already_fired_this_boot"))
-        assertTrue(File(root, "scripts/ek98260_common.sh").isFile)
+        assertTrue(!File(root, "scripts/ek98260_common.sh").exists())
     }
 }

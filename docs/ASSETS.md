@@ -11,7 +11,7 @@ extract-kit/
 ├─ app/                      应用模块（唯一出货目标）
 ├─ payload/                  载荷源码与溯源
 │  ├─ PROVENANCE.md          每份二进制/源码的上游与许可
-│  ├─ src/                   可重建 C/Rust 源码（ek-loader / ek99491 / ek143204 / ek98260 / ek53361 / ek99235 / ek-extractko / common）
+│  ├─ src/                   可重建 C/Rust 源码（ek-loader / ek99491 / ek143204 / ek98260 / ek53361 / ek99235 / ek97935 / ek-extractko / common）
 │  ├─ tools/                 载荷构建脚本
 │  └─ artifacts/             构建产物留档（不入 APK）
 ├─ tools/                    仓库级校验与生成（gen-sums / gen-ksu-stage / symtool 生态）
@@ -39,11 +39,11 @@ app/src/main/assets/
    ├─ ek-loader/ek-loader        静态 aarch64 ELF：patch / load / sigclear（只核符号+sysfs，不调用引擎）
    ├─ ksyms/ek-g<token>.ksyms     共用完整内核符号表（31 个 token，各引擎自清和标定共用）
    ├─ ek-extractko/ek-extractko   独立 Rust 辅助程序：kopatch 从管理器 APK 抽 mgr.ko；无引擎/装载/注册
-   ├─ ek53361/{EK-53361, ek53361_chain.sh, ek53361_post.sh, profiles/}
+   ├─ ek53361/{EK-53361, ek53361_chain.sh, ek53361_post.sh, profiles/}（29 份：覆盖 boot 的 28 个 6.x release，另留历史 g19a；两颗 5.15 fail-closed）
    ├─ ek99235/{ek99235, ek99235_chain.sh, profiles/}
    ├─ ek99491tracefs/ek99491tracefs-6.6
    ├─ ek143204/{...}
-   └─ ek98260/{bin, scripts, profiles}  EK-98260 官方 timer 链（bin/ek98260 + ek98260prep + 23 份 17 键运行期 profile；kopatch/lateload 交 ek_finalize.sh）
+   └─ ek98260/{bin, scripts, profiles}  EK-98260 官方 timer 链（bin/ek98260 + ek98260prep + 30 份 17 键运行期 profile，覆盖 boot 的 30 个唯一 release；kopatch/lateload 交 ek_finalize.sh）
 ```
 
 命名规则：
@@ -72,8 +72,9 @@ app/src/main/assets/
 | `python tools/check-kotlin.py` | Kotlin 结构与命名粗检 |
 | `python tools/check-artifacts.py` | 六项指纹资产（含 loader、独立提取器）字节/required/forbidden 对账 |
 | `sh tools/rebuild-98260.sh` | NDK r27b 重建 98260 官方 timer（payload/src/ek98260，输出 bin/ek98260）；两次构建哈希一致 |
+| `NDK=<r29路径> bash tools/rebuild-99491.sh` | NDK r29 API24 重建 99491 动态 PIE（payload/src/ek99491）；脚本自动双次构建并比对，当前期望 131,704 B / `e9d6d715f0a4a8edf00e0e8941e9d68ac543b26500b9953fe3bcea7f771e3170`（上游三对象） |
 | `payload/src/ek53361` / `ek99235` / `extractko` | `cargo build --release --target aarch64-linux-android --offline`（NDK r27b linker），静态 strip 双次逐字节一致；叁个产物分别放 `payload/ek53361/EK-53361`、`payload/ek99235/ek99235`、`payload/ek-extractko/ek-extractko` |
-| C 资产 | NDK r27b clang `-O2 -s -static -Wall -Wextra -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections`；99491 `android35 exp.c handoff.c`，loader `android35 ek-loader.c`，143204 `android33 uar.c profile.c`；双次一致后更新资产 |
+| C 资产 | runner 默认静态旗标见 `tools/build-payload.sh`；**99491 例外**：NDK r29 `aarch64-linux-android24-clang.cmd -O2 -g -Wall -Wextra -Wno-unused-parameter -fPIE -fstack-protector-strong` 编 `exp.c`/`handoff.c`，`-pie` 链 `libdl.so`/`libc.so` 后 `llvm-strip -s`，两次逐字节一致。其余静态 C 资产 NDK r27b 构建；双次一致后更新资产 |
 
 构建（Windows，离线）：
 
