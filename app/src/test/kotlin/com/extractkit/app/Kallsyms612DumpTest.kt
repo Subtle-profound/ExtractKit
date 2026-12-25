@@ -9,6 +9,7 @@ class Kallsyms612DumpTest {
     @Test fun dump612Image() {
         val root = File("D:/deepseek work/analysis/k61258")
         val image = File(root, "g142.Image")
+        org.junit.Assume.assumeTrue("本机缺少 g142 镜像，跳过符号表转储", image.isFile)
         val r = KallsymsFinder.find(image.readBytes())
         assertNotNull("g142 Image must decode", r)
         assertTrue("g142 too few " + r!!.symbols.size, r.symbols.size > 50000)

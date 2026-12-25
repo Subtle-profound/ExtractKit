@@ -7,6 +7,7 @@ class SweepImagesTmpTest {
         val dirs = listOf(File("../../analysis/kernels"), File("../../analysis"))
         val files = LinkedHashSet<File>()
         for (d in dirs) d.listFiles { f -> f.isFile && f.name.endsWith(".Image") }?.let { files.addAll(it) }
+        org.junit.Assume.assumeTrue("本机没有 analysis 镜像，跳过一次性扫描", files.isNotEmpty())
         for (f in files.sortedBy { it.name }) {
             val t0 = System.currentTimeMillis()
             val raw = f.readBytes()

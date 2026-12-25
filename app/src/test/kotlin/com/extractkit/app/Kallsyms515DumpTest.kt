@@ -8,7 +8,9 @@ import java.io.File
 class Kallsyms515DumpTest {
     @Test fun dump515Images() {
         val root = File("D:/deepseek work/analysis/k515")
-        for (name in listOf("5.15.194.a.Image", "5.15.197.Image")) {
+        val names = listOf("5.15.194.a.Image", "5.15.197.Image")
+        org.junit.Assume.assumeTrue("本机缺少 5.15 镜像，跳过符号表转储", names.all { File(root, it).isFile })
+        for (name in names) {
             val image = File(root, name)
             val r = KallsymsFinder.find(image.readBytes())
             assertNotNull(name, r)

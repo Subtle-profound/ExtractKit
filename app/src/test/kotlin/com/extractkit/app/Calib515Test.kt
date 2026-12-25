@@ -3,10 +3,13 @@ import org.junit.Test
 import java.io.File
 class Calib515Test {
  @Test fun probe() {
+  val root = File("D:/deepseek work/analysis/k515")
+  val names = listOf("5.15.194.a", "5.15.197")
+  org.junit.Assume.assumeTrue("本机缺少 5.15 探针镜像，跳过一次性标定", names.all { File(root, "$it.Image").isFile })
   val out = StringBuilder()
-  for (name in listOf("5.15.194.a", "5.15.197")) {
+  for (name in names) {
    try {
-    val img = File("D:/deepseek work/analysis/k515/$name.Image").readBytes()
+    val img = File(root, "$name.Image").readBytes()
     val kr = KallsymsFinder.find(img)
     if (kr == null) { out.appendLine("find null $name"); continue }
     val r = kr
@@ -22,6 +25,6 @@ class Calib515Test {
     for (key in listOf("do_timer_create","prepare_creds","copy_process","init_task","selinux_state","panic_on_warn","root_user","init_user_ns","init_ucounts","init_groups","uhid_device_add_worker","sock_alloc_send_pskb","core_pattern","sig_enforce","commit_creds","security_cred_free","prepare_kernel_cred","cred_init","fork_init","init_posix_timers","exit_creds","__sys_setresuid","__arm64_sys_setresuid","kmem_cache_alloc_node","kmem_cache_alloc")) out.appendLine("  sym $key=" + syms[key]?.toString(16))
    } catch (e: Throwable) { out.appendLine("ERR $name " + e.stackTraceToString()) }
   }
-  File("D:/deepseek work/analysis/k515/calib_probe.txt").writeText(out.toString())
+  File(root, "calib_probe.txt").writeText(out.toString())
  }
 }

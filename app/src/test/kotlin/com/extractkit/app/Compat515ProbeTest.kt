@@ -3,8 +3,11 @@ import org.junit.Test
 import java.io.File
 class Compat515ProbeTest {
  @Test fun probe() {
+  val boots = listOf("194a" to "D:/boot/5.15.194-android13-8-gd1cdcc28f0f7.img", "197" to "D:/boot/5.15.197-g6cd3806ca286-dirty.img")
+  val images = listOf("5.15.194.a" to "D:/deepseek work/analysis/k515/5.15.194.a.Image", "5.15.197" to "D:/deepseek work/analysis/k515/5.15.197.Image")
+  org.junit.Assume.assumeTrue("本机缺少 5.15 探针镜像，跳过一次性兼容性探针", (boots + images).all { File(it.second).isFile })
   val out=StringBuilder()
-  for ((tag,path) in listOf("194a" to "D:/boot/5.15.194-android13-8-gd1cdcc28f0f7.img","197" to "D:/boot/5.15.197-g6cd3806ca286-dirty.img")) {
+  for ((tag,path) in boots) {
    val boot=File(path).readBytes()
    val rawbtf=BootImage.extractBtf(boot)
    out.append("=== $tag raw=${rawbtf?.size}\n")
@@ -21,7 +24,7 @@ class Compat515ProbeTest {
   }
   File("D:/deepseek work/analysis/k515/btf_probe.txt").writeText(out.toString())
   val gen=StringBuilder()
-  for ((tag,path) in listOf("5.15.194.a" to "D:/deepseek work/analysis/k515/5.15.194.a.Image","5.15.197" to "D:/deepseek work/analysis/k515/5.15.197.Image")) {
+  for ((tag,path) in images) {
    val img=File(path).readBytes()
    val r=KallsymsFinder.find(img){} ?: continue
    val cs=CallSiteFinder.find(img,r.symbols,r.relativeBase)

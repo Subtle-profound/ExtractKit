@@ -1,6 +1,7 @@
 package com.extractkit.app
 
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
@@ -19,6 +20,7 @@ class CalibProbeTest {
 
     @Test
     fun calibratesEveryProvidedImage() {
+        assumeTrue("本机缺少外部 kernel 镜像，跳过一次性标定", inputs.any { File(it).isFile })
         val template = File("src/main/assets/payload/ek99491tracefs/ek99491tracefs-profile-6.6.json").readText()
         val outDir = File("D:/deepseek work/refdata/calib")
         outDir.mkdirs()
